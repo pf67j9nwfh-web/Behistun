@@ -1,0 +1,6 @@
+available modes some current yes width matches 1 bpp 32
+best for 640x480x32 yes width>=640 1
+all modes some current mode yes width matches 1 encoding 32-bit
+main 1 active 1 online 1 bpp 32
+gamma table 0 entries some
+UpdateSystemActivity 0

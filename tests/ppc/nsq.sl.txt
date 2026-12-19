@@ -1,0 +1,14 @@
+42| 3.14|obj|0000beef|ab    |-1234567890123|6.020000e+23
+sorted Apple,apple,banana,Éclair,pear,zebra
+localized Apple,apple,banana,Éclair,pear,zebra
+by qty,name nut,bolt,gear,axle
+predicate nut,gear
+kvc sum 23 avg 5.75 max nut
+kvo qty 5 -> 99
+kvo qty 99 -> 7
+kvo hits 2
+archive round trip equal
+scanner 12 -3.75 'hello world'
+decimal 0.3, divided 0.33333333333333333333333333333333333333
+rtf made, text same, bold yes, red yes
+data <68c3a96c 6c6f>

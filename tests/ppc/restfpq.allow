@@ -1,0 +1,4 @@
+# Rosetta ran the 10.6 PowerPC libSystem's broken restFP as it is (stfd where lfd belongs), so this reference
+# shows f30/f31 lost; a PowerPC (and its own 10.5 libSystem) keeps them, as ppcx does with restfp_fix.
+^f30\+f31 after dispatch_source_set_timer: 
+^again: 

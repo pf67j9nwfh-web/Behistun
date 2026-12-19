@@ -1,0 +1,16 @@
+png: source 1 type some count 1 image 96x64
+png: NSImage file 1 size 96x64, valid 1
+png: NSImage data 1, bitmap rep 1 96x64
+png: QuickTime importer 1 bounds 96x64
+jpg: source 1 type some count 1 image 96x64
+jpg: NSImage file 1 size 96x64, valid 1
+jpg: NSImage data 1, bitmap rep 1 96x64
+jpg: QuickTime importer 1 bounds 96x64
+heic: source 1 type none count 0 image 0x0
+heic: NSImage file 0 size 96x64, valid 0
+heic: NSImage data 0, bitmap rep 0 0x0
+heic: QuickTime importer 0 bounds 0x0
+avif: source 1 type none count 0 image 0x0
+avif: NSImage file 0 size 96x64, valid 0
+avif: NSImage data 0, bitmap rep 0 0x0
+avif: QuickTime importer 0 bounds 0x0

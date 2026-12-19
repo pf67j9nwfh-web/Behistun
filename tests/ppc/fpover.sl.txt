@@ -1,0 +1,14 @@
+mul inf fmadd inf add inf
+fmuls inf fadds inf
+ldexp inf scalbn inf
+exp(700) = 1.01423e+304
+exp(705) = 1.50525e+306
+exp(710) = inf
+exp(715) = inf
+exp(720) = inf
+exp(1e4) inf exp(-1e4) 0 expm1(1e4) inf pow(10,400) inf cosh(1e4) inf
+round 0: mul inf div 0.33333333333333331483
+round 1: mul 1.79769e+308 div 0.33333333333333331482
+round 2: mul inf div 0.33333333333333331483
+round 3: mul 1.79769e+308 div 0.33333333333333331482
+tiny 0

@@ -1,0 +1,9 @@
+pipe from child
+SCM_RIGHTS fd got read 1
+unix socket unix hello
+shm_open 77 map_anon_shared 88
+named sem across fork 0
+locks seen by child flock 1 fcntl 0
+CFMessagePort 0 reply 7 to ping
+mach msg 0 id 4242 value 1234567
+distributed notification 1

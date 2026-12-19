@@ -1,0 +1,12 @@
+MIDIClientCreate 0
+MIDISourceCreate 0
+MIDIDestinationCreate 0
+MIDIInputPortCreate 0
+MIDIOutputPortCreate 0
+MIDIPortConnectSource 0
+MIDIReceived 0
+MIDISend 0
+input port: 90 3c 64 80 3c 00
+destination: b0 07 50
+destination name: midiloop dst
+MIDIClientDispose 0

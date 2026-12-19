@@ -1,0 +1,27 @@
+vDSP_dotpr             96.2284
+vDSP_vadd              2909.4114
+vDSP_vmul              380.4709
+vDSP_vsmul             9526.9814
+vDSP_maxv              2.0000
+vDSP_minv              -1.9947
+vDSP_meanv             0.6650
+vDSP_svesq             911.7136
+vDSP_conv              9201.0662
+fft re0                680.9332
+fft |X5|               33.0409
+fft re sum             -94.3314
+ifft re1/N             0.5100
+vvsqrtf                3438.9179
+vvexpf                 9709.1739
+vvlogf                 -5.1474
+vvsinf                 85.3510
+sgemm                  1133.0000
+sdot                   96.2284
+snrm2                  30.1946
+isamax                 0.0000
+sgesv                  0 0.04211 0.24211 0.29474 0.45263
+vImageBoxConvolve      0 4696893
+vImageConvolve_P8      0 781326
+vImageScale_P8         0 195358
+vImageHistogram        0 390656
+vImagePermute          0 4698021

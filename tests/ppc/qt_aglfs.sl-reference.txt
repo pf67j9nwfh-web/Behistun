@@ -1,0 +1,27 @@
+Snow Leopard 10.6 (Rosetta), 1920x1200 display, ./qt_aglfs Aspyr.mov 8 [ARG]:
+
+(no ARG) the movie into the hidden window's port - not seen (green full screen):
+window 0x11c930 visible 0
+pixel format 0x122df8 context 0x849600
+full screen 1
+movie 0
+window 247 level 2147483629 at 0,0 1920x1200: 1 surface(s)
+  surface 159899932 at 0,0 1920x1200
+window 246 level 0 at 0,0 1920x1222: 1 surface(s)
+  surface 246087390 at 0,22 640x480
+
+drawable - the movie into aglGetDrawable's port: shown at the top left over the green:
+aglGetDrawable 0x225aa0 (window 0x0, CGS window 0, port 0,0 1920x1200)
+window 249 level 2147483629 at 0,0 1920x1200: 2 surface(s)
+  surface 260381090 at 0,0 640x480
+  surface 263731264 at 0,0 1920x1200
+window 248 level 0 at 0,0 1920x1222: 0 surface(s)
+
+drawable 300,200:
+movie box 300,200 640x480
+window 251 level 2147483629 at 0,0 1920x1200: 2 surface(s)
+  surface 256868678 at 300,200 640x480
+  surface 257093348 at 0,0 1920x1200
+
+Behistun (Golden Gate, 2026-11-23): drawable - QuickTime's GL surfaces on liboah's full-screen
+window (CGShieldingWindowID), frames shown above the full-screen context's.

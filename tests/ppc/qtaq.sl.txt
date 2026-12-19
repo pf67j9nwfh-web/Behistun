@@ -1,0 +1,6 @@
+aiff duration 1.00 s tracks 1
+  extracted frames>=44000 1 rms 0.35
+  played to end 1
+m4a duration 1.07 s tracks 1
+  extracted frames>=44000 1 rms 0.34
+  played to end 1

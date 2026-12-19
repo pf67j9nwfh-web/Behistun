@@ -1,0 +1,6 @@
+item made
+set custom: 1
+  value one
+remove: 1
+  (none)
+display name still there:   mdsetq.txt

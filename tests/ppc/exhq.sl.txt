@@ -1,0 +1,8 @@
+handler yes, mask 640
+caught First: handled
+delegate saw 1, with a stack trace 1
+caught NSRangeException after finally 1
+rethrown to Objective-C: Inner
+run loop let TimerBoom out
+timer exception seen by the delegate 1
+done

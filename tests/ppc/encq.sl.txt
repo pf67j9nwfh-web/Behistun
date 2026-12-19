@@ -1,0 +1,15 @@
+sjis        81f0 81f0 !3f 93fa !3f !3f 8160 8160 8161 817c !3f !3f 8440 !3f 61
+eucjp       a2f2 a2f2 !3f c6fc !3f !3f !3f a1c1 a1c2 a1dd !3f !3f a7a1 !3f 61
+iso2022jp   1b244222721b2842 1b244222721b2842 !3f 1b2442467c1b2842 1b284a5c1b2842 1b284a7e1b2842 !3f 1b244221411b2842 1b244221421b2842 1b2442215d1b2842 !3f !3f 1b244227211b2842 !3f 61
+macroman    81 !3f 9a !3f b4 !3f !3f !3f !3f !3f 8e db !3f !3f 61
+latin1      c5 !3f f6 !3f a5 !3f !3f !3f !3f !3f e9 !3f !3f !3f 61
+cp1252      c5 !3f f6 !3f a5 !3f !3f !3f !3f !3f e9 80 !3f !3f 61
+cp1251      !3f !3f !3f !3f !3f !3f !3f !3f !3f !3f !3f 88 c0 !3f 61
+macjapanese 81f0 81f0 !3f 93fa 5c !3f !3f 8160 8161 817c !3f !3f 8440 !3f 61
+gb18030     81308733 8136bf33 81308b32 c8d5 81308436 8136a832 a1ab 8139a431 a1ac 8136d331 a8a6 a2e3 a7a1 8237cf35 61
+big5        !3f !3f !3f a4e9 a244 a1c2 !3f !3f !3f !3f !3f !3f !3f !3f 61
+euckr       a1ca a1ca !3f eced !3f !3f a2a6 !3f !3f !3f !3f !3f aca1 b0a1 61
+koi8r       !3f !3f !3f !3f !3f !3f !3f !3f !3f !3f !3f !3f e1 !3f 61
+sjis decode len 8: 3042 65e5 672c 005c 007e ff5e ff3c 2460
+sjis name Japanese (Windows, DOS) iana cp932
+available encodings 105

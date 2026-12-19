@@ -1,0 +1,20 @@
+CountVoices err 0 some 1
+GetIndVoice err 0
+GetVoiceDescription err 0 length 362 named 1
+default voice description err 0 named 1
+NewSpeechChannel err 0 chan 1
+GetSpeechRate err 0 positive 1
+SetSpeechRate err 0 now 200
+GetSpeechPitch err 0 positive 1
+SpeechBusy 0
+TextToPhonemes err 0 some 1
+DisposeSpeechChannel err 0
+availableVoices some 1
+defaultVoice 1 in list 1
+attributes name 1 identifier same 1 gender 1
+synth 1 voice 1 speaking 0 any speaking 0
+rate 180
+phonemes some 1
+setVoice bogus 0
+setVoice Alex 1 Victoria 1 Fred 1
+voice now Fred 1

@@ -1,0 +1,9 @@
+AudioFileOpenURL 0
+  format 0 lpcm 2 ch 16 bits
+ExtAudioFileOpenURL 0
+unfiltered types include aiff 1
+NSSound file 1
+NSSound file copy 1
+NSSound data 1
+NSSound named Ping 1 Basso 1
+system sound id 0

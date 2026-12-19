@@ -1,0 +1,5 @@
+profiles: sRGB ok, Generic RGB ok
+sRGB tech tag: 12 bytes
+ColorSyncProfileCreateLink: a link
+drawn: first pixel red no
+end

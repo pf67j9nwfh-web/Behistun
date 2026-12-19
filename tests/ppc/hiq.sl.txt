@@ -1,0 +1,10 @@
+memory above 0xc0000000: got
+write 32 read 32 'through a pipe from high memory'
+pwrite 131072 pread 131072 same yes
+FSReadFork 0 65536 bytes, byte 5 65
+mach OOL send 0 receive 0 id 4242 size 70000 same yes
+CFString length 11
+plist from high memory: equal
+zlib 0 0 same yes
+qsort sorted yes
+memmove low<->high ok

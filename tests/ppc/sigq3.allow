@@ -1,0 +1,4 @@
+# Rosetta: SA_NODEFER still shows the signal blocked in the handler, and SA_RESETHAND leaves the handler
+# in sigaction (POSIX and the PowerPC kernel: unblocked, and SIG_DFL after the first delivery)
+^  in handler: USR1 blocked
+^RESETHAND hits 1 handler now default

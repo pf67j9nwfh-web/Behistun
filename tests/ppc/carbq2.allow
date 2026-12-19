@@ -1,0 +1,2 @@
+# ~/Applications need not exist
+^apps/user

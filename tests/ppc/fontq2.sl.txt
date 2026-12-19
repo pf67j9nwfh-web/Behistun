@@ -1,0 +1,8 @@
+Palatino-Roman         ATS found, CoreText same
+BankGothic-Light       ATS found, CoreText same
+SnellRoundhand         ATS found, CoreText same
+BodoniOrnamentsITCTT   ATS found, CoreText same
+Jazz LET               ATS missing, CoreText substituted
+SavoyeLetPlain         ATS found, CoreText same
+MonaLisaSolidITCTT     ATS found, CoreText same
+Didot                  ATS found, CoreText same

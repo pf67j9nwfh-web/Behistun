@@ -1,0 +1,14 @@
+malloc 1 GB: ok
+touched 1024 pages: ok
+64 MB pieces: 40 (2.5 GB) or more
+realloc to 512 MB keeps contents: yes
+malloc_size >= 512 MB: yes
+calloc 256 MB zeroed: yes
+mmap 512 MB: ok
+munmap: 0
+vm_allocate 256 MB: ok, page aligned yes
+vm_deallocate: 0
+valloc page aligned: yes
+posix_memalign 64 KB: 0, aligned yes
+1 GB again after freeing: failed
+zone statistics: small in use

@@ -1,0 +1,4 @@
+# difftest: after mtfsf 255 restores a saved FPSCR, Snow Leopard's Rosetta still shows the inexact bit (FX XX)
+# its host flags gathered since; ppcx (interpreter and JIT alike) restores what was saved
+^nearest sum -?[0-9]+ fpscr (82000000|00000000)$
+^fpscr after modes (82000000|00000000)$

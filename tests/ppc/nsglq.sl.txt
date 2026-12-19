@@ -1,0 +1,10 @@
+pixel format yes
+context yes
+pixel buffer yes
+swap interval back 1
+clear pixel 0 128 255 255
+quad pixel 255 0 0
+outside pixel 0 128 255
+GL error 0
+color panel yes, color back 0.25 0.50 0.75, visible 0
+done

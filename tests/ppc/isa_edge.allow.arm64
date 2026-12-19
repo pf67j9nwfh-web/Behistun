@@ -1,0 +1,2 @@
+# arm64's reciprocal estimates (fres/frsqrte) are more precise than the Intel CPU's SL Rosetta used
+^  f(res|rsqrte)\(

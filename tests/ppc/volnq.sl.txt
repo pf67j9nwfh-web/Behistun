@@ -1,0 +1,4 @@
+FSPathMakeRef of the mount point: 0
+by index: found, name equal
+FSMakeFSSpec of "name:" (MacRoman can't hold all of it): error
+root path /Volumes/Café Ü 日本

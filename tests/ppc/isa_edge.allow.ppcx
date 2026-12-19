@@ -1,0 +1,6 @@
+# SL Rosetta runs a block's first executions in an interpreter whose FPSCR bookkeeping differs from its
+# translated code (it drops invalid-operation detail bits); ppcx follows the translated code.
+^fpscr after (1/0|0/0):
+# fmadd & co. are fused in ppcx (as on a G4); Rosetta kept the product in x87 extended precision, which
+# rounds twice in rare cases (3 of translator/tests/fpprobe's 120 fmadds): see translator/README.md
+^fp       hash 

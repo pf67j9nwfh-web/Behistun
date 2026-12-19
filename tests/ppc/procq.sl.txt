@@ -1,0 +1,9 @@
+GetCurrentProcess 0
+same as kCurrentProcess 0 yes
+GetProcessPID 0 ours
+GetFrontProcess 0
+processes several, all named yes, all with pids yes
+GetProcessInformation self 0 type set
+info dictionary yes PSN:y pid:y LSBackgroundOnly:y FileCreator:y FileType:y IsHiddenAttr:n CFBundleExecutable:y Flavor:y
+CopyProcessName 0
+IsProcessVisible yes

@@ -1,0 +1,8 @@
+semaphore_create 0 timedwait timeout 1 wait signalled 0 two signals 0 0 signal_all 0 destroy 0
+send 0
+receive 0 id 4242 complex 1 descriptors 2 n 77 ool size 8192 'out of line payload' far byte Z port right send 1
+task_info 0 resident>1M 1 virtual>resident 1 task_threads 0 count>=1 1 thread_info 0 running 1 thread_times 0
+host vm 0 free>0 1 basic 0 cpus>=1 1 memory>0 1 load 0 cpu load 0 cpus match 1
+vm_allocate 0 zeroed 1 protect 0 region 0 at 1 size 4096 prot 3 second page prot 1 vm_read 0 'region data' vm_copy 0 'region data' fixed over used 1
+timebase ok 1 100ms measured ok calendar year>=2009 1 system clock advances 1
+extended policy 0 precedence 0 time constraint 4 get 0

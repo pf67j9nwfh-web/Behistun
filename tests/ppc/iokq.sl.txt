@@ -1,0 +1,7 @@
+root yes platform expert yes model set
+power sources info yes list yes
+IOUSBDevice some IOHIDDevice some IODisplayConnect some IONetworkInterface some IOMedia some
+hid manager open 0 devices some
+display service yes
+display info yes product name yes vendor yes
+pm assertion 0 release 0

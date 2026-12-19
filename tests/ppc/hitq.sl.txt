@@ -1,0 +1,29 @@
+union bounds 0 0 150 150
+intersection 50 50 50 50 rect 1
+difference contains 75,75 0 25,25 1 empty 0
+inset 10 20 80 60
+as QD region 0 0 150 150
+HIObjectRegisterSubclass 0
+HIObjectCreate 0 obj 1
+class id io.github.behistun.hitq isOfClass 1
+send to object 0 got 77
+retain count 1
+post 0 queue count 1 in queue 1
+receive 0 value 1234 same 1
+receive again -9875
+menu items 4
+find deep in a menu not installed -5622
+find deep through submenu 0 in sub 1 index 1
+item 2 'Second…' enabled 0 separator attr 1
+mark check 1 command key F
+enabled by command 1
+HIArchive encode 0 data 1
+HIArchive decode 0 same 1
+check box height 18
+scroll bar width 15
+push button height 20
+HIThemeDrawButton 0 some ink 1
+NewGWorld 0
+CopyBits pixel ffff 0000 0000
+GetProcessBundleLocation 0
+process info 1 has name 1

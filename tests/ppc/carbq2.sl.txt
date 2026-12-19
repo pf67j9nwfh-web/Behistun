@@ -1,0 +1,29 @@
+FSNewAlias 0 size>0 1
+resolve after move+rename 0 -> .../sub/renamed.txt
+FSCopyAliasInfo 0 isDirectory 0 bootvol 1 persistentIDs 1 sig H+
+minimal alias 0 resolve 0
+FSNewAliasFromPath 0 path ends ok
+prefs/user 0 ~/Library/Preferences | prefs/local 0 /Library/Preferences
+appsupport/user 0 ~/Library/Application Support | appsupport/local 0 /Library/Application Support
+temp/user 0 ~/Library/Caches/TemporaryItems | temp/local 0 <var/folders>
+desktop/user 0 ~/Desktop | desktop/local -43 
+documents/user 0 ~/Documents | documents/local -43 
+fonts/user 0 ~/Library/Fonts | fonts/local 0 /Library/Fonts
+system/user 0 /System | system/local 0 /System
+apps/user 0 ~/Applications | apps/local 0 /Applications
+caches/user 0 ~/Library/Caches | caches/local 0 /Library/Caches
+trash/user 0 ~/.Trash | trash/local -43 
+shared/user 0 /Users/Shared | shared/local 0 /Users/Shared
+users/user 0 /Users | users/local 0 /Users
+handle size 4096 keeps 'handle data' err 0 locked 1 HandToHand same 1 size 4101 ptr cleared 1 size 32
+TEC MacRoman->UTF8 0: c3 a9 c3 a8 e2 80 a2
+internet name Shift_JIS 0 base 2561 latin1 name ISO-8859-1
+Unicode->MacJapanese 0: 93 fa 96 7b 41
+SecondsToDate 1999-01-24 05:20:00 dow 1 back 3000000000 long 1999
+DateString long 'Sunday, January 24, 1999' TimeString '5:20:00 AM'
+Gestalt sysv 0 0x1068 major 10 ram>0 1 cputype 268 clk>0 1 unknown sel -5551
+MP available 1 processors 1 task result 5050 2 3 (0) sem wait 0 again -29296 after signal 0
+cooperative threads total 33
+collection count 3 tagged 2 item size 5
+ICStart 0 get WebSearch ok map .jpg 0 type JPEG
+NumToString '-12345' StringToNum 6789 Uppercase 'HELLO' RelString -1 EqualString 1

@@ -1,0 +1,8 @@
+sqlite save 1
+  fetch 7 first P19 books 1
+  books after cascade delete 18
+  undo inserted 0
+binary save 1
+  fetch 7 first P19 books 1
+  books after cascade delete 18
+  undo inserted 0

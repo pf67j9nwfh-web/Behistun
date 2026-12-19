@@ -1,0 +1,4 @@
+0.5 s timer: fires as expected, passes per fire 1
+10 ms timer: fires as expected, passes per fire 1
+past one-shot timer: fired 1, passes few
+no timer, 2 s: passes few

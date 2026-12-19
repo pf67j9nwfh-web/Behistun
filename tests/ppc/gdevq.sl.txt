@@ -1,0 +1,9 @@
+main device yes
+main rect at 0,0 1, size = main display's 1
+main pixel depth 32, HasDepth 32 1
+devices 1, Quartz displays 1, same 1
+Display Manager screens 1, same 1
+display id of the main device: 0, nonzero 1
+current is main 1
+Gestalt Display Manager present 1
+done

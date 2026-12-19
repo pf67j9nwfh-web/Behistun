@@ -1,0 +1,6 @@
+txt: kind set folder 0 app 0 package 0 open-with some
+pdf: kind set folder 0 app 0 package 0 open-with some
+folder: kind set folder 1 app 0 package 0 open-with some
+default http found mailto found text NULL
+all text handlers some all http handlers some
+app for mime text/html 1

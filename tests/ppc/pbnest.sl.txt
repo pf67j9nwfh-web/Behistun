@@ -1,0 +1,9 @@
+same object 1
+provide NSStringPboardType
+provide com.test.native
+  native read back: 20000 bytes
+string: text from 20000
+provide NSStringPboardType
+provide com.test.native
+  native read back: 20000 bytes
+PM read -> 0 len 15: text from 20000

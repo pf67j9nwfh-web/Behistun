@@ -1,0 +1,4 @@
+children after add: 2
+removed child moved with the parent: no (dx 0 dy 0)
+kept child moved with the parent: yes (dx 100 dy 50)
+parent's children now: 1

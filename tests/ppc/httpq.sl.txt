@@ -1,0 +1,4 @@
+CFHTTP status 200 header yes body hello from loopback
+NSURLConnection GET 200 hello from loopback type text/plain
+NSURLConnection POST 200 echo posted body 123
+data: url hello data file: url read

@@ -1,0 +1,2 @@
+# ppcx calls the host's (arm64) libm for these, as Rosetta called the i386 one: an ulp apart here
+^libm (10|1e\+300) 

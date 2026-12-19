@@ -1,0 +1,7 @@
+aiff frames 44100 length 44100 crc 8f285120
+wav frames 44100 length 44100 crc 8f285120
+alac.caf frames 44100 length 44100 crc 8f285120
+m4a frames>=44100 1 rms 0.353
+ima4.caf frames>=44100 1 rms 0.354
+readable file types many
+src 44.1k->48k 1768846202 out frames 4782

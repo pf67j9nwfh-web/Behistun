@@ -1,0 +1,16 @@
+output         some, Apple's 4
+effects        some, Apple's 18
+instruments    some, Apple's 1
+converters     some, Apple's 6
+mixers         some, Apple's 4
+generators     some, Apple's 4
+lowpass          init/render 0, parameters 2, second second: rms 0.35 peak 0.50
+highpass         init/render 0, parameters 2, second second: rms 0.00 peak 0.00
+bandpass         init/render 0, parameters 2, second second: rms 0.00 peak 0.01
+delay            init/render 0, parameters 4, second second: rms 0.50 peak 0.71
+dynamics         init/render 0, parameters 10, second second: rms 0.11 peak 0.16
+peak limiter     init/render 0, parameters 4, second second: rms 0.35 peak 0.50
+matrix reverb    init/render -50, parameters 17, second second: rms 0.00 peak 0.00
+graphic EQ       init/render 0, parameters 32, second second: rms 0.35 peak 0.50
+parametric EQ    init/render 0, parameters 3, second second: rms 0.35 peak 0.50
+done

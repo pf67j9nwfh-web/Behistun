@@ -1,0 +1,1 @@
+method calls 9600 timers 8 freed 4800 sync 840

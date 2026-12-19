@@ -1,0 +1,6 @@
+DEFAULT            America/Chicago    -6.0 -5.0d -5.0d -5.0d -5.0d next 1205049600
+SYSTEM             America/Chicago    -6.0 -5.0d -5.0d -5.0d -5.0d next 1205049600
+America/Chicago    America/Chicago    -6.0 -5.0d -5.0d -5.0d -5.0d next 1205049600
+Europe/Berlin      Europe/Berlin      +1.0 +2.0d +2.0d +2.0d +1.0 next 1206838800
+America/Sao_Paulo  America/Sao_Paulo  -2.0d -3.0 -3.0 -3.0 -3.0 next 1203213600
+Asia/Tokyo         Asia/Tokyo         +9.0 +9.0 +9.0 +9.0 +9.0 next 0

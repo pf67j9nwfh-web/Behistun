@@ -1,0 +1,9 @@
+note allocator opened
+stuff tone (GM 1) 0
+new channel 0, channel
+volume low: 0
+notes played
+instrument 41 (violin) 0
+channel info 0
+dispose channel 0
+done

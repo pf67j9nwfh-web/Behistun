@@ -1,0 +1,19 @@
+plug-in present 1
+dlopen ok
+dlsym          symbols 111111, add 106 scale 10.00 name 'plugq plug-in' vtable 42 'vtable' callback 42 counter 101
+dladdr: image plugq.plug symbol plug_add
+in the image list 1
+dlsym missing NULL
+dlclose 0
+dlopen again   symbols 111111, add 106 scale 10.00 name 'plugq plug-in' vtable 42 'vtable' callback 42 counter 101
+dlopen of a missing file: NULL
+NSCreateObjectFileImageFromFile 1
+NSLinkModule ok, name plugq.plug
+NSLookupSymbol symbols 111111, add 106 scale 10.00 name 'plugq plug-in' vtable 42 'vtable' callback 42 counter 101
+NSUnLinkModule 1
+CFBundle made, id io.github.behistun.plugq
+info value 7, architectures 1 (ppc 1), loaded 0
+load 1, loaded 1
+CFBundle       symbols 111111, add 106 scale 10.00 name 'plugq plug-in' vtable 42 'vtable' callback 42 counter 101
+after unload loaded 0
+done

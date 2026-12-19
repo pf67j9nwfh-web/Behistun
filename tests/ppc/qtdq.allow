@@ -1,0 +1,2 @@
+# 10.6 has no importer for HEIC or AVIF; Behistun decodes them on this Mac
+^(heic|avif) (handle|pointer|url): 

@@ -1,0 +1,6 @@
+signal 1: 0
+signal 2 (max 1): -29298
+wait 1: 0
+wait 2 (empty, immediate): -29296
+wait 3 (empty, 20 ms): -29296
+4 tasks, 20000 rounds: 80000 runs, 0 wrong

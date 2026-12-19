@@ -1,0 +1,18 @@
+date en: Wednesday, November 24, 2010 8:41:18 PM CST
+number en: 1,234,567.891
+currency en: $1,234,567.89
+date de: Mittwoch, 24. November 2010 20:41:18 GMT-06:00
+number de: 1.234.567,891
+currency de: 1.234.567,89 €
+date ja: 2010年11月24日水曜日 20:41:18GMT-06:00
+number ja: 1,234,567.891
+currency ja: ￥1,234,568
+macroman: äöß…“”·
+shiftjis: 日本語
+shiftjis round trip same
+NFD length 14
+NFKC: Ångström fi Ω
+upper: STRASSE Ǆ İI
+TEC macroman->utf8 0 read 4 wrote 9: c3 a4 c3 b6 c3 9f e2 80 a6
+compare nonliteral -1, diacritic-insensitive 0, case-insensitive 0, localized -1
+UCCompareText 0 order -2

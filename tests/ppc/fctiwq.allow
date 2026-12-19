@@ -1,0 +1,7 @@
+# Rosetta's own ways, the same before the JIT's fast fctiw (PPCX_NO_FCTIWFAST=1 gives the same lines):
+# a conversion that saturates and is inexact (2147483647.5, 2147483647.4 rounded): Rosetta sets no XX
+^fctiwz? +2147483647\.[45] 
+# XX already set and a new inexact conversion: Rosetta sets FX again (a PowerPC sets FX only for a new exception)
+^XX set, fctiwz 1\.5
+# FPRF after fctiw is undefined on a PowerPC; Rosetta's comes from the fmsubs before it
+^loop: fpscr

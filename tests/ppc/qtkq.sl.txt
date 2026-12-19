@@ -1,0 +1,20 @@
+QTKit version present
+writable movie 1 err 0
+duration 600/600
+tracks 2
+track type vide, media type vide, samples 5
+natural size 64x48
+frame 2 64x48 at (4,4) ~2,4,6 (/8)
+frame 8 64x48 at (4,4) ~6,4,2 (/8)
+frame 8 bar 64x48 at (44,24) ~8,8,8 (/8)
+after two steps 120/600
+at end 600/600
+writeToFile flattened 1
+reopen 1 err 0 duration 600/600 tracks 2
+file name attribute qtkq.mov
+has video 1 has audio 0
+from data 1 duration 600/600
+data frame 2 64x48 at (4,4) ~2,4,6 (/8)
+poster image
+after deleting 0.3 s: 420/600
+done

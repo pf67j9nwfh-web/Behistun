@@ -1,0 +1,25 @@
+EnterMovies 0
+data ref 0
+CreateMovieStorage 0
+video track 1 media 1
+NewGWorld 0
+max compression size 0 positive
+frames added 10, description codec jpeg 64x48 depth 24
+insert video 0
+sound sample 0
+insert sound 0
+AddMovieToStorage 0
+CloseMovieStorage 0
+movie file written
+reopen 0
+tracks 2, time scale 600, duration 600
+track 1 vide: samples 10 duration 600/600 codec jpeg 64x48
+track 2 soun: samples 22050 duration 22050/22050 format twos channels 1 size 16 rate 22050
+frame 8 background ~6,4,2 bar ~8,8,8 (/32)
+movie error 0
+edit: clip 200, duration 1000 -> 1200
+flatten ok err 0, file written
+flattened duration 1200 tracks 2
+ConvertMovieToFile AIFF 0
+aiff header FORM AIFF, size about 1.2 s of sound or more
+done

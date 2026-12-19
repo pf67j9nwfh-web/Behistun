@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.behistun.launcher</string>
+	</array>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>OAH_AGENT</key>
+		<string>com.behistun.ppc.coreservicesd</string>
+		<key>OAH_TASKBROKER</key>
+		<string>1</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>Label</key>
+	<string>com.behistun.ppc.coreservicesd</string>
+	<key>MachServices</key>
+	<dict>
+		<key>com.behistun.ppc.CoreServices.coreservicesd</key>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
+		<key>com.behistun.ppc.taskbroker</key>
+		<dict/>
+	</dict>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__ROOT__/behistun</string>
+		<string>__ROOT__/System/Library/CoreServices/coreservicesd</string>
+	</array>
+</dict>
+</plist>

@@ -1,0 +1,4 @@
+# SL Rosetta ran an SA_ONSTACK handler on the thread's own stack and left an SA_RESETHAND handler
+# installed; ppcx does what the 10.6 PowerPC kernel did (the alternate stack; SIG_DFL after delivery)
+^SA_ONSTACK handler on the alternate stack:
+^SA_RESETHAND: handled 1, now

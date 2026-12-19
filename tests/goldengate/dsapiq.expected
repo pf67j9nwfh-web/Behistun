@@ -1,0 +1,12 @@
+dsOpenDirService: ok
+dsFindDirNodes: ok, nodes 1
+search node: /Search
+dsOpenDirNode: ok
+dsGetRecordList: ok, records 1
+dsGetRecordEntry: ok, attributes 3
+RecordName matches: yes
+metanode starts with /: yes
+AuthenticationHint present (0 values)
+dsDoDirNodeAuth unknown user: -14292
+dsCloseDirNode: ok
+dsCloseDirService: ok

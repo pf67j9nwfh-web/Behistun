@@ -1,0 +1,35 @@
+gregorian              era 1 year 2009 month 2 day 13 weekday 6  'AD 2009 February 13 Friday'
+hebrew                 era 0 year 5769 month 5 day 19 weekday 6  'AM 5769 Shevat 19 Friday'
+islamic                era 0 year 1430 month 2 day 18 weekday 6  'AH 1430 Safar 18 Friday'
+islamic-civil          era 0 year 1430 month 2 day 17 weekday 6  'AH 1430 Safar 17 Friday'
+japanese               era 235 year 21 month 2 day 13 weekday 6  'Heisei 21 February 13 Friday'
+buddhist               era 0 year 2552 month 2 day 13 weekday 6  'BE 2552 February 13 Friday'
+chinese                era 78 year 26 month 1 day 19 weekday 6  ' 26 1 19 Friday'
+persian                era 0 year 1387 month 11 day 25 weekday 6  'AP 1387 Bahman 25 Friday'
+indian                 era 0 year 1930 month 11 day 24 weekday 6  'SAKA 1930 Magha 24 Friday'
+en_US  Friday, February 13, 2009 5:31 PM | $1,234,567.89 | 26% | -9,876,543.21
+en_GB  Friday, 13 February 2009 17:31 | £1,234,567.89 | 26% | -9,876,543.21
+fr_FR  vendredi 13 février 2009 17:31 | 1 234 567,89 € | 26 % | -9 876 543,21
+de_DE  Freitag, 13. Februar 2009 17:31 | 1.234.567,89 € | 26 % | -9.876.543,21
+ja_JP  2009年2月13日金曜日 17:31 | ￥1,234,568 | 26% | -9,876,543.21
+zh_CN  2009年2月13日星期五 下午5:31 | ￥1,234,567.89 | 26% | -9,876,543.21
+ar_EG  الجمعة، ١٣ فبراير، ٢٠٠٩ ٥:٣١ م | ج.م.‏ ١٬٢٣٤٬٥٦٧٫٨٩ | ٢٦٪ | ٩٬٨٧٦٬٥٤٣٫٢١-
+ru_RU  пятница, 13 февраля 2009 г. 17:31 | 1 234 567,89 руб. | 26 % | -9 876 543,21
+he_IL  יום שישי 13 פברואר 2009 17:31 | 1,234,567.89 ₪ | 26% | -9,876,543.21
+th_TH  วันศุกร์ที่ 13 กุมภาพันธ์ พ.ศ. 2552, 17:31 | ฿1,234,567.89 | 26% | -9,876,543.21
+scientific                         1.23456789E5
+spell-out                          four thousand three hundred and twenty-one
+spell-out fr                       quatre-vingt-onze
+parse fr '1 234,5'                 1234.5
+a day across DST                   82800 s, 23 hours, offset -21600 -> -18000
+days in February 2009              28
+sorted de                          apfel äpfel eclair éclair ol öl zebra Zebra
+sorted sv                          apfel eclair éclair ol zebra Zebra äpfel öl
+upper tr i (CF locale)             İSTANBUL
+upper de sz                        STRASSE
+to Latin                           Moskva dōng jīng Athḗna
+strip marks                        Moskva dong jing Athena
+Hex-Any                            4 chars
+case-insensitive sz search         0,6
+diacritic-insensitive search       0,6
+done

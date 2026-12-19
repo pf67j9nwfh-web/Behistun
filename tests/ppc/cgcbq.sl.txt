@@ -1,0 +1,34 @@
+axial                        ( 2,10)  1  4 15 16
+axial                        (32,10)  8  4  8 16
+axial                        (61,10) 15  4  1 16
+function called some
+radial                       (32,32)  1  4 15 16
+radial                       (48,32)  8  4  8 16
+radial (extended)            ( 1, 1) 16  4  0 16
+function called some
+coloured pattern             ( 1, 1) 16  0  0 16
+coloured pattern             ( 5, 5)  0  0 16 16
+coloured pattern             (17,22)  0  0  0  0
+pattern drawn some
+stencil pattern              ( 1, 1)  0 16  0 16
+stencil pattern              ( 6, 1)  0  0  0  0
+stencil drawn some
+sequential image             ( 3, 3)  1  1  8 16
+sequential image             (30,20) 15 15  8 16
+direct image                 (35,35)  1  1  8 16
+direct image                 (62,52) 15 15  8 16
+sequential reads some, direct reads some
+PNG finalize 1, consumer writes some, signature PNG
+read back 16x16
+provider/consumer releases 3
+path elements move 3 line 4 quad 1 curve 5 close 3, bounds 0.0 0.0 20.0 10.0, contains 1 0
+layer 16x16
+layer                        ( 8, 8) 16 16  0 16
+layer                        ( 0, 0)  0  0  0  0
+layer scaled                 (48,48) 16 16  0 16
+outside                      (20,20)  0  0  0  0
+PDF writes some, header %PDF-
+PDF pages 2, page 2 box 200x100
+pdf page 2                   (20,20)  0  0 16 16
+pdf page 2                   ( 5, 5)  0  0  0  0
+done

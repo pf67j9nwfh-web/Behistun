@@ -1,0 +1,10 @@
+setall 0 getall 0: 5 0 9
+semop 2 ops 0 vals 3 0 10 nowait on 0 -> -1 EAGAIN
+ipc_stat 0 nsems 3 mode 640 uid==me 1
+ipc_set 0 mode now 600
+blocking semop woken by child: 0, GETPID==child 0
+rmid 0
+queue qnum 3 cbytes 15
+rcv type 3: 5 3 msg3 | type<=2: 5 1 msg1 | any: 5 2 msg2 | empty: -1 ENOMSG
+too big -1 E2BIG noerror 4 'tool'
+msg rmid 0

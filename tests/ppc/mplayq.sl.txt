@@ -1,0 +1,20 @@
+built: set sequence 0
+  preroll 0
+  graph yes, output found, notify 0
+  start 0
+  playing 1
+  after 1 s: beat about 2, synth sounding, renders yes
+  after the last note: quiet
+  stop 0
+  playing 0
+MIDI data 0
+load 0
+loaded: set sequence 0
+  preroll 0
+  graph yes, output found, notify 0
+  start 0
+  playing 1
+  after 1 s: beat about 2, synth sounding, renders yes
+  after the last note: quiet
+  stop 0
+  playing 0

@@ -1,0 +1,24 @@
+lseek 120000000
+write 19 size 120000013
+pos 120000013
+from end 120000000
+pread 19 'past four gigabytes'
+pwrite 4 'PAST fou'
+hole at 4 GB: 8 bytes, 0 0
+lock above 4 GB 0, getlk 0 type unlocked (own lock)
+mmap past 4 GB: 'PAST'
+ftruncate size 160000000
+shrink size 12000000a
+fseeko 0 ftello 120000004
+fread ' four '
+end 12000000a
+FSPathMakeRef 0
+FSOpenFork 0
+FSGetForkSize 0 12000000a
+FSSetForkPosition -39 12000000a
+FSWriteFork 0 5
+size 12000000f
+FSReadFork 0 'PAST'
+FSSetForkSize 0 180000000
+read across the end: -39 got 16
+catalog data logical 180000000

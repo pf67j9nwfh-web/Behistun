@@ -1,0 +1,3 @@
+# dnsq: localhost with no family asked for - 10.6 lists its IPv6 and link-local addresses too; here the name is
+# answered from /etc/hosts as its IPv4 address (dns.c)
+^getaddrinfo\(localhost, (80|NULL), fam 0, 

@@ -1,0 +1,16 @@
+AppleScript component open
+return 2 + 3 * 4                                        -> 0 14
+return "ab" & "cd" & (count of "hello")                 -> 0 "abcd5"
+return {1, 2, "three"} & {4}                            -> 0 {1, 2, "three", 4}
+set r to {name:"x", n:5}
+return n of r                  -> 0 5
+return (do shell script "echo hello from sh")           -> 0 "hello from sh"
+return class of (current date)                          -> 0 date
+return (offset of "c" in "abcdef")                      -> 0 3
+return ASCII character 65 & (ASCII number "a")          -> 0 "A97"
+return text item 2 of "a,b,c" as string                 -> 0 ","
+set AppleScript's text item delimiters to ","
+return text item 2 of "a,b,c" -> 0 "b"
+return 10 div 3 & 10 mod 3 & 2 ^ 10                     -> 0 {3, 1, 1024.0}
+error "boom" number 42                                  -> -1753 
+return (path to temporary items) as string is not ""    -> 0 true

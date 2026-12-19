@@ -1,0 +1,5 @@
+CFXMLTree: parsed, root found, item elements 2
+register started 1
+browse started 1
+registration error-free 1, found our service 1, resolved port 4242
+done

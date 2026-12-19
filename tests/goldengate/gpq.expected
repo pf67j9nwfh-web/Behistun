@@ -1,0 +1,6 @@
+mprotect guard 0
+checks: 0 bad
+guard load faults 1
+guard store faults 1
+store across into the guard faults 1
+done

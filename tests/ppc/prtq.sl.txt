@@ -1,0 +1,8 @@
+session 0
+validate page format 0
+printers none
+current printer yes
+paper 612x792 class letter/a4
+destination file 0
+begin 0 page 0 end 0
+pdf written 1

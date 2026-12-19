@@ -1,0 +1,4 @@
+copyItemAtPath 1 
+copyfile ALL 0 errno 0
+copyfile DATA 0 errno 0
+copy directory 1 

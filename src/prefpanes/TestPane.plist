@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>TestPane</string>
+<key>CFBundleIdentifier</key><string>io.github.behistun.testprefpane</string>
+<key>CFBundleName</key><string>Behistun Test Pane</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>NSPrincipalClass</key><string>BehistunTestPane</string>
+</dict></plist>

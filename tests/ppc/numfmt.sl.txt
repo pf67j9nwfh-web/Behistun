@@ -1,0 +1,48 @@
+0: log10 0.000000 floor 0 ceil 0 rint 0 round 0 trunc 0 fmod3 0 modf 0/0 pow10 1 exp 1.000000 sqrt 0.000000
+  %f 0.000000 %.2f 0.00 %e 0.000000e+00 %g 0 %.0f 0 %d 0 lround 0
+0.5: log10 -0.301030 floor 0 ceil 1 rint 0 round 1 trunc 0 fmod3 0.5 modf 0.5/0 pow10 0.1 exp 1.005013 sqrt 0.707107
+  %f 0.500000 %.2f 0.50 %e 5.000000e-01 %g 0.5 %.0f 0 %d 0 lround 1
+1: log10 0.000000 floor 1 ceil 1 rint 1 round 1 trunc 1 fmod3 1 modf 0/1 pow10 1 exp 1.010050 sqrt 1.000000
+  %f 1.000000 %.2f 1.00 %e 1.000000e+00 %g 1 %.0f 1 %d 1 lround 1
+2.5: log10 0.397940 floor 2 ceil 3 rint 2 round 3 trunc 2 fmod3 2.5 modf 0.5/2 pow10 1 exp 1.025315 sqrt 1.581139
+  %f 2.500000 %.2f 2.50 %e 2.500000e+00 %g 2.5 %.0f 2 %d 2 lround 3
+17.3: log10 1.238046 floor 17 ceil 18 rint 17 round 17 trunc 17 fmod3 2.3 modf 0.3/17 pow10 10 exp 1.188866 sqrt 4.159327
+  %f 17.300000 %.2f 17.30 %e 1.730000e+01 %g 17.3 %.0f 17 %d 17 lround 17
+45: log10 1.653213 floor 45 ceil 45 rint 45 round 45 trunc 45 fmod3 0 modf 0/45 pow10 10 exp 1.568312 sqrt 6.708204
+  %f 45.000000 %.2f 45.00 %e 4.500000e+01 %g 45 %.0f 45 %d 45 lround 45
+99.99: log10 1.999957 floor 99 ceil 100 rint 100 round 100 trunc 99 fmod3 0.99 modf 0.99/99 pow10 10 exp 2.718010 sqrt 9.999500
+  %f 99.990000 %.2f 99.99 %e 9.999000e+01 %g 99.99 %.0f 100 %d 99 lround 100
+100: log10 2.000000 floor 100 ceil 100 rint 100 round 100 trunc 100 fmod3 1 modf 0/100 pow10 100 exp 2.718282 sqrt 10.000000
+  %f 100.000000 %.2f 100.00 %e 1.000000e+02 %g 100 %.0f 100 %d 100 lround 100
+123.456: log10 2.091512 floor 123 ceil 124 rint 123 round 123 trunc 123 fmod3 0.456 modf 0.456/123 pow10 100 exp 3.436866 sqrt 11.111076
+  %f 123.456000 %.2f 123.46 %e 1.234560e+02 %g 123.456 %.0f 123 %d 123 lround 123
+1e+06: log10 6.000000 floor 1e+06 ceil 1e+06 rint 1e+06 round 1e+06 trunc 1e+06 fmod3 1 modf 0/1e+06 pow10 1e+06 exp inf sqrt 1000.000000
+  %f 1000000.000000 %.2f 1000000.00 %e 1.000000e+06 %g 1e+06 %.0f 1000000 %d 1000000 lround 1000000
+-7.25: log10 0.000000 floor -8 ceil -7 rint -7 round -7 trunc -7 fmod3 -1.25 modf -0.25/-7 pow10 1 exp 0.930066 sqrt 2.692582
+  %f -7.250000 %.2f -7.25 %e -7.250000e+00 %g -7.25 %.0f -7 %d -7 lround -7
+0.001: log10 -3.000000 floor 0 ceil 1 rint 0 round 0 trunc 0 fmod3 0.001 modf 0.001/0 pow10 0.001 exp 1.000010 sqrt 0.031623
+  %f 0.001000 %.2f 0.00 %e 1.000000e-03 %g 0.001 %.0f 0 %d 0 lround 0
+axis: max 123 step 100 nice 200 ticks 0 40 80 120 160 200
+decimal:
+  cf 1 -> "1"
+  cf 2.5 -> "2.5"
+  cf 17.3 -> "17.3"
+  cf 45 -> "45"
+  cf 99.99 -> "99.99"
+  cf 100 -> "100"
+nostyle:
+  cf 1 -> "1"
+  cf 2.5 -> "2"
+  cf 17.3 -> "17"
+  cf 45 -> "45"
+  cf 99.99 -> "100"
+  cf 100 -> "100"
+format #,##0.##:
+  cf 1 -> "1"
+  cf 2.5 -> "2.5"
+  cf 17.3 -> "17.3"
+  cf 45 -> "45"
+  cf 99.99 -> "99.99"
+  cf 100 -> "100"
+CFStringCreateWithFormat: 45 100.0 7 x
+CFStringGetDoubleValue: 123.5

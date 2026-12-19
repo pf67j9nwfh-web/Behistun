@@ -1,0 +1,24 @@
+0 sqrt round 0 exp 1 round 0 pow 1 modf 0 round 0 lround 0
+  again exp 1, inf
+0.5 sqrt round 0 exp 1.00501 round 0 pow 0.1 modf 0.5 round 0 lround 1
+  again exp 1.00501, inf
+1 sqrt round 0 exp 1.01005 round 0 pow 1 modf 0 round 0 lround 1
+  again exp 1.01005, inf
+2.5 sqrt round 0 exp 1.02532 round 0 pow 1 modf 0.5 round 0 lround 3
+  again exp 1.02532, inf
+17.3 sqrt round 0 exp 1.18887 round 0 pow 10 modf 0.3 round 0 lround 17
+  again exp 1.18887, inf
+45 sqrt round 0 exp 1.56831 round 0 pow 10 modf 0 round 0 lround 45
+  again exp 1.56831, inf
+99.99 sqrt round 0 exp 2.71801 round 0 pow 10 modf 0.99 round 0 lround 100
+  again exp 2.71801, inf
+100 sqrt round 0 exp 2.71828 round 0 pow 100 modf 0 round 0 lround 100
+  again exp 2.71828, inf
+123.456 sqrt round 0 exp 3.43687 round 0 pow 100 modf 0.456 round 0 lround 123
+  again exp 3.43687, inf
+1e+06 sqrt round 0 exp inf round 0 pow 1e+06 modf 0 round 0 lround 1000000
+  again exp inf, inf
+-7.25 sqrt round 0 exp 0.930066 round 0 pow 1 modf -0.25 round 0 lround -7
+  again exp 0.930066, inf
+0.001 sqrt round 0 exp 1.00001 round 0 pow 0.001 modf 0.001 round 0 lround 0
+  again exp 1.00001, inf

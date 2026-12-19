@@ -1,0 +1,23 @@
+operations ran 5 max concurrent 2 5 before 0 1 cancelled finished 1
+invocation operation 42
+queue count 0 suspended 0
+condition lock consumed 5
+add a day across DST: 23 hours
+weekday 1 week 10 hour 12
+days in Feb 2008 29 first weekday 2
+difference 1 days 4 hours
+index set count 5 first 2 last 25 contains 4 0 n 5 idx3 5
+hash table count 1 has copy 1
+map table v count 1
+pointer array count 2 second 3
+cache has 3 1 limit 2
+transformer ABC back xy negate 0 names some 1
+pipe read 10 bytes
+background read 'one two' done 1
+null device read 0
+streams wrote 7 read 7 'stream!' status 5
+file stream read 7 hasBytes after 1
+NSHost localhost has 127.0.0.1 1 current names some 1
+XSLT 'a,b,'
+XQuery b,a
+XPath 1 b

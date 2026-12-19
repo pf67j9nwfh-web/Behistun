@@ -1,0 +1,8 @@
+threads order 10 20 11 21 12 22
+time manager fired 3
+async read done 1 err 0 count 16
+handle size 4000 err 0 data abcdefghi locked 1
+munger abXYfghi size 3999
+gestalt sysv 1068 ram>0 1 cpu 10c altivec 1
+process info 0 name carbq type ????
+microseconds monotonic 1 >=40ms 1

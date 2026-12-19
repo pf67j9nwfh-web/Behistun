@@ -1,0 +1,8 @@
+hdiutil    exit 0 '0'
+attach     exit 0 'hello'
+detach     exit 0 '0'
+ditto      exit 0 'hello'
+tar+gzip   exit 0 '1'
+plutil     exit 0 'OK'
+pipeline   exit 0 'a'
+sw_vers    exit 0 'Mac OS X'

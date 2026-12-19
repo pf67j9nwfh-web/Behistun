@@ -1,0 +1,24 @@
+zlib 1.2.3 compress 0 len 66 uncompress 0 same 1 crc32 d24d4bbc adler 3fa5225c
+gzip deflate 1 total 78 inflate 1 same 1
+bzip2 0 len 111 decompress 0 same 1
+iconv MacRoman->UTF-8 636166c3a920e280a220e28093
+iconv UTF-8->SJIS 93fa967b
+iconv Latin1->UTF-16BE 00e9007400e9
+libxml2 2.7.3 parse ok xpath 'B & C' sum 21.5 dump 155 bytes, has latin1 e-acute 1
+sqlite 3.6.12 open 0
+  row id=3 name=gamma v=NULL typeof(v)=null
+  row id=2 name=beta v=2.25 typeof(v)=real
+  row id=1 name=alpha v=1.5 typeof(v)=real
+  bind step 101  row name=été hex(b)=0001FF length(name)=3 upper('abc')=ABC round(sum(v),2)=3.75 count(*)=4
+  row x=Inf
+  row x=0.0
+  row x=0.333333333333333
+MD5 7ebe1bf82a41b7ef2269e953149d6bdc
+SHA1 ef449285c79da62473b04b79ce8001c2d066a056
+AES-128 ECB a85ad2af7d3ef7a54f6a774ad7febc42
+AES round trip 1
+BN modexp 921051386 square 026D9981D157EAF118396068AF55A1A57B8CBE18964BD11444
+CC_SHA256 fb40cc4a6d4475bf3145e56a8f7c99776b33c09f96becf00472eaeeda628ec0a
+CCHmac SHA1 770d2325ee84fc102997afa0626a632e3c8e1f68
+CCCrypt AES-CBC 0 len 48 08eaec72a2775e8a412e92731f4a4a2e
+setupterm vt100 0 cols 80 clear has ESC[ 1

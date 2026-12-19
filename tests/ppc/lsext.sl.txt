@@ -1,0 +1,6 @@
+t2.xls: err 0 start 3
+Workbook1.xls: err 0 start 10
+noext: err 0 start 4294967295
+a.b.doc: err 0 start 4
+x.cwk: err 0 start 2
+archive.tar.gz: err 0 start 12

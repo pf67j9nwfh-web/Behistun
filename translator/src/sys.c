@@ -1,0 +1,2580 @@
+/* sys.c - the BSD system calls of a 32-bit PowerPC Darwin process, made on this Mac.
+
+   Calling convention ("sc", xnu ppc): r0 = number, arguments in r3..r10 (a 64-bit argument takes
+   two registers, high word first, no padding); the result in r3 (r3:r4 for 64-bit results). On
+   success the kernel returns to the instruction after the one following "sc" (that one is the
+   branch to cerror); on failure to it, with the errno in r3. Mach traps (negative numbers) return
+   to the next instruction with a kern_return_t in r3: mach.c.
+
+   Structures are converted between the guest's big-endian 32-bit layouts and this Mac's. File
+   descriptors are the host's own. Paths of the PowerPC system (/System, /usr/lib, ...) come from
+   the root folder (sys_path). */
+#include <pthread.h>
+#define _DARWIN_UNLIMITED_SELECT 1   /* (select with more than FD_SETSIZE descriptors) */
+#include <semaphore.h>
+#include "ppcx.h"
+void cgs_store_untrack(u32 a, u32 len);          /* cgs_win.h: a window store the kernel writes into is no longer tracked */
+#include <mach/vm_inherit.h>
+#include <sys/syscall.h>
+#include <sys/shm.h>
+#include <poll.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <termios.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
+#include <copyfile.h>
+#include <sys/mman.h>
+#include <sys/sem.h>
+#include <sys/msg.h>
+#include <sys/time.h>
+#include <sys/resource.h>
+#include <sys/file.h>
+#include <sys/sysctl.h>
+#include <sys/ioctl.h>
+#include <ctype.h>
+#include <sys/mman.h>
+#include <sys/uio.h>
+#include <sys/attr.h>
+#include <sys/socket.h>
+#include <dirent.h>
+#include <limits.h>
+#include <sys/event.h>
+#include <sys/mount.h>
+#include <sys/fsgetpath.h>
+
+char g_root[1024];
+static u64 g_nofile_soft;                          /* a guest's open-file limit below ppcx's own (setrlimit) */
+int g_trace;
+
+void sys_init(const char *root) { snprintf(g_root, sizeof g_root, "%s", root ? root : ""); }
+
+/* The PowerPC system's own files come from the root (the Snow Leopard export); everything else is
+   this Mac's. A path is taken from the root when it exists there. */
+/* a host path as the guest sees it (F_GETPATH, realpath): without the root and ".prebridge" */
+static void guest_path(char *p) {
+    size_t rl = strlen(g_root), l;
+    if (rl && !strncmp(p, g_root, rl) && p[rl] == '/') memmove(p, p + rl, strlen(p + rl) + 1);
+    l = strlen(p);
+    if (l > 10 && !strcmp(p + l - 10, ".prebridge")) p[l - 10] = 0;
+}
+/* "/" is this Mac's root for the apps (below); Behistun's agents keep the root's copy: the guest fontd,
+   given this Mac's root, found no fonts in the system and local domains ("No fonts found for domain 0x8") */
+/* Behistun's coreservicesd agent sees itself as root, as coreservicesd was: its system universe is then not
+   the one of the user it serves (both were uid 501's, and FileIDTreeServerInitCallbacks locked the same
+   universe twice: every client waited for ever). The host still checks the user's own rights. */
+static int csd_root(void) { static int on = -1; if (on < 0) { const char *a = getenv("OAH_AGENT"); on = a && !strcmp(a, "com.behistun.ppc.coreservicesd") && !getenv("PPCX_NO_CSD_ROOT"); } return on; }
+/* "/" is this Mac's root for apps and for the coreservicesd agent, not for fontd (whose fonts are the root's).
+   The agent holds the session's File Manager universe: with its "/" the root's copy, both volumes were
+   /Library/Behistun there, a volume's name found none (FSMakeFSSpec "Macintosh HD:" -43 in every app) and
+   the open panels' Go to Folder went nowhere. */
+static int root_is_host(void) {
+    static int on = -1;
+    if (on < 0) { const char *a = getenv("OAH_AGENT"); on = !getenv("PPCX_ROOTDIR_ROOT") && (!a || !strcmp(a, "com.behistun.ppc.coreservicesd")); }
+    return on;
+}
+int sys_root_is_host(void) { return root_is_host(); }
+/* PPCX_PREBRIDGE_DYLD=1 (ROOT/rpython): a library's ".prebridge" copy stands for it only for dyld (the
+   syscall made from dyld's own code), not for a program reading the file. install.sh's patch step under
+   this Python wrote libSystem.B.dylib.prebridge and then read libSystem.B.dylib as that new, empty file. */
+static __thread int t_sys_dyld = 1;
+static int prebridge_for_caller(void) {
+    static int on = -1; if (on < 0) on = getenv("PPCX_PREBRIDGE_DYLD") ? 1 : 0;
+    return !on || t_sys_dyld;
+}
+/* A name new to /System is made in the root's copy (sys_path0): this Mac's system volume is sealed. So is a new
+   font in /Library/Fonts: PowerPC programs' font server reads the root's copy, and a suitcase an installer put in
+   this Mac's folder was never seen (iWork's Palatino, Bank Gothic... on the VM). PPCX_NO_FONTSNEW=1: this Mac's
+   folder for those, as before. */
+static int sys_new_in_root(const char *g) {
+    static int off = -1, foff = -1;
+    if (off < 0) { off = getenv("PPCX_NO_SYSNEW") ? 1 : 0; foff = getenv("PPCX_NO_FONTSNEW") ? 1 : 0; }
+    return !off && (!strncmp(g, "/System/", 8) || (!foff && !strncmp(g, "/Library/Fonts/", 15) && g[15] && !strchr(g + 15, '/')));
+}
+/* unlink and rename take the guest's path as this Mac's (they must not reach the root's own files), except for a
+   name that sys_new_in_root puts in the root's copy: there, the copy's file (exist: unlink, a rename's source),
+   or for a rename's target that this Mac does not have, the copy's folder - a font an installer wrote under a
+   temporary name and renamed went back out to this Mac's /Library/Fonts. */
+static const char *nr_path(const char *g, char *buf, size_t size, int exist) {
+    struct stat st; const char *sl;
+    if (!g_root[0] || g[0] != '/' || !sys_new_in_root(g) || !lstat(g, &st)) return g;
+    snprintf(buf, size, "%s%s", g_root, g);
+    if (exist) return lstat(buf, &st) ? g : buf;
+    if (!(sl = strrchr(buf, '/')) || sl == buf) return g;
+    {   char par[PATH_MAX]; snprintf(par, sizeof par, "%.*s", (int)(sl - buf), buf);
+        return !stat(par, &st) && S_ISDIR(st.st_mode) ? buf : g; }
+}
+static const char *sys_path0(const char *g, char *buf, size_t size) {
+    struct stat st;
+    if (!strcmp(g, "/var/db/mds/messages/se_SecurityMessages") || !strcmp(g, "/private/var/db/mds/messages/se_SecurityMessages")) {
+        /* securityd's notification segment (10.6): gone from today's macOS, and Security's keychain set-up throws
+           without it (Keynote crashed opening a theme). An empty one of our own: no notifications. */
+        const char *h = getenv("HOME"); int fd;
+        snprintf(buf, size, "%s/Library/Caches/ppcx", h ? h : "/tmp"); mkdir(buf, 0755);
+        snprintf(buf, size, "%s/Library/Caches/ppcx/se_SecurityMessages", h ? h : "/tmp");
+        if (stat(buf, &st) && (fd = open(buf, O_CREAT | O_WRONLY, 0644)) >= 0) { char z[64] = { 0 }; write(fd, z, sizeof z); close(fd); }
+        return buf;
+    }
+    if (g_root[0] && !strncmp(g, "/.vol/", 6) && !getenv("PPCX_NO_VOLMERGE")) {
+        /* /.vol/<dev>/<dir id>/<name>: a directory of the root that this Mac also has (/Library/Application
+           Support: the root's has iWork '09) stands for both. A name the root's copy lacks is this Mac's: Carbon
+           (an FSRef made from the parent's id) found no Adobe folder in the root's Application Support, made
+           one there - and from then on every Adobe CS2 app, under Rosetta too, saw an empty Adobe folder
+           ("missing required system fonts", "user name or serial number missing"). */
+        const char *s = strchr(g + 6, '/'), *rest = s ? strchr(s + 1, '/') : 0;
+        if (rest && rest[1]) {
+            char dir[PATH_MAX], hp[PATH_MAX]; int fd; size_t rl = strlen(g_root);
+            snprintf(dir, sizeof dir, "%.*s", (int)(rest - g), g);
+            if ((fd = open(dir, O_RDONLY | O_DIRECTORY)) >= 0) {
+                int ok = fcntl(fd, F_GETPATH, hp) == 0; close(fd);
+                if (ok && !strcmp(hp, "/") && root_is_host()) {
+                    /* a name in "/" (this Mac's root, below) by the root's id: the guest's path for it, so the
+                       root's copy still comes first (FSFindFolder's Fonts folder from the volume's root
+                       FSRef was this Mac's /System/Library/Fonts: the guest fontd served no fonts) */
+                    char gp[PATH_MAX];
+                    snprintf(gp, sizeof gp, "%s", rest);
+                    return sys_path(gp, buf, size);
+                }
+                if (ok && !strncmp(hp, g_root, rl) && hp[rl] == '/') {
+                    char gp[PATH_MAX]; struct stat st;
+                    snprintf(gp, sizeof gp, "%s%s", hp + rl, rest);   /* the guest's path for it */
+                    snprintf(buf, size, "%s%s", hp, rest);
+                    if (lstat(buf, &st) && !stat(hp + rl, &st) && S_ISDIR(st.st_mode)
+                        && !(sys_new_in_root(gp) && lstat(gp, &st))) {   /* not in the root's copy, and this Mac has the folder: its */
+                        snprintf(buf, size, "%s", gp);
+                        TR(1, "[sys] %s -> %s (this Mac's side of a merged folder)\n", g, buf);
+                    }
+                    return buf;
+                }
+            }
+        }
+    }
+    if (g[0] == '/' && (!g[1] || (g[1] == '.' && !g[2])) && root_is_host()) {
+        /* "/" itself is this Mac's root (its entries and its IDs: 2, parent 1), not the root's copy: the
+           File Manager's FSRef for "/" was the folder /Library/Behistun, which has no Users, and
+           DesktopServices found no node for the home folder (every open and save panel crashed) */
+        snprintf(buf, size, "/"); return buf;
+    }
+    if (g_root[0] && (!strcmp(g, "/Applications") || !strcmp(g, "/Applications/") || !strcmp(g, "/Applications/Utilities"))
+        && root_is_host() && !getenv("PPCX_ROOT_APPS")) {
+        /* the Applications folder is this Mac's (the root's copy has only Utilities/Java): an open panel showed
+           Utilities alone there (under Rosetta, all the apps). Deeper paths still look in the root first
+           (/Applications/Utilities/Java/... is the root's). PPCX_ROOT_APPS=1: the root's. */
+        snprintf(buf, size, "%s", g); return buf;
+    }
+    if (g_root[0] && g[0] == '/') {
+        /* Rosetta's install marks ~2,000 functions of the PowerPC libraries as bridges for its shim
+           (twi 31,r0,ID): the copy from before the marks (LIB.prebridge) is Apple's code. (Also for a
+           path already inside the root: Behistun's launch script names the guest frameworks that way.) */
+        char real[PATH_MAX];
+        size_t rl = strlen(g_root);
+        if (!strncmp(g, g_root, rl) && g[rl] == '/') snprintf(buf, size, "%s", g);
+        else snprintf(buf, size, "%s%s", g_root, g);
+        if (!lstat(buf, &st)) {
+            /* (through symbolic links: libgcc_s.1.dylib is libSystem, and must be the same file) */
+            if (S_ISLNK(st.st_mode) && realpath(buf, real)) snprintf(buf, size, "%s", real);
+            if (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode)) {
+                size_t l = strlen(buf);
+                if (l + 11 < size && prebridge_for_caller()) { strcpy(buf + l, ".prebridge"); if (!stat(buf, &st)) return buf; buf[l] = 0; }
+            }
+            return buf;
+        }
+        if (sys_new_in_root(g)) {
+            /* A new name in /System: this Mac's system volume is sealed (read-only even for root), so a
+               file or folder made there goes into the root's copy of the folder when it has one.
+               AppleWorks 6's Installer VISE puts "Equation Editor Fonts" in FindFolder's system Fonts
+               folder, /System/Library/Fonts: "Error creating file. 1008:5,-5000 Access denied error",
+               then "You do not have enough access privileges", and nothing was installed.
+               PPCX_NO_SYSNEW=1: this Mac's path, as before. */
+            const char *sl = strrchr(buf, '/');
+            if (lstat(g, &st) && sl && sl > buf) {
+                char par[PATH_MAX];
+                snprintf(par, sizeof par, "%.*s", (int)(sl - buf), buf);
+                if (!stat(par, &st) && S_ISDIR(st.st_mode)) { TR(1, "[sys] %s -> %s (new in the root copy)\n", g, buf); return buf; }
+            }
+        }
+        /* BridgeSupport descriptions the root lacks are not taken from this Mac: today's are another format, and
+           RubyCocoa stopped at this Mac's /System/Library/BridgeSupport/libSystem.bridgesupport ("expected attribute
+           `type' for element `struct'"; tests/ppc/rbq). Missing, the bridges go on without them.
+           PPCX_HOST_BRIDGESUPPORT=1: this Mac's, as before. */
+        if (strstr(g, "/BridgeSupport/") && !strncmp(g, "/System/", 8) && !getenv("PPCX_HOST_BRIDGESUPPORT")) {
+            TR(1, "[sys] %s -> %s (BridgeSupport: the root's only)\n", g, buf);
+            return buf;
+        }
+    }
+    snprintf(buf, size, "%s", g);
+    return buf;
+}
+
+/* A File Manager short name: a long name cut to 31 characters with "#" and the file ID in hex, from an FSSpec
+   ("MBS REALbasic Cocoa#F6499.dylib"). HFS+ found such a name by its ID; here it is the file of that ID on
+   the parent's volume, when it is in that same folder and its name begins the same way (Mactracker's
+   REALbasic plugins: none loaded, and it quit at launch). A '?' stands for any characters (below).
+   PPCX_NO_MANGLED=1 disables. */
+static const char *mangled(const char *h, char *buf, size_t size) {
+    const char *sl = strrchr(h, '/'), *hash, *p; char par[PATH_MAX], pp[PATH_MAX], fp[PATH_MAX], vp[64];
+    unsigned long id = 0; int n = 0, fd; struct stat ps, st;
+    if (!sl || !(hash = strrchr(sl, '#')) || hash - sl - 1 < 1 || strlen(sl + 1) > 31 || getenv("PPCX_NO_MANGLED")) return 0;
+    for (p = hash + 1; *p && *p != '.'; p++, n++) { if (!isxdigit((unsigned char)*p) || n >= 8) return 0; id = id * 16 + (unsigned long)(isdigit((unsigned char)*p) ? *p - '0' : (tolower((unsigned char)*p) - 'a' + 10)); }
+    if (!n || !lstat(h, &st)) return 0;
+    snprintf(par, sizeof par, "%.*s", (int)(sl - h), h); if (!par[0]) strcpy(par, "/");
+    if (stat(par, &ps)) { TR(2, "[sys] short name %s: folder %s: %s\n", h, par, strerror(errno)); return 0; }
+    snprintf(vp, sizeof vp, "/.vol/%d/%lu", (int)ps.st_dev, id);
+    if ((fd = open(vp, O_RDONLY | O_NONBLOCK)) < 0) { TR(1, "[sys] short name %s: no file %s (%s)\n", h, vp, strerror(errno)); return 0; }
+    n = fcntl(fd, F_GETPATH, fp); close(fd);
+    if (n) return 0;
+    /* The folder: by its path, or - where it cannot be opened - by the file's parent ID. macOS keeps processes out
+       of $TMPDIR/TemporaryItems ("Operation not permitted"), where the File Manager's safe save puts the new file
+       under a long name: TextWrangler's Save failed with fnfErr (-43) (ioErr before) on a Mac without Full Disk
+       Access for the app. */
+    if ((fd = open(par, O_RDONLY | O_NONBLOCK)) >= 0) { n = fcntl(fd, F_GETPATH, pp); close(fd); }
+    else {
+        struct attrlist al; struct { u_int32_t len; u_int64_t parent; } __attribute__((packed)) ab; const char *s2 = strrchr(fp, '/');
+        memset(&al, 0, sizeof al); al.bitmapcount = ATTR_BIT_MAP_COUNT; al.commonattr = ATTR_CMN_PARENTID;
+        if (!s2 || getattrlist(vp, &al, &ab, sizeof ab, 0) || ab.parent != (u_int64_t)ps.st_ino) {
+            TR(1, "[sys] short name %s: folder %s not open (%s), and not the file's parent\n", h, par, strerror(errno)); return 0; }
+        snprintf(pp, sizeof pp, "%.*s", (int)(s2 - fp), fp); n = 0;
+    }
+    {   const char *fs = strrchr(fp, '/'); size_t pre = (size_t)(hash - sl - 1);
+        /* a character the short name could not hold in MacRoman is a '?' there (华文黑体.ttf -> "???#4D254.ttf",
+           Photoshop CS2's font list: "a program error" at launch): the name is compared up to the first '?', and
+           then the extension must be the same */
+        const char *q = memchr(sl + 1, '?', pre);
+        if (q) {
+            const char *e1 = strrchr(hash, '.'), *e2 = fs ? strrchr(fs + 1, '.') : 0;
+            pre = (size_t)(q - sl - 1);
+            if (!e1 != !e2 || (e1 && strcasecmp(e1, e2))) return 0;
+        }
+        if (n || !fs || (size_t)(fs - fp) != strlen(pp) || strncmp(fp, pp, strlen(pp)) || strncmp(fs + 1, sl + 1, pre)) { TR(1, "[sys] short name %s: file %s is not in %s\n", h, fp, pp); return 0; } }
+    snprintf(buf, size, "%s", fp);
+    TR(1, "[sys] short name %s -> %s\n", h, buf);
+    return buf;
+}
+/* /tmp, /var and /etc: this Mac's are links on the sealed system volume, whose file IDs are not the Data
+   volume's - and every file here has the Data volume's device. The File Manager took /tmp's own ID for a
+   file of the Data volume (/.vol/<data>/<id>: a terminfo file of Homebrew's) and the open panels' Go to
+   Folder of /tmp/... went nowhere. They are their /private folders here. PPCX_NO_PRIVLINKS: as is. */
+static const char *priv_path(const char *g, char *t, size_t n) {
+    static const char *const ln[] = { "/tmp", "/var", "/etc" }; int k;
+    if (!root_is_host() || getenv("PPCX_NO_PRIVLINKS")) return g;
+    /* (the links themselves only: below them the kernel resolves to the Data volume's own objects, and
+       rewriting every /var/... path made Mactracker's launch hang about one time in two) */
+    for (k = 0; k < 3; k++) { size_t l = strlen(ln[k]); if (!strncmp(g, ln[k], l) && (!g[l] || (g[l] == '/' && !g[l + 1]))) { snprintf(t, n, "/private%s", ln[k]); return t; } }
+    return g;
+}
+/* Address Book: 10.6's AddressBook.framework keeps its database in ~/Library/Application Support/AddressBook and
+   its settings in ~/Library/Preferences/com.apple.AddressBook.plist. Both are today's Contacts data, which macOS
+   keeps from other processes ("Operation not permitted"): [ABAddressBook sharedAddressBook] was nil ("Can't
+   ABACQUIRE_FILE_LOCK"), and even a person made in memory had no vCard. Contacts' store is also a newer Core Data
+   model than 10.6's, which must not be opened (let alone migrated) by it. PowerPC apps get an address book of
+   their own instead: those paths are ~/Library/Application Support/Behistun/AddressBook here (the settings file
+   inside it, with the temporary siblings CFPreferences writes and renames). tests/ppc/abq.
+   PPCX_NO_ABREDIRECT=1: the real paths, as before. */
+/* The same for Calendar Store: 10.6's CalendarStore (and iCal-era apps through it) opened and wrote
+   ~/Library/Calendars ("Calendar Cache", made with two default calendars where there was none: calq on GG),
+   the folder today's Calendar keeps (or kept, before a migration) the user's data in, and SyncServices' data.
+   PowerPC apps get their own: Behistun/Calendars, Behistun/SyncServices. PPCX_NO_ABREDIRECT=1 turns all of
+   these off. */
+/* Sealed root volume (/): macOS 10.15+ mounts / read-only (EROFS), whereas Mac OS X 10.4-10.6 allowed
+   apps and installers to write top-level files there (e.g. Vue 5 Esprit's installer writes
+   /.uninstallinfos.log and calls fprintf(NULL, ...) on EROFS). Redirect top-level /<name> writes that
+   hit EROFS (and subsequent lookups/unlinks of those redirected files) into ~/Library/Application Support/Behistun/root/<name>.
+   PPCX_NO_ROOTREDIRECT=1 disables. */
+static const char *ro_root_dir(char *d, size_t n) {
+    const char *h = getenv("HOME");
+    if (!h || !*h || h[0] != '/' || getenv("PPCX_NO_ROOTREDIRECT")) return 0;
+    snprintf(d, n, "%s/Library/Application Support/Behistun/root", h);
+    return d;
+}
+static const char *ro_root_lookup(const char *g, char *t, size_t n) {
+    char d[PATH_MAX]; struct stat st;
+    if (!g || g[0] != '/' || !g[1] || strchr(g + 1, '/')) return g;
+    if (!ro_root_dir(d, sizeof d)) return g;
+    snprintf(t, n, "%s/%s", d, g + 1);
+    if (lstat(t, &st) == 0 && lstat(g, &st) != 0) return t;
+    return g;
+}
+static const char *ab_path(const char *g, char *t, size_t n) {
+    static int on = -1; static char home[PATH_MAX]; static size_t hl;
+    static const struct { const char *from, *to; int file; } map[] = {
+        { "/Library/Application Support/AddressBook", "AddressBook", 0 },
+        { "/Library/Preferences/com.apple.AddressBook.plist", "AddressBook/com.apple.AddressBook.plist", 1 },
+        { "/Library/Calendars", "Calendars", 0 },
+        { "/Library/Application Support/SyncServices", "SyncServices", 0 },
+        { 0, 0, 0 } };
+    const char *rest; int k;
+    {   const char *m = media_path(g, t, n); if (m != g) return m; }   /* (com.apple.iApps.plist: media.c) */
+    {   const char *m = ro_root_lookup(g, t, n); if (m != g) return m; }
+    if (on < 0) { const char *h = getenv("HOME"); on = h && *h && h[0] == '/' && !getenv("PPCX_NO_ABREDIRECT"); if (on) { snprintf(home, sizeof home, "%s", h); hl = strlen(home); } }
+    if (!on || strncmp(g, home, hl) || g[hl] != '/') return g;
+    rest = g + hl;
+    for (k = 0; map[k].from; k++) {
+        size_t fl = strlen(map[k].from); char e;
+        if (strncmp(rest, map[k].from, fl)) continue;
+        e = rest[fl];
+        if (e && e != '/' && !(map[k].file && e == '.')) continue;   /* (a settings file: also its temporary siblings) */
+        snprintf(t, n, "%s/Library/Application Support/Behistun/%s%s", home, map[k].to, rest + fl);
+        {   char d[PATH_MAX]; snprintf(d, sizeof d, "%s/Library/Application Support/Behistun", home); mkdir(d, 0755);
+            if (map[k].file) { strlcat(d, "/", sizeof d); strlcat(d, map[k].to, sizeof d); *strrchr(d, '/') = 0; mkdir(d, 0755); } }
+        TR(2, "[sys] %s -> %s (PowerPC apps' own copy)\n", g, t);
+        return t;
+    }
+    return g;
+}
+/* A /.vol/<dev>/<folder id>/name path whose folder is the root's copy of a system folder and whose name is not in
+   that copy: the guest sees /System/Library/CoreServices as the root's folder merged with this Mac's, and the File
+   Manager names a child by the folder's ID - Finder.app or System Events.app (only on this Mac) were not found
+   there (FSPathMakeRef ok, then getattrlist ENOENT). AppleScript read no terminology for "tell application
+   "Finder"" (OSACopyScriptingDefinition -192) and failed with -1753. Such a name is looked for in this Mac's folder
+   of the same path, or on the sealed system volume (below). PPCX_NO_VOLMERGE=1: as before. */
+#include <sys/fsgetpath.h>
+/* (the ID on the sealed system volume, then the rest of the path there) */
+static const char *vol_sys(const char *g, unsigned long long ino, int k, struct statfs *mt, int cnt, char *out, size_t n) {
+    fsid_t sfs; int i, sf = 0; char dp[PATH_MAX]; struct stat st;
+    for (i = 0; i < cnt; i++) if (!strcmp(mt[i].f_mntonname, "/")) { sfs = mt[i].f_fsid; sf = 1; break; }
+    if (!sf || ino > 0xffffffffull || fsgetpath(dp, sizeof dp, &sfs, ino | 0x0FFFFFFF00000000ull) < 0) return 0;
+    snprintf(out, n, "%s%s", dp, g + 6 + k);
+    if (lstat(out, &st)) return 0;
+    TR(1, "[sys] %s: a system volume folder, %s\n", g, out);
+    return out;
+}
+/* IDs the guest was given for folders and files of the sealed system volume (by getattrlist: attr.c), as 32
+   bits. The same small number can name something else on the Data volume, which the plain /.vol path finds
+   first: on the macOS 27.2 VM, /System/Library/CoreServices's 201244 was a man page there, and FSRefMakePath
+   for Finder.app walked up to /Library/Developer/.../Labeled_AttributeMetaclass5.34.3pm/Finder.app - "tell
+   application "Finder"" found no dictionary and "startup disk" did not compile (-1753). Such IDs go to the
+   system volume first. */
+static u32 g_sysids[4096]; static pthread_mutex_t g_sysid_mx = PTHREAD_MUTEX_INITIALIZER;
+static int sysid_has(u32 id) { u32 h = (id * 2654435761u) >> 20, i; for (i = 0; i < 4096; i++) { u32 v = __atomic_load_n(&g_sysids[(h + i) & 4095], __ATOMIC_RELAXED); if (!v) return 0; if (v == id) return 1; } return 0; }
+static void sysid_add(u32 id) {
+    u32 h = (id * 2654435761u) >> 20, i;
+    if (id <= 2 || sysid_has(id)) return;
+    pthread_mutex_lock(&g_sysid_mx);
+    for (i = 0; i < 4096; i++) { u32 *v = &g_sysids[(h + i) & 4095]; if (*v == id) break; if (!*v) { __atomic_store_n(v, id, __ATOMIC_RELAXED); break; } }
+    pthread_mutex_unlock(&g_sysid_mx);
+}
+void sys_note_sysids(const char *hpath, unsigned opts) {
+    /* (their 64-bit IDs say so: 0x0FFFFFFF00000000 plus the number; the fsid is the Data volume's) */
+    static int off = -1; struct attrlist q; struct { u32 len; u64 fid, pid; } __attribute__((packed)) ids;
+    if (off < 0) off = getenv("PPCX_NO_VOLMERGE") != NULL;
+    if (off || !hpath || (strncmp(hpath, "/System/", 8) && strncmp(hpath, "/usr/", 5) && strncmp(hpath, "/bin/", 5) && strncmp(hpath, "/sbin/", 6))) return;
+    if (!strncmp(hpath, "/System/Volumes/", 16)) return;
+    memset(&q, 0, sizeof q); q.bitmapcount = ATTR_BIT_MAP_COUNT; q.commonattr = ATTR_CMN_FILEID | ATTR_CMN_PARENTID;
+    if (getattrlist(hpath, &q, &ids, sizeof ids, opts & FSOPT_NOFOLLOW)) return;
+    if ((ids.fid >> 32) == 0x0FFFFFFFu) sysid_add((u32)ids.fid);
+    if ((ids.pid >> 32) == 0x0FFFFFFFu) sysid_add((u32)ids.pid);
+}
+/* fsgetpath(2) given such an ID with the Data volume's fsid (CarbonCore's FSRefMakePath, from an FSRef the guest
+   got for /System/Library/CoreServices/Finder.app): the same number on the Data volume is some other file - on
+   the macOS 27.2 VM Finder.app's 212346 was a /private/var/db/uuidtext file, so "tell application "Finder""
+   read no dictionary ("class of startup disk" gave "constant", "folder ... of startup disk" -1753), and
+   whether it failed depended on what the Data volume held under that number (tests/ppc/aeq passed, then not).
+   An ID the guest was given for the system volume goes there first. PPCX_NO_VOLMERGE=1: as before. */
+static u32 data_vol_dev(void) {
+    static u32 d; static int init;
+    if (!init) { struct stat st; if (!stat("/System/Volumes/Data", &st) || !stat("/Library", &st)) d = (u32)st.st_dev; init = 1; }
+    return d;
+}
+static int sysid_prefill(void);
+static ssize_t fsgetpath_sysid(char *b, size_t n, fsid_t *fs, u64 id) {
+    struct statfs *mt; int cnt, i; ssize_t r;
+    if ((u32)fs->val[0] == data_vol_dev() && id > 2 && id <= 0xffffffffull && !sysid_has((u32)id)) sysid_prefill();
+    if ((u32)fs->val[0] == data_vol_dev() && id > 2 && id <= 0xffffffffull && sysid_has((u32)id) && !getenv("PPCX_NO_VOLMERGE")) {
+        cnt = getmntinfo(&mt, MNT_NOWAIT);
+        for (i = 0; i < cnt; i++) if (!strcmp(mt[i].f_mntonname, "/")) {
+            if (mt[i].f_fsid.val[0] == fs->val[0]) break;
+            if ((r = fsgetpath(b, n, &mt[i].f_fsid, id | 0x0FFFFFFF00000000ull)) >= 0) {
+                TR(1, "[sys] fsgetpath: %llu is a system volume ID, %s\n", (unsigned long long)id, b);
+                return r;
+            }
+            break;
+        }
+    }
+    return fsgetpath(b, n, fs, id);
+}
+/* IDs of the system volume's apps and folders a program may name by ID without having looked them up itself (an
+   FSRef or alias kept by another process - OSA's terminology of "Finder" - or Launch Services): the folders below
+   are listed once, on the first ID that is not known, and their entries noted. PPCX_NO_SYSIDFILL=1: not. */
+#include <dirent.h>
+static int sysid_prefill(void) {
+    static int done; static const char *dirs[] = { "/System/Library/CoreServices", "/System/Applications",
+        "/System/Applications/Utilities", "/System/Library/CoreServices/Applications", "/System/Library", 0 };
+    int i; char p[PATH_MAX];
+    if (done || getenv("PPCX_NO_SYSIDFILL")) return 0;
+    done = 1;
+    for (i = 0; dirs[i]; i++) {
+        DIR *d = opendir(dirs[i]); struct dirent *e;
+        if (!d) continue;
+        sys_note_sysids(dirs[i], 0);
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            snprintf(p, sizeof p, "%s/%s", dirs[i], e->d_name);
+            sys_note_sysids(p, 0);
+        }
+        closedir(d);
+    }
+    TR(1, "[sys] system volume IDs of %s and the other app folders noted\n", dirs[0]);
+    return 1;
+}
+static const char *vol_merge(const char *g, char *out, size_t n) {
+    unsigned long long dev, ino; int k = 0, cnt, i, found = 0, en; struct statfs *mt; fsid_t fs; char dp[PATH_MAX]; struct stat st;
+    const char *root = g_root, *r; size_t rl = strlen(root);
+    if (!rl || strncmp(g, "/.vol/", 6) || getenv("PPCX_NO_VOLMERGE")) return 0;
+    if (sscanf(g + 6, "%llu/%llu%n", &dev, &ino, &k) != 2 || (g[6 + k] && g[6 + k] != '/')) return 0;
+    if ((u32)dev == data_vol_dev() && ino <= 0xffffffffull && ino > 2 && !sysid_has((u32)ino)) sysid_prefill();
+    if ((u32)dev == data_vol_dev() && ino <= 0xffffffffull && sysid_has((u32)ino)) {
+        cnt = getmntinfo(&mt, MNT_NOWAIT);
+        if ((r = vol_sys(g, ino, k, mt, cnt, out, n))) return r;
+    }
+    if (!lstat(g, &st)) return 0;
+    en = errno; if (en != ENOENT && en != ENOTDIR) return 0;
+    cnt = getmntinfo(&mt, MNT_NOWAIT);
+    for (i = 0; i < cnt; i++) if ((unsigned long long)(unsigned)mt[i].f_fsid.val[0] == dev) { fs = mt[i].f_fsid; found = 1; break; }
+    if (!found) return 0;
+    /* Not an ID of the Data volume: a folder of the sealed system volume (/System/Library/CoreServices),
+       whose IDs are 0x0FFFFFFF00000000 plus a small number - the guest's 32-bit folder ID kept only the small
+       number, and the File Manager put it on the startup (Data) volume's /.vol path. Finder.app and System
+       Events.app were not found by "tell application". The same small number can also be a Data volume file
+       (ENOTDIR: so on the 27.2 VM, Finder's terminology was not found and "startup disk" did not compile) or
+       an unrelated Data folder without that name: the system volume is tried then too. */
+    if (fsgetpath(dp, sizeof dp, &fs, ino) < 0 || en == ENOTDIR) return vol_sys(g, ino, k, mt, cnt, out, n);
+    if (!g[6 + k] || !g[7 + k]) return 0;          /* (the root's folder itself: as it is) */
+    if (!strncmp(dp, "/System/Volumes/Data/", 21)) memmove(dp, dp + 20, strlen(dp + 20) + 1);
+    if (strncmp(dp, root, rl) || dp[rl] != '/') return vol_sys(g, ino, k, mt, cnt, out, n);
+    snprintf(out, n, "%s%s", dp + rl, g + 6 + k);
+    if (lstat(out, &st)) return (r = vol_sys(g, ino, k, mt, cnt, out, n)) ? r : 0;
+    TR(1, "[sys] %s: not in the root's %s, this Mac's %s\n", g, dp, out);
+    return out;
+}
+const char *sys_path(const char *g, char *buf, size_t size) {
+    char pv[PATH_MAX], av[PATH_MAX], vm[PATH_MAX]; const char *r, *m; char t[PATH_MAX];
+    if ((m = vol_merge(g, vm, sizeof vm))) g = m;
+    g = ab_path(g, av, sizeof av);
+    g = priv_path(g, pv, sizeof pv);
+    r = sys_path0(g, buf, size);
+    if (strchr(r, '#')) {
+        snprintf(t, sizeof t, "%s", r); if ((m = mangled(t, buf, size))) return m;
+        /* (a /.vol/<dev>/<dir id>/name path came back under the root, where its folder is not: as given too) */
+        if (!strncmp(g, "/.vol/", 6) && strcmp(g, t)) { char t2[PATH_MAX]; snprintf(t2, sizeof t2, "%s", g); if ((m = mangled(t2, buf, size))) return m; snprintf(buf, size, "%s", t); return buf; }
+    }
+    return r;
+}
+
+/* sys_path for calls that do not follow a final symbolic link (lstat, readlink, getattrlist with
+   FSOPT_NOFOLLOW): a link stays a link (realpath walks with them: CFM's XLib containers got EINVAL) */
+static const char *sys_lpath(const char *g, char *buf, size_t size) {
+    size_t rl = strlen(g_root); struct stat st; char pv[PATH_MAX];
+    g = priv_path(g, pv, sizeof pv);
+    if (g_root[0] && g[0] == '/') {
+        if (!strncmp(g, g_root, rl) && g[rl] == '/') snprintf(buf, size, "%s", g); else snprintf(buf, size, "%s%s", g_root, g);
+        if (!lstat(buf, &st) && S_ISLNK(st.st_mode)) return buf;
+    }
+    return sys_path(g, buf, size);
+}
+#define A(n) (c->gpr[3 + (n)])
+#define GSTR(n) ((const char *)GPTR(A(n)))
+
+static void ret(cpu_t *c, s64 v) {               /* host-style result: -1 with errno, or a value */
+    if (v < 0) { c->gpr[3] = (u32)errno; c->pc += 4; TR(1, "[sys]   -> errno %d\n", errno); }
+    else { c->gpr[3] = (u32)v; c->pc += 8; }
+}
+static void ret_err(cpu_t *c, int e) { c->gpr[3] = (u32)e; c->pc += 4; }
+static void ret_ok(cpu_t *c, u32 v) { c->gpr[3] = v; c->pc += 8; }
+static void ret64(cpu_t *c, s64 v) {
+    if (v < 0) { c->gpr[3] = (u32)errno; c->pc += 4; }
+    else { c->gpr[3] = (u32)((u64)v >> 32); c->gpr[4] = (u32)v; c->pc += 8; }
+}
+
+/* ---- struct stat (old, 96 bytes) and stat64 (108 bytes), big-endian, power alignment ---- */
+static void put_stat(u32 a, const struct stat *s) {
+    memset(GPTR(a), 0, 96);
+    st32(a + 0, (u32)s->st_dev); st32(a + 4, (u32)s->st_ino); st16(a + 8, s->st_mode); st16(a + 10, s->st_nlink);
+    st32(a + 12, s->st_uid); st32(a + 16, s->st_gid); st32(a + 20, (u32)s->st_rdev);
+    st32(a + 24, (u32)s->st_atimespec.tv_sec); st32(a + 28, (u32)s->st_atimespec.tv_nsec);
+    st32(a + 32, (u32)s->st_mtimespec.tv_sec); st32(a + 36, (u32)s->st_mtimespec.tv_nsec);
+    st32(a + 40, (u32)s->st_ctimespec.tv_sec); st32(a + 44, (u32)s->st_ctimespec.tv_nsec);
+    st64(a + 48, (u64)s->st_size); st64(a + 56, (u64)s->st_blocks); st32(a + 64, (u32)s->st_blksize);
+    st32(a + 68, s->st_flags); st32(a + 72, s->st_gen);
+}
+static void put_stat64(u32 a, const struct stat *s) {
+    memset(GPTR(a), 0, 108);
+    st32(a + 0, (u32)s->st_dev); st16(a + 4, s->st_mode); st16(a + 6, s->st_nlink); st64(a + 8, s->st_ino);
+    st32(a + 16, s->st_uid); st32(a + 20, s->st_gid); st32(a + 24, (u32)s->st_rdev);
+    st32(a + 28, (u32)s->st_atimespec.tv_sec); st32(a + 32, (u32)s->st_atimespec.tv_nsec);
+    st32(a + 36, (u32)s->st_mtimespec.tv_sec); st32(a + 40, (u32)s->st_mtimespec.tv_nsec);
+    st32(a + 44, (u32)s->st_ctimespec.tv_sec); st32(a + 48, (u32)s->st_ctimespec.tv_nsec);
+    st32(a + 52, (u32)s->st_birthtimespec.tv_sec); st32(a + 56, (u32)s->st_birthtimespec.tv_nsec);
+    st64(a + 60, (u64)s->st_size); st64(a + 68, (u64)s->st_blocks); st32(a + 76, (u32)s->st_blksize);
+    st32(a + 80, s->st_flags); st32(a + 84, s->st_gen);
+}
+
+/* ---- sysctl ---- */
+static int sysctl_str(cpu_t *c, u32 oldp, u32 oldlenp, const char *s) {
+    u32 n = (u32)strlen(s) + 1;
+    if (oldp) { u32 cap = ld32(oldlenp); if (cap < n) { errno = ENOMEM; return -1; } mem_copyout(oldp, s, n); }
+    if (oldlenp) st32(oldlenp, n);
+    (void)c; return 0;
+}
+/* processors the guest is told of (hw.ncpu, hw.activecpu, the commpage, host_info): this Mac's, as Rosetta did
+   (MP-aware codecs and filters size their pools by it); PPCX_NCPU=n that many (PPCX_NCPU=1: one, the default
+   before). (Photoshop CS2's empty copy with several was its New dialog sizing from the clipboard; Internet
+   Explorer's hang was font auto-activation waiting on a Spotlight query - guest.c md_fix_execute.) */
+int guest_ncpu(void) {
+    static int n;
+    if (!n) {
+        const char *e = getenv("PPCX_NCPU"); long h = sysconf(_SC_NPROCESSORS_ONLN);
+        n = h > 0 ? (int)h : 1;
+        if (e && !strcmp(e, "host")) n = h > 0 ? (int)h : 1;
+        else if (e && atoi(e) > 0) n = atoi(e);
+        if (n > 32) n = 32;
+    }
+    return n;
+}
+static int sysctl_int(u32 oldp, u32 oldlenp, u32 v) {
+    if (oldp) { if (ld32(oldlenp) < 4) { errno = ENOMEM; return -1; } st32(oldp, v); }
+    if (oldlenp) st32(oldlenp, 4);
+    return 0;
+}
+static int sysctl_quad(u32 oldp, u32 oldlenp, u64 v) {
+    if (oldp) { if (ld32(oldlenp) < 8) { errno = ENOMEM; return -1; } st64(oldp, v); }
+    if (oldlenp) st32(oldlenp, 8);
+    return 0;
+}
+/* a value 10.6 gives by name as a 64-bit quad (hw.cachelinesize, hw.l1dcachesize, hw.pagesize...): 8 bytes when the
+   caller's buffer holds them (a 64-bit read of the 32-bit answer got it in the high word), else 4 */
+static int sysctl_qint(u32 oldp, u32 oldlenp, u32 v) {
+    return oldp && oldlenp && ld32(oldlenp) >= 8 ? sysctl_quad(oldp, oldlenp, v) : sysctl_int(oldp, oldlenp, v);
+}
+/* names the guest asks for by string (sysctlbyname: {0, 3} name2oid) get private numbers */
+static const struct { const char *name; int mib[3]; int n; } g_named[] = {
+    { "kern.osversion", { 1, 65 }, 2 }, { "kern.osrelease", { 1, 2 }, 2 }, { "kern.ostype", { 1, 1 }, 2 },
+    { "hw.optional.altivec", { 6, 1000 }, 2 }, { "hw.optional.64bitops", { 6, 1001 }, 2 },
+    { "hw.cpufrequency", { 6, 1015 }, 2 }, { "hw.cpufrequency_max", { 6, 1015 }, 2 }, { "hw.cpufrequency_min", { 6, 1015 }, 2 }, { "hw.busfrequency_max", { 6, 1016 }, 2 }, { "hw.ncpu", { 6, 3 }, 2 }, { "hw.memsize", { 6, 24 }, 2 },
+    { "hw.cputype", { 6, 1002 }, 2 }, { "hw.cpusubtype", { 6, 1003 }, 2 }, { "hw.pagesize", { 6, 1012 }, 2 },
+    { "hw.activecpu", { 6, 25 }, 2 }, { "hw.physicalcpu", { 6, 1004 }, 2 }, { "hw.logicalcpu", { 6, 1005 }, 2 },
+    { "hw.physicalcpu_max", { 6, 1010 }, 2 }, { "hw.logicalcpu_max", { 6, 1011 }, 2 },
+    { "kern.hostname", { 1, 10 }, 2 }, { "sysctl.proc_native", { 0, 1006 }, 2 }, { "sysctl.proc_translated", { 0, 1007 }, 2 },
+    { "hw.cachelinesize", { 6, 1008 }, 2 }, { "hw.l1dcachesize", { 6, 1009 }, 2 },
+    { "hw.l1icachesize", { 6, 1013 }, 2 }, { "hw.l2cachesize", { 6, 1014 }, 2 }, { "hw.vectorunit", { 6, 13 }, 2 },
+    { "hw.machine", { 6, 1 }, 2 }, { "hw.model", { 6, 2 }, 2 }, { "hw.byteorder", { 6, 4 }, 2 }, { "hw.physmem", { 6, 5 }, 2 },
+    { "hw.busfrequency", { 6, 1016 }, 2 }, { "hw.l2settings", { 6, 19 }, 2 }, { "hw.epoch", { 6, 10 }, 2 }, { "hw.tbfrequency", { 6, 23 }, 2 }, { "kern.version", { 1, 4 }, 2 }, { "kern.argmax", { 1, 8 }, 2 },
+};
+/* net.route (CTL_NET, PF_ROUTE, 0, af, NET_RT_DUMP / FLAGS / IFLIST, arg): the routing table and the interface
+   list as routing-socket messages. Open Transport lists the interfaces this way and gave up without them
+   (Internet Explorer: every URL failed). The host's messages have the PowerPC layout already (32-bit fields,
+   if_data's timeval32, sockaddrs on 4-byte boundaries): only the byte order changes, field by field per
+   message type, and in the sockaddrs the host-order fields (sockaddr_dl's index, sin6_scope_id). */
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <net/route.h>
+static void sw16(u8 *p) { u8 t = p[0]; p[0] = p[1]; p[1] = t; }
+static void sw32(u8 *p) { u8 t = p[0]; p[0] = p[3]; p[3] = t; t = p[1]; p[1] = p[2]; p[2] = t; }
+static void route_swap(u8 *b, size_t len) {
+    size_t o = 0;
+    while (o + 4 <= len) {
+        u8 *m = b + o; u16 ml = *(u16 *)m; u8 ty = m[3]; size_t h, k; int addrs;
+        if (ml < 4 || o + ml > len) break;
+        switch (ty) {
+        case RTM_IFINFO: h = sizeof(struct if_msghdr); addrs = ((struct if_msghdr *)m)->ifm_addrs;
+            sw32(m + 4); sw32(m + 8); sw16(m + 12); for (k = 24; k + 4 <= h && k + 4 <= ml; k += 4) sw32(m + k); break;
+        case RTM_NEWADDR: case RTM_DELADDR: h = sizeof(struct ifa_msghdr); addrs = ((struct ifa_msghdr *)m)->ifam_addrs;
+            sw32(m + 4); sw32(m + 8); sw16(m + 12); sw32(m + 16); break;
+        case RTM_NEWMADDR: case RTM_DELMADDR: h = sizeof(struct ifma_msghdr); addrs = ((struct ifma_msghdr *)m)->ifmam_addrs;
+            sw32(m + 4); sw32(m + 8); sw16(m + 12); break;
+        case RTM_IFINFO2: case RTM_NEWMADDR2: h = ml; addrs = 0; sw32(m + 4); sw32(m + 8); sw16(m + 12); break;
+        default: h = sizeof(struct rt_msghdr); addrs = ((struct rt_msghdr *)m)->rtm_addrs;
+            sw16(m + 4); for (k = 8; k + 4 <= h && k + 4 <= ml; k += 4) sw32(m + k); break;
+        }
+        for (k = h; addrs && k < ml; addrs &= addrs - 1) {             /* the sockaddrs, one per bit of the mask */
+            u8 *sa = m + k, sl = sa[0];
+            if (sa[1] == AF_LINK && sl >= 4) sw16(sa + 2);
+            if (sa[1] == AF_INET6 && sl >= 28) sw32(sa + 24);
+            k += sl ? 1 + ((sl - 1u) | 3u) : 4;
+        }
+        sw16(m); o += ml;
+    }
+}
+/* the other way (guest -> host): a request written to a routing socket (SCNetworkReachability's RTM_GET: 10.6 asks
+   the kernel for the route to an address; written big-endian it was refused, and reachability failed for every
+   address, 127.0.0.1 too). Only route messages are written; the swaps are route_swap's, the lengths read first. */
+static void route_unswap(u8 *b, size_t len) {
+    size_t o = 0;
+    while (o + 16 <= len) {
+        u8 *m = b + o; u16 ml = (u16)(m[0] << 8 | m[1]); size_t h = sizeof(struct rt_msghdr), k;
+        int addrs = (int)((u32)m[12] << 24 | (u32)m[13] << 16 | (u32)m[14] << 8 | m[15]);
+        if (ml < 16 || o + ml > len) break;
+        sw16(m + 4); for (k = 8; k + 4 <= h && k + 4 <= ml; k += 4) sw32(m + k);
+        for (k = h; addrs && k < ml; addrs &= addrs - 1) {
+            u8 *sa = m + k, sl = sa[0];
+            if (sa[1] == AF_LINK && sl >= 4) sw16(sa + 2);
+            if (sa[1] == AF_INET6 && sl >= 28) sw32(sa + 24);
+            k += sl ? 1 + ((sl - 1u) | 3u) : 4;
+        }
+        sw16(m); o += ml;
+    }
+}
+#define RTSOCK_MAX 4096
+static volatile u8 g_rtsock[RTSOCK_MAX];             /* the guest's routing sockets (PF_ROUTE) */
+static int is_rtsock(int fd) { return fd >= 0 && fd < RTSOCK_MAX && g_rtsock[fd] && !getenv("PPCX_NO_RTSOCK"); }
+static ssize_t rtsock_write(int fd, u32 g, u32 n) {
+    u8 *b = malloc(n ? n : 1); ssize_t r;
+    if (!b) { errno = ENOMEM; return -1; }
+    memcpy(b, GPTR(g), n); route_unswap(b, n);
+    r = write(fd, b, n); free(b); return r;
+}
+static ssize_t rtsock_read(int fd, u32 g, u32 n) {
+    ssize_t r = read(fd, GPTR(g), n);
+    if (r > 0) route_swap(GPTR(g), (size_t)r);
+    return r;
+}
+/* Interfaces 10.6 never had - VPN and system tunnels (utun, ipsec), Apple Wireless Direct Link (awdl, llw) - are
+   left out of the interface list (getifaddrs): each has an IPv6 link-local address whose reverse lookup waits 5 s
+   for mDNSResponder, and [NSHost currentHost] took 40 s on a Mac with four utun interfaces (tests/ppc/fndq, 2.7 s
+   on Snow Leopard). PPCX_ALL_INTERFACES=1: all of them. */
+static int if_hidden(unsigned idx) {
+    static const char *const pre[] = { "utun", "ipsec", "awdl", "llw" }; char nm[IF_NAMESIZE + 1]; unsigned k;
+    if (!idx || !if_indextoname(idx, nm)) return 0;
+    for (k = 0; k < sizeof pre / sizeof *pre; k++) if (!strncmp(nm, pre[k], strlen(pre[k]))) return 1;
+    return 0;
+}
+static size_t route_hide(u8 *b, size_t len) {     /* (host byte order) the messages of hidden interfaces taken out */
+    size_t o = 0;
+    if (getenv("PPCX_ALL_INTERFACES")) return len;
+    while (o + 16 <= len) {
+        u8 *m = b + o; u16 ml = *(u16 *)m, idx = 0; u8 ty = m[3];
+        if (ml < 4 || o + ml > len) break;
+        if (ty == RTM_IFINFO || ty == RTM_IFINFO2 || ty == RTM_NEWADDR || ty == RTM_DELADDR || ty == RTM_NEWMADDR || ty == RTM_NEWMADDR2 || ty == RTM_DELMADDR) idx = *(u16 *)(m + 12);
+        if (idx && if_hidden(idx)) { memmove(m, m + ml, len - o - ml); len -= ml; continue; }
+        o += ml;
+    }
+    return len;
+}
+static int sysctl_route(cpu_t *c, int *mib, u32 namelen, u32 oldp, u32 oldlenp) {
+    size_t len = 0; u8 *b; int r;
+    (void)c;
+    if (sysctl(mib, namelen, 0, &len, 0, 0)) return -1;
+    if (!oldp) { if (oldlenp) st32(oldlenp, (u32)len + 512); return 0; }
+    len = ld32(oldlenp); b = malloc(len ? len : 1);
+    r = sysctl(mib, namelen, b, &len, 0, 0);
+    if (!r) {
+        if (namelen >= 5 && (mib[4] == NET_RT_IFLIST || mib[4] == NET_RT_IFLIST2)) len = route_hide(b, len);
+        route_swap(b, len); mem_copyout(oldp, b, len); st32(oldlenp, (u32)len);
+    }
+    free(b); return r;
+}
+static int do_sysctl(cpu_t *c) {
+    u32 namep = A(0), namelen = A(1), oldp = A(2), oldlenp = A(3), k;
+    int mib[8];
+    if (namelen < 1 || namelen > 8) { errno = EINVAL; return -1; }
+    for (k = 0; k < namelen; k++) mib[k] = (int)ld32(namep + 4 * k);
+    if (mib[0] == 0 && namelen == 2 && mib[1] == 3) {           /* name2oid */
+        const char *nm = (const char *)GPTR(A(4));
+        for (k = 0; k < sizeof g_named / sizeof *g_named; k++) if (!strcmp(nm, g_named[k].name)) {
+            u32 j;
+            for (j = 0; j < (u32)g_named[k].n; j++) st32(oldp + 4 * j, (u32)g_named[k].mib[j]);
+            st32(oldlenp, 4u * (u32)g_named[k].n);
+            return 0;
+        }
+        TR(1, "[sys] sysctlbyname(%s): unknown\n", nm);
+        errno = ENOENT; return -1;
+    }
+    TR(1, "[sys] sysctl %d.%d%s\n", mib[0], namelen > 1 ? mib[1] : -1, namelen > 2 ? " ..." : "");
+    if (mib[0] == 1) switch (mib[1]) {                           /* CTL_KERN */
+    case 1: return sysctl_str(c, oldp, oldlenp, "Darwin");
+    case 2: return sysctl_str(c, oldp, oldlenp, "10.8.0");
+    case 3: return sysctl_int(oldp, oldlenp, 199506);
+    case 4: return sysctl_str(c, oldp, oldlenp, "Darwin Kernel Version 10.8.0: Tue Jun  7 16:33:36 PDT 2011; root:xnu-1504.15.3~1/RELEASE_I386");
+    case 8: return sysctl_int(oldp, oldlenp, 262144);           /* argmax */
+    case 10: { char h[256] = ""; gethostname(h, sizeof h); return sysctl_str(c, oldp, oldlenp, h); }
+    case 65: return sysctl_str(c, oldp, oldlenp, "10K549");
+    case 59: return sysctl_quad(oldp, oldlenp, 0);              /* kern.usrstack64 */
+    case 35: return sysctl_int(oldp, oldlenp, 0xc0000000u);     /* kern.usrstack (32-bit): the top of the main stack */
+    case 18: return sysctl_int(oldp, oldlenp, 16);              /* kern.ngroups */
+    case 66: return sysctl_int(oldp, oldlenp, 0);               /* kern.safeboot */
+    case 12: {                                                   /* kern.clockrate: struct clockinfo (hz, tick, tickadj, stathz, profhz) */
+        static const u32 ci[5] = { 100, 10000, 0, 100, 100 }; u32 k;
+        if (oldp) { if (!oldlenp || ld32(oldlenp) < 20) { errno = ENOMEM; return -1; } for (k = 0; k < 5; k++) st32(oldp + 4 * k, ci[k]); }
+        if (oldlenp) st32(oldlenp, 20);
+        return 0; }
+    case 44: return sysctl_int(oldp, oldlenp, 0);               /* {1, 44, pid}: KERN_CLASSIC on 10.4, KERN_TRANSLATE on 10.6 -
+                                                                   "not in Classic, not under Rosetta" (a PowerPC Mac). macOS
+                                                                   no longer has it, and Java 1.5.0_19 stops on the error. */
+    case 5: case 6: case 7: case 29: { int v = 0; size_t l = sizeof v; int hm[2] = { 1, mib[1] }; if (sysctl(hm, 2, &v, &l, 0, 0)) return -1; return sysctl_int(oldp, oldlenp, (u32)v); }   /* maxproc, maxfiles, maxfilesperproc */
+    case 21: {                                                   /* kern.boottime: a 32-bit timeval */
+        struct timeval tv; size_t l = sizeof tv; int hm[2] = { 1, 21 };
+        if (sysctl(hm, 2, &tv, &l, 0, 0)) return -1;
+        if (oldp) { if (!oldlenp || ld32(oldlenp) < 8) { errno = ENOMEM; return -1; } st32(oldp, (u32)tv.tv_sec); st32(oldp + 4, (u32)tv.tv_usec); }
+        if (oldlenp) st32(oldlenp, 8);
+        return 0; }
+    }
+    if (mib[0] == 2 && namelen >= 2 && mib[1] == 2) {            /* vm.loadavg: three fixed-point loads and the scale (32-bit) */
+        struct loadavg la; size_t l = sizeof la; int hm[2] = { 2, 2 }, k;
+        if (sysctl(hm, 2, &la, &l, 0, 0)) return -1;
+        if (oldp) { if (!oldlenp || ld32(oldlenp) < 16) { errno = ENOMEM; return -1; } for (k = 0; k < 3; k++) st32(oldp + 4 * (u32)k, (u32)la.ldavg[k]); st32(oldp + 12, (u32)la.fscale); }
+        if (oldlenp) st32(oldlenp, 16);
+        return 0;
+    }
+    if (mib[0] == 6) switch (mib[1]) {                           /* CTL_HW */
+    case 1: return sysctl_str(c, oldp, oldlenp, "Power Macintosh");
+    case 2: return sysctl_str(c, oldp, oldlenp, "PowerMac3,6");
+    case 3: case 25: case 1004: case 1005: case 1010: case 1011: return sysctl_int(oldp, oldlenp, (u32)guest_ncpu());
+    case 4: return sysctl_int(oldp, oldlenp, 4321);
+    case 5: case 6: return sysctl_int(oldp, oldlenp, 0x7ffff000u);
+    case 7: return sysctl_int(oldp, oldlenp, 4096);
+    case 13: return sysctl_int(oldp, oldlenp, getenv("PPCX_NO_ALTIVEC") ? 0 : 1);   /* hw.vectorunit */
+    /* frequencies: 64-bit when the caller's buffer holds 8 bytes (hw.cpufrequency_max is a quad: Zoo Tycoon 2
+       read half of it and said "requires a PowerPC processor running at 500 MHz or faster") */
+    case 1016: return sysctl_qint(oldp, oldlenp, 133000000);     /* by name: quads when the buffer holds them */
+    case 1015: return sysctl_qint(oldp, oldlenp, 2000000000);
+    case 14: return sysctl_int(oldp, oldlenp, 133000000);       /* HW_BUS_FREQ, HW_CPU_FREQ by number: ints, as on 10.6 */
+    case 15: return sysctl_int(oldp, oldlenp, 2000000000);
+    case 10: return sysctl_int(oldp, oldlenp, 0);               /* HW_EPOCH */
+    case 19: return sysctl_int(oldp, oldlenp, 0x80000000u);     /* HW_L2SETTINGS: the L2 enabled (a G4's L2CR) */
+    case 23: return sysctl_int(oldp, oldlenp, 1000000000);      /* hw.tbfrequency: our timebase is ns */
+    case 24: return sysctl_quad(oldp, oldlenp, 2ull << 30);
+    case 1000: return sysctl_int(oldp, oldlenp, getenv("PPCX_NO_ALTIVEC") ? 0 : 1);   /* hw.optional.altivec: a G4 */
+    case 1001: return sysctl_int(oldp, oldlenp, 0);
+    case 1002: return sysctl_int(oldp, oldlenp, 18);
+    case 1003: return sysctl_int(oldp, oldlenp, 10);            /* CPU_SUBTYPE_POWERPC_7400 */
+    /* the caches of a G4 (7400): by name (quads) and by number (HW_CACHELINE 16, HW_L1ICACHESIZE 17,
+       HW_L1DCACHESIZE 18, HW_L2CACHESIZE 20: ints). QuickTime's H.264 encoder aligns its buffers to
+       HW_CACHELINE; unanswered, it aligned to 0 and stored at 0xfffffffc (Keynote's QuickTime export: SIGBUS). */
+    case 16: return sysctl_int(oldp, oldlenp, 32);
+    case 17: case 18: return sysctl_int(oldp, oldlenp, 32768);
+    case 20: return sysctl_int(oldp, oldlenp, 1048576);
+    case 1008: return sysctl_qint(oldp, oldlenp, 32);
+    case 1009: case 1013: return sysctl_qint(oldp, oldlenp, 32768);
+    case 1014: return sysctl_qint(oldp, oldlenp, 1048576);
+    case 1012: return sysctl_qint(oldp, oldlenp, 4096);           /* hw.pagesize by name */
+    }
+    if (mib[0] == 4 && namelen >= 2 && mib[1] == 17) return sysctl_route(c, mib, namelen, oldp, oldlenp);   /* CTL_NET.PF_ROUTE */
+    if (mib[0] == 0) switch (mib[1]) {
+    case 1006: return sysctl_int(oldp, oldlenp, 1);             /* this is a native PowerPC process */
+    case 1007: return sysctl_int(oldp, oldlenp, 0);
+    }
+    errno = ENOENT; return -1;
+}
+
+/* ---- termios (32-bit tcflag_t, 44 bytes) ---- */
+static void put_termios(u32 a, const struct termios *t) {
+    int k;
+    st32(a, (u32)t->c_iflag); st32(a + 4, (u32)t->c_oflag); st32(a + 8, (u32)t->c_cflag); st32(a + 12, (u32)t->c_lflag);
+    for (k = 0; k < 20; k++) st8(a + 16 + k, t->c_cc[k]);
+    st32(a + 36, (u32)t->c_ispeed); st32(a + 40, (u32)t->c_ospeed);
+}
+static void get_termios(u32 a, struct termios *t) {
+    int k;
+    tcgetattr(0, t);
+    t->c_iflag = ld32(a); t->c_oflag = ld32(a + 4); t->c_cflag = ld32(a + 8); t->c_lflag = ld32(a + 12);
+    for (k = 0; k < 20; k++) t->c_cc[k] = ld8(a + 16 + k);
+    t->c_ispeed = ld32(a + 36); t->c_ospeed = ld32(a + 40);
+}
+/* POSIX AIO (10.6: 314 aio_return, 315 aio_suspend, 316 aio_cancel, 317 aio_error, 318 aio_read, 319 aio_write,
+   320 lio_listio), done at once: the 32-bit aiocb is fildes +0, offset +4 (8), buf +12, nbytes +16, reqprio
+   +20, sigevent +24 (20), lio_opcode +44. REALbasic reads its data file so (Mactracker quit at launch when
+   aio_read was missing). */
+/* (a slot is free again once aio_return took its result: the table once only grew, and from the 257th
+   request on the oldest entry was dropped - a read not yet collected then had no status, aio_error said
+   EINVAL, its completion was never run, and Mactracker's launch waited for ever in QuickTime's reader) */
+#define NAIO 1024
+static struct { u32 cb; s32 ret; int err; } g_aio_ops[NAIO]; static int g_naio_ops; static pthread_mutex_t g_aio_mu = PTHREAD_MUTEX_INITIALIZER;
+static int aio_slot(u32 cb, int make) {
+    int i, fr = -1;
+    for (i = 0; i < g_naio_ops; i++) { if (g_aio_ops[i].cb == cb) return i; if (!g_aio_ops[i].cb && fr < 0) fr = i; }
+    if (!make) return -1;
+    if (fr < 0 && g_naio_ops < NAIO) fr = g_naio_ops++;
+    if (fr < 0) fr = 0;                            /* (1024 uncollected: the oldest slot goes) */
+    g_aio_ops[fr].cb = cb; return fr;
+}
+static int aio_start(u32 cb, int wr) {
+    int fd = (int)ld32(cb), k; u64 off = ld64(cb + 4); u32 buf = ld32(cb + 12), n = ld32(cb + 16); ssize_t r;
+    if (!mem_mapped(buf, n)) { errno = EINVAL; return -1; }
+    r = wr ? pwrite(fd, GPTR(buf), n, (off_t)off) : pread(fd, GPTR(buf), n, (off_t)off);
+    pthread_mutex_lock(&g_aio_mu);
+    k = aio_slot(cb, 1); g_aio_ops[k].ret = (s32)r; g_aio_ops[k].err = r < 0 ? errno : 0;
+    pthread_mutex_unlock(&g_aio_mu);
+    TR(1, "[aio] %s fd %d off %llu n %u -> %zd\n", wr ? "write" : "read", fd, (unsigned long long)off, n, r);
+    return 0;
+}
+/* /dev/fsevents: only root may open it here, and 10.6's coreservicesd (its file-ID tree, which the open
+   panel's browser and the shared file lists hang on) waited for ever for the watcher it could not start.
+   The guest gets a stand-in: the device is /dev/null, and FSEVENTS_CLONE hands back a pipe that brings no
+   events yet (nothing changes under the guest's caches). PPCX_NO_FAKE_FSEVENTS=1 disables. */
+static u8 g_fsev[4096];                            /* fds that are the stand-in device or its clones */
+static int fsev_fake(int fd) { return fd >= 0 && fd < 4096 && g_fsev[fd]; }
+static int fsev_open(void) { int fd = open("/dev/null", O_RDONLY); if (fd >= 0 && fd < 4096) g_fsev[fd] = 1; return fd; }
+static int fsev_ioctl(int fd, u32 cmd, u32 arg) {
+    if (cmd == 0x80107301u) {                      /* FSEVENTS_CLONE(event_list, num_events, depth, int *fd) */
+        int pp[2]; static int keep[64], nk;
+        if (pipe(pp)) return -1;
+        if (pp[0] < 4096) g_fsev[pp[0]] = 2;
+        if (nk < 64) keep[nk++] = pp[1]; else close(pp[1]);   /* (the write end stays open: reads wait) */
+        if (ld32(arg + 12)) st32(ld32(arg + 12), (u32)pp[0]);
+        TR(1, "[sys] fsevents clone -> fd %d (no events)\n", pp[0]);
+        return 0;
+    }
+    return 0;                                      /* WANT_COMPACT_EVENTS, WANT_EXTENDED_INFO, DEVICE_FILTER ... */
+}
+static int do_ioctl(cpu_t *c) {
+    int fd = (int)A(0); u32 cmd = A(1), arg = A(2);
+    struct termios t;
+    if (fsev_fake(fd)) return fsev_ioctl(fd, cmd, arg);
+    switch (cmd) {
+    case 0x402c7413u: if (tcgetattr(fd, &t)) return -1; put_termios(arg, &t); return 0;             /* TIOCGETA */
+    case 0x802c7414u: case 0x802c7415u: case 0x802c7416u:                                           /* TIOCSETA(W)(F) */
+        get_termios(arg, &t); return tcsetattr(fd, (int)(cmd & 0xff) - 0x14, &t);
+    case 0x40087468u: { struct winsize w; if (ioctl(fd, TIOCGWINSZ, &w)) return -1;                   /* TIOCGWINSZ */
+        st16(arg, w.ws_row); st16(arg + 2, w.ws_col); st16(arg + 4, w.ws_xpixel); st16(arg + 6, w.ws_ypixel); return 0; }
+    case 0x4004667fu: { int n = 0; if (ioctl(fd, FIONREAD, &n)) return -1; st32(arg, (u32)n); return 0; }   /* FIONREAD */
+    case 0x20006601u: return ioctl(fd, FIOCLEX);
+    case 0x8004667eu: { int v = (int)ld32(arg); return ioctl(fd, FIONBIO, &v); }
+    /* terminals: openpty / posix_openpt's grantpt, unlockpt and ptsname (TIOCPTYGRANT / UNLK / GNAME) were not
+       converted, so no PowerPC program could make a pseudo-terminal (a terminal emulator, expect-style tools,
+       anything running a shell under a pty); with them the controlling terminal, process groups, window size,
+       queues, line discipline, modem lines and breaks. The numbers are this Mac's; ints are swapped.
+       PPCX_NO_TTYIOCTL=1: as before. */
+    case 0x20007454u: case 0x20007452u: case 0x20007461u: case 0x20007471u: case 0x2000740du: case 0x2000740eu:
+    case 0x2000745eu: case 0x2000747bu: case 0x2000747au: case 0x20007479u: case 0x20007478u: case 0x20006602u:
+        /* PTYGRANT PTYUNLK SCTTY NOTTY EXCL NXCL DRAIN SBRK CBRK SDTR CDTR FIONCLEX: no argument */
+        if (getenv("PPCX_NO_TTYIOCTL")) break;
+        return ioctl(fd, cmd);
+    case 0x40807453u: {                                                     /* TIOCPTYGNAME: char[128] */
+        char n[128]; if (getenv("PPCX_NO_TTYIOCTL")) break;
+        if (!mem_mapped(arg, 128)) { errno = EFAULT; return -1; }
+        if (ioctl(fd, cmd, n)) return -1;
+        memcpy(GPTR(arg), n, 128); return 0; }
+    case 0x4004667au: case 0x40047477u: case 0x40047473u: case 0x4004746au: case 0x4004741au: {
+        /* FIODTYPE TIOCGPGRP TIOCOUTQ TIOCMGET TIOCGETD: int out */
+        int v = 0; if (getenv("PPCX_NO_TTYIOCTL")) break;
+        if (!mem_mapped(arg, 4)) { errno = EFAULT; return -1; }
+        if (ioctl(fd, cmd, &v)) return -1;
+        st32(arg, (u32)v); return 0; }
+    case 0x80047476u: case 0x80047410u: case 0x8004746du: case 0x8004746cu: case 0x8004746bu: case 0x8004741bu:
+    case 0x80047470u: case 0x8004667du: {
+        /* TIOCSPGRP TIOCFLUSH TIOCMSET TIOCMBIS TIOCMBIC TIOCSETD TIOCPKT FIOASYNC: int in */
+        int v; if (getenv("PPCX_NO_TTYIOCTL")) break;
+        if (!mem_mapped(arg, 4)) { errno = EFAULT; return -1; }
+        v = (int)ld32(arg); return ioctl(fd, cmd, &v); }
+    case 0x80087467u: { struct winsize w; if (getenv("PPCX_NO_TTYIOCTL")) break;    /* TIOCSWINSZ */
+        if (!mem_mapped(arg, 8)) { errno = EFAULT; return -1; }
+        w.ws_row = ld16(arg); w.ws_col = ld16(arg + 2); w.ws_xpixel = ld16(arg + 4); w.ws_ypixel = ld16(arg + 6);
+        return ioctl(fd, TIOCSWINSZ, &w); }
+    case 0x80086804u: case 0x80086803u: return 0;   /* DTRACEHIOC_ADDDOF / REMOVE on /dev/dtracehelper: no guest probes
+                                                       (dyld's "ioctl to register dtrace DOF section failed" went into
+                                                       the output of shell commands run with 2>&1) */
+    }
+    /* network interfaces (struct ifreq: the name, then a 16-byte union; the same 32 bytes on both sides): the
+       get requests, the numbers swapped (flags 16-bit; metric, MTU, physical type 32-bit), addresses as they are.
+       They went unconverted (ENOTTY), and 10.6's SCNetworkReachability, which asks for the flags of the interface
+       a route leads to, found no address reachable - 127.0.0.1 neither. PPCX_NO_IFIOCTL=1: as before. */
+    if ((cmd & 0xffff0000u) == 0xc0200000u && ((cmd >> 8) & 0xff) == 'i' && !getenv("PPCX_NO_IFIOCTL")) {
+        u32 nr = cmd & 0xff; u8 ifr[32]; int r;
+        if (nr == 17 || nr == 23 || nr == 33 || nr == 34 || nr == 35 || nr == 37 || nr == 51 || nr == 53) {
+            if (!mem_mapped(arg, 32)) { errno = EFAULT; return -1; }
+            memcpy(ifr, GPTR(arg), 32);
+            if ((r = ioctl(fd, cmd, ifr))) return r;
+            if (nr == 17) sw16(ifr + 16);
+            else if (nr == 23 || nr == 51 || nr == 53) sw32(ifr + 16);
+            memcpy(GPTR(arg), ifr, 32);
+            return 0;
+        }
+    }
+    if (cmd == 0xc0086924u && !getenv("PPCX_NO_IFIOCTL")) {          /* SIOCGIFCONF: { int len; char *buf } (32-bit) */
+        struct ifconf ic; int r;
+        if (!mem_mapped(arg, 8) || !mem_mapped(ld32(arg + 4), ld32(arg) ? ld32(arg) : 1)) { errno = EFAULT; return -1; }
+        ic.ifc_len = (int)ld32(arg); ic.ifc_buf = (caddr_t)GPTR(ld32(arg + 4));
+        if ((r = ioctl(fd, SIOCGIFCONF, &ic))) return r;
+        st32(arg, (u32)ic.ifc_len);
+        return 0;
+    }
+    TR(1, "[sys] ioctl(%d, %08x): not converted\n", fd, cmd);
+    errno = ENOTTY; return -1;
+}
+
+/* ---- mmap ---- */
+/* the file mappings, to name code addresses in diagnostics */
+static struct { u32 addr, len, off; char name[96]; } g_maps[512];
+static int g_nmaps;
+/* the symbol table of the 32-bit Mach-O image at file offset base (values relative to its __TEXT) */
+typedef struct { u8 *st; char *strs; u32 n, strsize, text; } symtab_t;
+static int symtab_load(symtab_t *t, int fd, u32 base) {
+    u8 h[28], lc[64]; u32 ncmds, p, k, symoff = 0, stroff = 0;
+    memset(t, 0, sizeof *t);
+    if (pread(fd, h, 28, base) != 28 || __builtin_bswap32(*(u32 *)h) != 0xfeedface) return -1;
+    ncmds = __builtin_bswap32(*(u32 *)(h + 16));
+    for (p = base + 28, k = 0; k < ncmds; k++) {
+        u32 cmd, size;
+        if (pread(fd, lc, 64, p) < 32) return -1;
+        cmd = __builtin_bswap32(*(u32 *)lc); size = __builtin_bswap32(*(u32 *)(lc + 4));
+        if (cmd == 1 && !strncmp((char *)lc + 8, "__TEXT", 16)) t->text = __builtin_bswap32(*(u32 *)(lc + 24));
+        if (cmd == 2) { symoff = __builtin_bswap32(*(u32 *)(lc + 8)); t->n = __builtin_bswap32(*(u32 *)(lc + 12));
+                        stroff = __builtin_bswap32(*(u32 *)(lc + 16)); t->strsize = __builtin_bswap32(*(u32 *)(lc + 20)); }
+        p += size;
+    }
+    if (!t->n || !(t->st = malloc(12 * (size_t)t->n)) || !(t->strs = malloc(t->strsize + 1))) return -1;
+    if (pread(fd, t->st, 12 * (size_t)t->n, base + symoff) != (ssize_t)(12 * (size_t)t->n) ||
+        pread(fd, t->strs, t->strsize, base + stroff) != (ssize_t)t->strsize) return -1;
+    t->strs[t->strsize] = 0;
+    return 0;
+}
+static u32 symtab_find(void *ctx, const char *want) {
+    symtab_t *t = ctx; u32 k;
+    for (k = 0; k < t->n; k++) {
+        u8 *e = t->st + 12 * k; u32 sx = __builtin_bswap32(*(u32 *)e);
+        if ((e[4] & 0xe0) || (e[4] & 0x0e) != 0x0e || sx >= t->strsize) continue;
+        if (!strcmp(t->strs + sx, want)) return __builtin_bswap32(*(u32 *)(e + 8)) - t->text;
+    }
+    return 0;
+}
+static void symtab_free(symtab_t *t) { free(t->st); free(t->strs); }
+u32 sys_macho_sym(int fd, u32 off, const char *sym) {
+    symtab_t t; u32 v = 0;
+    if (!symtab_load(&t, fd, off)) v = symtab_find(&t, sym);
+    symtab_free(&t);
+    return v;
+}
+
+/* libSystem's restFP (the out-of-line epilogue that reloads f14-f31 before returning: a function ends
+   with "b restFP+4*(n-14)") has stfd where lfd belongs in the 10.6 PowerPC slice - it stores the registers
+   again instead of reloading them - so every libSystem function that saved non-volatile FPRs returned with
+   its own values in them. A caller's f30/f31 came back changed: dispatch_source_set_timer
+   (_dispatch_convert_nano2mach keeps a long double in f30/f31) zeroed the output size Keynote held there
+   across -[NSWindow makeKeyAndOrderFront:] (NSUIHeartBeat -> NSOperationQueue -> dispatch_after_f), and
+   QuickTime export rendered black frames from a 0x0 slide rect. The routine is rewritten in place
+   (stfd fN,-0x90+8(N-14)(r1) -> lfd), checked word for word first. PPCX_NO_RESTFPFIX=1: left as it is. */
+static void restfp_fix(u32 base, u32 off) {
+    u32 a = base + off, k, w;
+    if (!off || getenv("PPCX_NO_RESTFPFIX")) return;
+    for (k = 0; k < 18; k++) {
+        w = ld32(a + 4 * k);
+        if ((w >> 26) != 54 || ((w >> 21) & 31) != 14 + k || ((w >> 16) & 31) != 1 || (w & 0xffff) != 0xff70 + 8 * k) return;
+    }
+    if (ld32(a + 72) != 0x80010008u || ld32(a + 76) != 0x7c0803a6u || ld32(a + 80) != 0x4e800020u) return;
+    for (k = 0; k < 18; k++) st32(a + 4 * k, (ld32(a + 4 * k) & 0x03ffffffu) | (50u << 26));
+    TR(1, "[restfp] libSystem restFP at %08x: stfd -> lfd\n", a);
+}
+static void note_map(u32 addr, u32 len, u32 off, int fd) {
+    char pb[1024]; const char *n;
+    if (g_nmaps >= 512 || fcntl(fd, F_GETPATH, pb) < 0) return;
+    n = strrchr(pb, '/'); n = n ? n + 1 : pb;
+    guest_note_image(pb, addr, off);
+    media_note_image(n);
+    if (!strcmp(n, "libobjc.A.dylib") || !strncmp(n, "libSystem.B.dylib", 17) || !strcmp(n, "libmathCommon.A.dylib") || bridge_wants(n) || hook_wants(n) || gl_wants(n) || !strncmp(n, "CoreGraphics", 12)) {
+        symtab_t t;
+        if (!symtab_load(&t, fd, off)) {
+            if (!strcmp(n, "libobjc.A.dylib")) { u32 v = symtab_find(&t, "_objc_msgSend"); if (v) rtp_set_msgsend(addr + v); }
+            hle_patch(n, addr, symtab_find, &t);
+            bridge_patch(n, addr, symtab_find, &t);
+            hook_patch(n, addr, symtab_find, &t);
+            if (!strncmp(n, "libSystem.B.dylib", 17)) restfp_fix(addr, symtab_find(&t, "restFP"));
+            cgs_patch(n, addr, symtab_find, &t);
+            gl_patch(n, addr, symtab_find, &t);
+        }
+        symtab_free(&t);
+    }
+    g_maps[g_nmaps].addr = addr; g_maps[g_nmaps].len = len; g_maps[g_nmaps].off = off;
+    snprintf(g_maps[g_nmaps].name, sizeof g_maps[0].name, "%s", n); g_nmaps++;
+}
+const char *sys_where(u32 a, char *buf, size_t size) {
+    int k;
+    for (k = g_nmaps - 1; k >= 0; k--)
+        if (a >= g_maps[k].addr && a - g_maps[k].addr < g_maps[k].len) {
+            snprintf(buf, size, "%s+0x%x", g_maps[k].name, a - g_maps[k].addr); return buf; }   /* (an executable mapping is __TEXT: the offset is the image-relative address) */
+    snprintf(buf, size, "%s", a >= 0x8fe00000u && a < 0x8fe80000u ? "dyld" : "?");
+    return buf;
+}
+
+/* select(nfds, read, write, except, timeval *): fd_sets are arrays of big-endian 32-bit words (bit n%32 of
+   word n/32) here as there, so each word is swapped; the timeval is two 32-bit words. (Unimplemented, it
+   failed at once, and CFSocket's manager thread spun on it: Keynote hung opening a theme.) */
+/* ---- BSD sockets. Socket addresses are byte strings of the same layout on both sides (their numbers are in
+   network order already); option values, lengths, message headers, iovecs and control headers are 32-bit
+   big-endian words here. ---- */
+#define GP(n) (A(n) ? GPTR(A(n)) : (void *)0)
+static void *sock_opt_in(int level, int name, u32 g, u32 len, u8 *buf) {   /* an option value into host order */
+    u32 k;
+    if (!g) return 0;
+    if (len > 256) return GPTR(g);
+    if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO) && len == 8) {   /* 32-bit timeval -> host */
+        struct timeval *t = (struct timeval *)(void *)buf; t->tv_sec = (s32)ld32(g); t->tv_usec = (s32)ld32(g + 4); return buf;
+    }
+    if (len % 4 == 0) { for (k = 0; k < len; k += 4) { u32 v = ld32(g + k); memcpy(buf + k, &v, 4); } return buf; }   /* ints, linger */
+    memcpy(buf, GPTR(g), len); return buf;
+}
+static int sock_opt_out(int level, int name, u32 g, const u8 *buf, socklen_t hl, u32 glen) {   /* returns the guest length */
+    u32 k;
+    if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO) && hl == sizeof(struct timeval) && glen >= 8) {
+        const struct timeval *t = (const void *)buf; st32(g, (u32)t->tv_sec); st32(g + 4, (u32)t->tv_usec); return 8;
+    }
+    if (hl > glen) hl = glen;
+    if (hl % 4 == 0) { for (k = 0; k < hl; k += 4) { u32 v; memcpy(&v, buf + k, 4); st32(g + k, v); } }
+    else memcpy(GPTR(g), buf, hl);
+    return (int)hl;
+}
+/* PPCX_NO_NETWORK=1 (App Settings > Network > Block network access): the app reaches nothing outside this Mac.
+   connect, sendto and sendmsg to an IPv4 or IPv6 address other than loopback fail (ENETUNREACH), as does the
+   connection to mDNSResponder (ECONNREFUSED: no DNS lookups go out either); bind to the any-address is made a bind to
+   loopback (an app's own server - Version Cue's - still works on this Mac, unreachable from others), to another
+   address of this Mac it fails (EADDRNOTAVAIL). Local sockets and loopback are left alone. The guest's sockaddr
+   bytes are the host's (BSD: length and family bytes, then network-order fields). */
+static int nonet(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("PPCX_NO_NETWORK"); on = e && *e && strcmp(e, "0") != 0;
+                  if (on) fprintf(stderr, "ppcx: [net] network access is blocked for this app (PPCX_NO_NETWORK)\n"); }
+    return on;
+}
+/* 0: local (loopback, a local socket), 1: outside this Mac, 2: mDNSResponder, 3: the any-address */
+static int sa_where(const u8 *p, u32 len) {
+    if (!p || len < 2) return 0;
+    if (p[1] == AF_UNIX) {
+        const char *path = (const char *)p + 2; size_t n = len > 2 ? len - 2 : 0;
+        if (strnlen(path, n) == n) return 0;
+        return strstr(path, "/var/run/mDNSResponder") ? 2 : 0;
+    }
+    if (p[1] == AF_INET && len >= 8) {
+        if (p[4] == 127) return 0;
+        if (!p[4] && !p[5] && !p[6] && !p[7]) return 3;
+        return 1;
+    }
+    if (p[1] == AF_INET6 && len >= 24) {
+        static const u8 z[16], lo[16] = { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 };
+        const u8 *a = p + 8;
+        if (!memcmp(a, lo, 16)) return 0;
+        if (!memcmp(a, z, 16)) return 3;
+        if (!memcmp(a, z, 10) && a[10] == 0xff && a[11] == 0xff) return a[12] == 127 ? 0 : (!a[12] && !a[13] && !a[14] && !a[15]) ? 3 : 1;   /* (v4-mapped) */
+        return 1;
+    }
+    return 0;
+}
+static int nonet_out(const void *sa, u32 len, const char *what) {   /* 1: refused (errno set) */
+    int w;
+    if (!nonet() || !sa) return 0;
+    w = sa_where((const u8 *)sa, len);
+    if (w == 0) return 0;
+    if (w == 2) { TR(1, "[net] %s to mDNSResponder refused\n", what); errno = ECONNREFUSED; return 1; }
+    if (w == 3 && !strcmp(what, "connect")) return 0;   /* (connect to the any-address reaches this Mac) */
+    TR(1, "[net] %s outside this Mac refused\n", what); errno = ENETUNREACH; return 1;
+}
+/* struct msghdr (28 bytes: name, namelen, iov, iovlen, control, controllen, flags) */
+static s64 sock_msg(cpu_t *c, int send) {
+    int s = (int)A(0), fl = (int)A(2), n, k; u32 g = A(1), giov, gctl, gctll; struct msghdr m; struct iovec *iov; u8 *ctl = 0; s64 r;
+    memset(&m, 0, sizeof m);
+    m.msg_name = ld32(g) ? GPTR(ld32(g)) : 0; m.msg_namelen = ld32(g + 4);
+    if (send && m.msg_name && nonet_out(m.msg_name, m.msg_namelen, "sendmsg")) return -1;
+    giov = ld32(g + 8); n = (int)ld32(g + 12); gctl = ld32(g + 16); gctll = ld32(g + 20);
+    if (n < 0 || n > 1024) { errno = EINVAL; return -1; }
+    iov = calloc((size_t)n + 1, sizeof *iov);
+    for (k = 0; k < n; k++) { u32 b = ld32(giov + 8 * (u32)k); iov[k].iov_base = b ? GPTR(b) : 0; iov[k].iov_len = ld32(giov + 8 * (u32)k + 4); }
+    m.msg_iov = iov; m.msg_iovlen = n;
+    if (gctl && gctll) {                           /* control: cmsghdr (len, level, type) and SCM_RIGHTS descriptors are words */
+        ctl = calloc(1, gctll + 64); m.msg_control = ctl; m.msg_controllen = gctll;
+        if (send) { u32 k2; for (k2 = 0; k2 + 4 <= gctll; k2 += 4) { u32 v = ld32(gctl + k2); memcpy(ctl + k2, &v, 4); } }
+    }
+    r = send ? sendmsg(s, &m, fl) : recvmsg(s, &m, fl);
+    if (!send && r >= 0) {
+        if (ld32(g)) st32(g + 4, m.msg_namelen);
+        if (gctl) { u32 k2, l = (u32)m.msg_controllen < gctll ? (u32)m.msg_controllen : gctll; for (k2 = 0; k2 + 4 <= l; k2 += 4) { u32 v; memcpy(&v, ctl + k2, 4); st32(gctl + k2, v); } st32(g + 20, l); }
+        st32(g + 24, (u32)m.msg_flags);
+    }
+    free(iov); free(ctl);
+    return r;
+}
+/* OAH_NET_DENY=a.b.c.d/n,...: connect() to those IPv4 networks fails at once with
+   ENETUNREACH (an app that retries a dead service in a loop: iWeb and configuration.apple.com, which the
+   launch script sets) */
+static int net_denied(u32 sa, u32 len) {
+    static int n = -1; static u32 net[16], mask[16];
+    const u8 *p; u32 ip; int i;
+    if (n < 0) {
+        const char *e = getenv("OAH_NET_DENY");
+        n = 0;
+        while (e && *e && n < 16) {
+            unsigned a, b, cc, d, bits = 32; int k = 0;
+            if (sscanf(e, "%u.%u.%u.%u%n", &a, &b, &cc, &d, &k) >= 4) {
+                const char *q = e + k; if (*q == '/') bits = (unsigned)atoi(q + 1);
+                mask[n] = bits >= 32 ? 0xffffffffu : bits ? ~0u << (32 - bits) : 0;
+                net[n] = ((a << 24) | (b << 16) | (cc << 8) | d) & mask[n]; n++;
+            }
+            e = strchr(e, ','); if (e) e++;
+        }
+    }
+    if (!n || len < 8 || !sa || !mem_mapped(sa, 8)) return 0;
+    p = (const u8 *)GPTR(sa);
+    if (p[1] != 2) return 0;                                     /* AF_INET */
+    ip = ((u32)p[4] << 24) | ((u32)p[5] << 16) | ((u32)p[6] << 8) | p[7];
+    for (i = 0; i < n; i++) if ((ip & mask[i]) == net[i]) { TR(1, "[sys] connect to %u.%u.%u.%u denied (OAH_NET_DENY)\n", p[4], p[5], p[6], p[7]); return 1; }
+    return 0;
+}
+/* Office 2004's ShMem objects (ShMemIntCrit<asid>, ShMemExtCrit<asid>, PT_ShMemRef<asid>) outlive its
+   processes: after an Office app was killed the next one found stale state and said "cannot load the
+   Microsoft Office shared libraries" (liboah). On the first such open, when no other Office 2004 process
+   of this user runs, they are removed. */
+#include <sys/sysctl.h>
+static void office_stale(const char *g) {
+    static int done;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_UID, (int)getuid() }, n, i, found = 0; size_t len = 0; struct kinfo_proc *kp;
+    const char *pre = getenv("PPCX_SHM_PREFIX"); char nm[64]; const char *sfx;
+    if (done || (strncmp(g, "ShMemIntCrit", 12) && strncmp(g, "ShMemExtCrit", 12) && strncmp(g, "PT_ShMemRef", 11))) return;
+    done = 1;
+    sfx = !strncmp(g, "PT_ShMemRef", 11) ? g + 11 : g + 12;
+    if (sysctl(mib, 4, 0, &len, 0, 0) || !(kp = malloc(len + 4096))) return;
+    len += 4096;
+    if (sysctl(mib, 4, kp, &len, 0, 0)) { free(kp); return; }
+    n = (int)(len / sizeof *kp);
+    for (i = 0; i < n && !found; i++) {
+        int m2[3] = { CTL_KERN, KERN_PROCARGS2, kp[i].kp_proc.p_pid }; char buf[8192]; size_t bl = sizeof buf, k;
+        if (kp[i].kp_proc.p_pid == getpid() || sysctl(m2, 3, buf, &bl, 0, 0) || bl < 8) continue;
+        buf[bl < sizeof buf ? bl : sizeof buf - 1] = 0;
+        if (!strstr(buf + 4, "ppcx") && !strstr(buf + 4, "translate")) continue;   /* (a translated process: not a shell or launcher naming the app) */
+        for (k = 4; k + 22 < bl; k++) if (buf[k] == '/' && !memcmp(buf + k, "/Microsoft Office 2004/", 23)) { found = 1; break; }
+    }
+    free(kp);
+    if (found) return;
+    snprintf(nm, sizeof nm, "%sShMemIntCrit%s", pre ? pre : "pX", sfx); nm[30] = 0; sem_unlink(nm);
+    snprintf(nm, sizeof nm, "%sShMemExtCrit%s", pre ? pre : "pX", sfx); nm[30] = 0; sem_unlink(nm);
+    snprintf(nm, sizeof nm, "%sPT_ShMemRef%s", pre ? pre : "pX", sfx); nm[31] = 0; shm_unlink(nm);
+    TR(1, "[sys] Office 2004 ShMem objects (%s) cleared: no other Office process\n", sfx);
+}
+#define LSHUT_MAX 4096
+static volatile u8 g_lshut[LSHUT_MAX];               /* sockets the guest listens on (1) and shut down (2, shutdown 134) */
+static s64 do_socket(cpu_t *c, int n) {
+    u8 ob[256]; socklen_t sl; s64 r;
+    switch (n) {
+    case 97: r = socket((int)A(0), (int)A(1), (int)A(2));
+        if (r >= 0 && r < RTSOCK_MAX) g_rtsock[r] = (int)A(0) == PF_ROUTE;
+        return r;
+    case 98: case 409: if (net_denied(A(1), A(2))) { errno = ENETUNREACH; return -1; }
+        if (A(1) && mem_mapped(A(1), A(2) ? A(2) : 1) && nonet_out(GP(1), A(2), "connect")) return -1;
+        return connect((int)A(0), GP(1), (socklen_t)A(2));
+    case 104:
+        if (nonet() && A(1) && A(2) <= sizeof ob && mem_mapped(A(1), A(2))) {
+            int w = sa_where((const u8 *)GP(1), A(2));
+            if (w == 1) { TR(1, "[net] bind to an outside address refused\n"); errno = EADDRNOTAVAIL; return -1; }
+            if (w == 3) {                          /* the any-address: loopback only */
+                memcpy(ob, GP(1), A(2));
+                if (ob[1] == AF_INET) { ob[4] = 127; ob[7] = 1; }
+                else if (ob[1] == AF_INET6) { if (ob[18] == 0xff) { ob[20] = 127; ob[23] = 1; } else ob[23] = 1; }
+                TR(1, "[net] bind to the any-address made loopback\n");
+                return bind((int)A(0), (const struct sockaddr *)ob, (socklen_t)A(2));
+            }
+        }
+        return bind((int)A(0), GP(1), (socklen_t)A(2));
+    case 106: r = listen((int)A(0), (int)A(1));
+        if (!r && (int)A(0) >= 0 && (int)A(0) < LSHUT_MAX) g_lshut[A(0)] = 1;   /* listening (1), shut down (2) */
+        return r;
+    case 30: case 404: case 31: case 32: {          /* accept, getpeername, getsockname (s, addr, socklen_t *) */
+        sl = A(2) ? (socklen_t)ld32(A(2)) : 0;
+        if ((n == 30 || n == 404) && (int)A(0) >= 0 && (int)A(0) < LSHUT_MAX && g_lshut[A(0)] == 2) { errno = ECONNABORTED; return -1; }
+        r = n == 31 ? getpeername((int)A(0), GP(1), &sl) : n == 32 ? getsockname((int)A(0), GP(1), &sl) : accept((int)A(0), GP(1), A(2) ? &sl : 0);
+        if (r >= 0 && A(2)) st32(A(2), (u32)sl);
+        return r; }
+    case 133: case 413:
+        if (A(4) && mem_mapped(A(4), A(5) ? A(5) : 1) && nonet_out(GP(4), A(5), "sendto")) return -1;
+        return sendto((int)A(0), GP(1), A(2), (int)A(3), GP(4), (socklen_t)A(5));
+    case 29: case 403: {
+        sl = A(5) ? (socklen_t)ld32(A(5)) : 0;
+        cgs_store_untrack(A(1), A(2));
+        r = recvfrom((int)A(0), GP(1), A(2), (int)A(3), GP(4), A(5) ? &sl : 0);
+        if (r >= 0 && A(5)) st32(A(5), (u32)sl);
+        return r; }
+    case 28: case 402: return sock_msg(c, 1);
+    case 27: case 401: return sock_msg(c, 0);
+    case 105: {                                    /* setsockopt(s, level, name, val, len) */
+        u8 b[256]; void *v = sock_opt_in((int)A(1), (int)A(2), A(3), A(4), b);
+        socklen_t l = (int)A(1) == SOL_SOCKET && ((int)A(2) == SO_RCVTIMEO || (int)A(2) == SO_SNDTIMEO) && A(4) == 8 ? (socklen_t)sizeof(struct timeval) : (socklen_t)A(4);
+        return setsockopt((int)A(0), (int)A(1), (int)A(2), v, l); }
+    case 118: {                                    /* getsockopt(s, level, name, val, socklen_t *len) */
+        u32 gl = A(4) ? ld32(A(4)) : 0;
+        sl = sizeof ob; memset(ob, 0, sizeof ob);
+        r = getsockopt((int)A(0), (int)A(1), (int)A(2), ob, &sl);
+        if (r >= 0 && A(3) && A(4)) st32(A(4), (u32)sock_opt_out((int)A(1), (int)A(2), A(3), ob, sl, gl));
+        return r; }
+    case 134: {                                     /* shutdown: on a listening socket the old kernel ended it - a select
+                                                       on it saw it readable, accept failed (MySQL's shutdown wakes its accept
+                                                       loop so); today's answers ENOTCONN and the select waits on */
+        int fd = (int)A(0);
+        r = shutdown(fd, (int)A(1));
+        if (getenv("PPCX_SIGTRACE")) fprintf(stderr, "[sig] shutdown %d -> %lld errno %d\n", fd, (long long)r, r < 0 ? errno : 0);
+        if (r < 0 && errno == ENOTCONN && fd >= 0 && fd < LSHUT_MAX && g_lshut[fd]) {   /* (getsockopt SO_ACCEPTCONN: unsupported) */
+            g_lshut[fd] = 2; return 0; }
+        return r; }
+    case 135: { int sv[2]; r = socketpair((int)A(0), (int)A(1), (int)A(2), sv); if (!r) { st32(A(3), (u32)sv[0]); st32(A(3) + 4, (u32)sv[1]); } return r; }
+    }
+    errno = ENOSYS; return -1;
+}
+/* watchevent / modwatch / waitevent (231, 233, 232): Open Transport's socket notifier, which OT's event thread
+   waits in (Internet Explorer: every URL failed with "The attempt to load ... failed", watchevent being
+   ENOSYS). The host kernel no longer has them: emulated with poll on the watched sockets and pipes, with xnu 10.4/10.5's
+   semantics (bsd/kern/sys_generic.c): struct eventreq { er_type, er_handle, er_data, er_rcnt, er_wcnt, er_ecnt,
+   er_eventbits }, ints; a watch is one-shot (waitevent clears its mask), modwatch re-arms it or, with EV_RM,
+   removes it; waitevent with a zero timeval polls and returns 1 when nothing is pending, as on a timeout. */
+enum { EV_RE = 1, EV_WR = 2, EV_EX = 4, EV_RM = 8, EV_RCONN = 0x800, EV_WCONN = 0x2000, EV_OOB = 0x4000, EV_FIN = 0x8000, EV_RESET = 0x10000 };
+static struct evw { int fd, mask, conn, sock, nopri; u32 data; } evw[256];
+static int evw_n, evw_rr, evw_pipe[2] = { -1, -1 };
+static pthread_mutex_t evw_mu = PTHREAD_MUTEX_INITIALIZER;
+static void evw_wake(void) { if (evw_pipe[1] >= 0) { char b = 0; (void)!write(evw_pipe[1], &b, 1); } }
+static struct evw *evw_find(int fd) { int k; for (k = 0; k < evw_n; k++) if (evw[k].fd == fd) return &evw[k]; return 0; }
+static void evw_drop(struct evw *e) { *e = evw[--evw_n]; }
+static void evw_close(int fd) {                     /* a closed descriptor's watch goes with it, as in the kernel */
+    struct evw *e; if (!evw_n) return;
+    pthread_mutex_lock(&evw_mu); if ((e = evw_find(fd))) { evw_drop(e); evw_wake(); } pthread_mutex_unlock(&evw_mu);
+}
+static int evw_bits(struct evw *e, short rv, u32 *rc, u32 *wc) {
+    int bits = 0, n = 0, lis = 0; socklen_t l = sizeof lis; char b; ssize_t r;
+    struct sockaddr_storage sa; socklen_t sl = sizeof sa;
+    if (!e->sock) {                                     /* a pipe (OT's own wake-up pipe): bytes or end of file */
+        if ((e->mask & EV_RE) && (rv & (POLLIN | POLLHUP))) { if (!ioctl(e->fd, FIONREAD, &n) && n > 0) *rc = (u32)n; bits |= EV_RE | (n > 0 ? 0 : EV_FIN); }
+        if ((e->mask & EV_WR) && (rv & (POLLOUT | POLLHUP | POLLERR))) { bits |= EV_WR | (rv & POLLOUT ? 0 : EV_RESET); *wc = PIPE_BUF; }
+        return bits;
+    }
+    if ((e->mask & EV_RE) && (rv & (POLLIN | POLLHUP | POLLERR))) {
+        if (!getsockopt(e->fd, SOL_SOCKET, SO_ACCEPTCONN, &lis, &l) && lis) { bits |= EV_RE | EV_RCONN; *rc = 1; }
+        else if (!ioctl(e->fd, FIONREAD, &n) && n > 0) { bits |= EV_RE; *rc = (u32)n; }
+        else if ((r = recv(e->fd, &b, 1, MSG_PEEK | MSG_DONTWAIT)) == 0) bits |= EV_RE | EV_FIN;
+        else if (r > 0) { bits |= EV_RE; *rc = 1; }
+        else if (errno != EAGAIN && errno != EINTR) bits |= EV_RE | EV_RESET;   /* the error stays for the read */
+    }
+    /* (POLLPRI only with urgent data there: today's poll also reports it, now and then, for a connection whose
+       peer has closed (no urgent data), and OT gave the endpoint T_EXDATA before T_ORDREL - tests/ppc/otq. Such a
+       watch stops asking for POLLPRI until it is armed again, so the wait does not spin on it.
+       PPCX_NO_OOBCHECK=1: POLLPRI alone, as before.) */
+    if ((e->mask & EV_EX) && (rv & POLLPRI)) {
+        if (getenv("PPCX_NO_OOBCHECK") || sockatmark(e->fd) == 1 || recv(e->fd, &b, 1, MSG_OOB | MSG_PEEK | MSG_DONTWAIT) > 0) bits |= EV_EX | EV_OOB;
+        else e->nopri = 1;
+    }
+    if ((e->mask & EV_WR) && (rv & (POLLOUT | POLLHUP | POLLERR))) {
+        if (!(rv & POLLOUT) || ((rv & POLLERR) && !e->conn)) {   /* a connect that failed */
+            if (recv(e->fd, &b, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && errno != EAGAIN) bits |= EV_WR | EV_RESET | (e->mask & EV_RE ? EV_RE : 0);
+        } else {
+            int sz = 0, nw = 0; socklen_t ll = sizeof sz;
+            if (!e->conn && !getpeername(e->fd, (struct sockaddr *)&sa, &sl)) { e->conn = 1; bits |= EV_WCONN; }
+            bits |= EV_WR;
+            getsockopt(e->fd, SOL_SOCKET, SO_SNDBUF, &sz, &ll); ll = sizeof nw; getsockopt(e->fd, SOL_SOCKET, SO_NWRITE, &nw, &ll);
+            *wc = sz > nw ? (u32)(sz - nw) : 0;
+        }
+    }
+    return bits;
+}
+static s64 do_evwatch(cpu_t *c, int num) {
+    u32 rq = A(0); int fd = (int)ld32(rq + 4), mask = (int)A(1) & 0xf; struct evw *e; struct stat st;
+    if (evw_pipe[0] < 0) {
+        pthread_mutex_lock(&evw_mu);
+        if (evw_pipe[0] < 0 && !pipe(evw_pipe)) { fcntl(evw_pipe[0], F_SETFL, O_NONBLOCK); fcntl(evw_pipe[1], F_SETFL, O_NONBLOCK); fcntl(evw_pipe[0], F_SETFD, FD_CLOEXEC); fcntl(evw_pipe[1], F_SETFD, FD_CLOEXEC); }
+        pthread_mutex_unlock(&evw_mu);
+    }
+    if (num == 231 || num == 233) {
+        TR(1, "[sys] %s(fd %d, mask %x)\n", num == 231 ? "watchevent" : "modwatch", fd, (u32)A(1));
+        pthread_mutex_lock(&evw_mu); e = evw_find(fd);
+        if (num == 231) {
+            if (ld32(rq) != 1 /* EV_FD */ || fstat(fd, &st) || !(S_ISSOCK(st.st_mode) || S_ISFIFO(st.st_mode))) { pthread_mutex_unlock(&evw_mu); errno = EINVAL; return -1; }
+            if (!e) {
+                struct sockaddr_storage sa; socklen_t sl = sizeof sa;
+                if (evw_n == (int)(sizeof evw / sizeof *evw)) { pthread_mutex_unlock(&evw_mu); errno = ENOMEM; return -1; }
+                e = &evw[evw_n++]; e->fd = fd; e->sock = S_ISSOCK(st.st_mode); e->conn = e->sock && !getpeername(fd, (struct sockaddr *)&sa, &sl);
+            }
+            e->data = ld32(rq + 8); e->mask = mask; e->nopri = 0;
+        } else if (!e) { pthread_mutex_unlock(&evw_mu); errno = EINVAL; return -1; }
+        else if (A(1) == EV_RM) evw_drop(e);
+        else { e->mask = mask; e->nopri = 0; }
+        pthread_mutex_unlock(&evw_mu); evw_wake();
+        return 0;
+    }
+    {                                                                   /* 232 waitevent(u_req, struct timeval *tv) */
+        u32 tv = A(1); s64 until = -1; struct timeval now;
+        if (tv) { gettimeofday(&now, 0); until = (s64)now.tv_sec * 1000 + now.tv_usec / 1000 + (s64)(s32)ld32(tv) * 1000 + (s32)ld32(tv + 4) / 1000; }
+        for (;;) {
+            struct pollfd pf[257]; int idx[257], n = 1, k, r, tmo, seen = 0; char d[64];
+            pf[0].fd = evw_pipe[0]; pf[0].events = POLLIN;
+            pthread_mutex_lock(&evw_mu);
+            for (k = 0; k < evw_n; k++) {
+                int i = (evw_rr + k) % evw_n; if (!evw[i].mask) continue;
+                pf[n].fd = evw[i].fd; pf[n].events = (short)((evw[i].mask & EV_RE ? POLLIN : 0) | (evw[i].mask & EV_WR ? POLLOUT : 0) | (evw[i].mask & EV_EX && !evw[i].nopri ? POLLPRI : 0));
+                idx[n++] = evw[i].fd;
+            }
+            pthread_mutex_unlock(&evw_mu);
+            if (until < 0) tmo = -1;
+            else { gettimeofday(&now, 0); s64 t = until - ((s64)now.tv_sec * 1000 + now.tv_usec / 1000); tmo = t < 0 ? 0 : t > 0x7fffffff ? 0x7fffffff : (int)t; }
+            r = poll(pf, (nfds_t)n, tmo);
+            if (r < 0) { if (errno == EINTR) return -1; continue; }
+            while (read(evw_pipe[0], d, sizeof d) > 0) ;
+            pthread_mutex_lock(&evw_mu);
+            for (k = 1; k < n; k++) {
+                u32 rc = 0, wc = 0; int bits;
+                if (!pf[k].revents) continue;
+                seen = 1;
+                if (!(e = evw_find(idx[k])) || !e->mask) continue;
+                if (pf[k].revents & POLLNVAL) { evw_drop(e); continue; }
+                if (!(bits = evw_bits(e, pf[k].revents, &rc, &wc))) continue;
+                st32(A(0), 1); st32(A(0) + 4, (u32)e->fd); st32(A(0) + 8, e->data); st32(A(0) + 12, rc); st32(A(0) + 16, wc);
+                st32(A(0) + 20, 0); st32(A(0) + 24, (u32)bits);
+                TR(1, "[sys] waitevent -> fd %d bits %x rcnt %u wcnt %u\n", e->fd, bits, rc, wc);
+                e->mask = 0; evw_rr = (int)(e - evw) + 1;
+                pthread_mutex_unlock(&evw_mu);
+                return 0;
+            }
+            pthread_mutex_unlock(&evw_mu);
+            if (tmo == 0 && r >= 0 && until >= 0) { gettimeofday(&now, 0); if ((s64)now.tv_sec * 1000 + now.tv_usec / 1000 >= until) return 1; }
+            if (seen) usleep(10000);                                     /* ready, but nothing to report yet */
+        }
+    }
+}
+void sig_kick(u32 port, int s); u32 sig_take_kick(u32 port); u32 sig_pending_for(u32 port); int sig_direct(u32 port, int s);
+/* select's read set: listening sockets shut down (above) are ready */
+static int lshut_ready(int nfds, u32 *rs) {
+    int fd, n = 0;
+    if (!rs) return 0;
+    for (fd = 0; fd < nfds && fd < LSHUT_MAX; fd++) if (g_lshut[fd] == 2 && (rs[fd / 32] & (1u << (fd % 32)))) n++;
+    if (!n) return 0;
+    for (fd = 0; fd < nfds; fd++) if (!(fd < LSHUT_MAX && g_lshut[fd] == 2)) rs[fd / 32] &= ~(1u << (fd % 32));
+    return n;
+}
+
+/* kauth_filesec (ACLs) between the guest (big-endian) and this Mac: magic, owner and group GUIDs, entry count,
+   flags, then entries of a GUID, flags and rights. GUIDs are bytes; the words are swapped. 0 and 1 are
+   KAUTH_FILESEC_NONE and KAUTH_FILESEC_DELETE. */
+#define XSEC_MAXACE 128
+#define KAUTH_UID_NONE_ 0xffffff9bu   /* (owner and group unchanged: -1 would be a chown, EPERM) */
+static int xsec_size(u32 n) { return 44 + 24 * (int)(n == 0xffffffffu ? 0 : n); }
+static void *xsec_g2h(u32 g, int *bad) {
+    u32 n, k; u8 *h; int sz;
+    *bad = 0;
+    if (g <= 1) return (void *)(uintptr_t)g;
+    if (!mem_mapped(g, 44)) { *bad = 1; return 0; }
+    n = ld32(g + 36);
+    if (n != 0xffffffffu && n > XSEC_MAXACE) { *bad = 1; return 0; }
+    sz = xsec_size(n);
+    if (!mem_mapped(g, (u32)sz) || !(h = malloc((size_t)sz))) { *bad = 1; return 0; }
+    memcpy(h, GPTR(g), (size_t)sz);
+    *(u32 *)h = ld32(g); *(u32 *)(h + 36) = n; *(u32 *)(h + 40) = ld32(g + 40);
+    for (k = 0; n != 0xffffffffu && k < n; k++) { *(u32 *)(h + 44 + 24 * k + 16) = ld32(g + 44 + 24 * k + 16); *(u32 *)(h + 44 + 24 * k + 20) = ld32(g + 44 + 24 * k + 20); }
+    return h;
+}
+static void xsec_h2g(u32 g, const u8 *h, int sz) {
+    u32 n = *(const u32 *)(h + 36), k;
+    mem_copyout(g, h, (u32)sz);
+    st32(g, *(const u32 *)h); st32(g + 36, n); st32(g + 40, *(const u32 *)(h + 40));
+    for (k = 0; n != 0xffffffffu && k < n && 44 + 24 * (int)k + 24 <= sz; k++) { st32(g + 44 + 24 * k + 16, *(const u32 *)(h + 44 + 24 * k + 16)); st32(g + 44 + 24 * k + 20, *(const u32 *)(h + 44 + 24 * k + 20)); }
+}
+static s64 do_select(cpu_t *c) {
+    int nfds = (int)A(0), k, nw, r; u32 ga[3] = { A(1), A(2), A(3) }, tv = A(4);
+    u32 *hs[3] = { 0, 0, 0 }; struct timeval t, *tp = 0;
+    if (nfds < 0 || nfds > 65536) { errno = EINVAL; return -1; }
+    nw = (nfds + 31) / 32; if (nw < (int)(sizeof(fd_set) / 4)) nw = (int)(sizeof(fd_set) / 4);
+    for (k = 0; k < 3; k++) if (ga[k]) {
+        int i; hs[k] = calloc((size_t)nw, 4);
+        for (i = 0; i < (nfds + 31) / 32; i++) hs[k][i] = ld32(ga[k] + 4 * (u32)i);
+    }
+    if (tv) { t.tv_sec = (s32)ld32(tv); t.tv_usec = (s32)ld32(tv + 4); tp = &t; }
+    /* waited in slices of 200 ms: a guest signal the thread lets through ends the wait with EINTR, as the
+       kernel's would (MySQL's shutdown wakes its accept loop with pthread_kill and waited forever), and a
+       descriptor closed meanwhile is seen (EBADF). PPCX_SELECT_WHOLE=1: one host select. */
+    if (!getenv("PPCX_SELECT_WHOLE") && (!tp || t.tv_sec > 0 || t.tv_usec > 200000)) {
+        u32 *sv[3] = { 0, 0, 0 }; double left = tp ? t.tv_sec + t.tv_usec / 1e6 : -1;
+        for (k = 0; k < 3; k++) if (hs[k]) { sv[k] = malloc((size_t)nw * 4); memcpy(sv[k], hs[k], (size_t)nw * 4); }
+        for (;;) {
+            struct timeval s; double sl = left < 0 || left > 0.2 ? 0.2 : left;
+            s.tv_sec = (long)sl; s.tv_usec = (int)((sl - (long)sl) * 1e6);
+            for (k = 0; k < 3; k++) if (hs[k]) memcpy(hs[k], sv[k], (size_t)nw * 4);
+            if ((r = lshut_ready(nfds, hs[0])) > 0) { for (k = 1; k < 3; k++) if (hs[k]) memset(hs[k], 0, (size_t)nw * 4); break; }
+            r = select(nfds, (fd_set *)hs[0], (fd_set *)hs[1], (fd_set *)hs[2], &s);
+            if (r != 0) break;
+            if (left >= 0 && (left -= sl) <= 0) break;
+            if ((sig_pending_for(c->thread_port) & ~sig_get_mask()) || sig_take_kick(c->thread_port)) { r = -1; errno = EINTR; break; }
+        }
+        for (k = 0; k < 3; k++) free(sv[k]);
+        if (r == 0) for (k = 0; k < 3; k++) if (hs[k]) memset(hs[k], 0, (size_t)nw * 4);
+    } else
+    r = select(nfds, (fd_set *)hs[0], (fd_set *)hs[1], (fd_set *)hs[2], tp);
+    for (k = 0; k < 3; k++) if (hs[k]) {
+        int i; if (r >= 0) for (i = 0; i < (nfds + 31) / 32; i++) st32(ga[k] + 4 * (u32)i, hs[k][i]);
+        free(hs[k]);
+    }
+    return r;
+}
+static s64 do_mmap(cpu_t *c) {
+    u32 addr = A(0), len = A(1), prot = A(2), flags = A(3);
+    int fd = (int)A(4);
+    s64 off = (s64)((u64)A(5) << 32 | A(6));
+    u32 got;
+    (void)prot;
+    if (!len) {
+        /* 10.6's kernel answered an empty file mapping with success and address 0 (no error): CoolType maps
+           a font's data fork, empty for a resource-fork font (InDesign CS2's AdobeSanMM), and on EINVAL went
+           on with a bad font object (a crash at the first character typed). PPCX_MMAP0_EINVAL=1: EINVAL. */
+        if (!(flags & MAP_ANON) && fd >= 0 && !getenv("PPCX_MMAP0_EINVAL")) { TR(1, "[sys] mmap of 0 bytes -> 0\n"); return 0; }
+        errno = EINVAL; return -1;
+    }
+    if (!(flags & MAP_ANON) && fd >= 0 && (flags & MAP_SHARED)) {
+        /* a shared mapping that pread cannot copy (POSIX shared memory): mapped for real, host-page aligned */
+        char b; struct stat st;
+        if (fstat(fd, &st) == 0 && !S_ISREG(st.st_mode) && !S_ISCHR(st.st_mode) && pread(fd, &b, 1, 0) < 0) {
+            u32 mem_map_fd(u32 addr, u32 len, int prot, int fd, s64 off, int fixed);
+            got = mem_map_fd(addr, len, (int)prot, fd, off, (flags & MAP_FIXED) != 0);
+            TR(1, "[sys] mmap(%08x, %x, %x, %x, %d shared memory, %llx) -> %08x\n", addr, len, prot, flags, fd, (long long)off, got);
+            if (!got) { errno = ENOMEM; return -1; }
+            return got;
+        }
+        /* a shared mapping of a regular file: mapped for real when it can be (host-page-aligned offset, the file
+           long enough), so that writes by other processes are seen (ATS's font database generation: fontd
+           updates its shared annex file; a copy kept the client re-fetching the whole database on every font
+           lookup). Also past the file's end, as the kernel allows: fontd maps its annex files before it
+           writes them, and a copy lost every write (the clients read zero glyph advances: text drawn as
+           one heap of letters). PPCX_NO_SHAREDFILE=1 copies, as before. */
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && !(off & (s64)(getpagesize() - 1))
+            && !getenv("PPCX_NO_SHAREDFILE") && (!(flags & MAP_FIXED) || !(addr & (u32)(getpagesize() - 1)))) {
+            u32 mem_map_fd(u32 addr, u32 len, int prot, int fd, s64 off, int fixed);
+            if ((got = mem_map_fd(addr, len, (int)prot, fd, off, (flags & MAP_FIXED) != 0))) {
+                if (g_trace) { char pb[1024] = ""; fcntl(fd, F_GETPATH, pb); TR(1, "[sys] mmap(%08x, %x, %x, %x, %d %s shared, %llx) -> %08x\n", addr, len, prot, flags, fd, pb, (long long)off, got); }
+                return got;
+            }
+        }
+    }
+    /* shared anonymous memory (MAP_SHARED|MAP_ANON): a private allocation was copied into a forked child, so a
+       parent and child (a server's workers, a fork-based helper) never saw each other's writes. Mapped shared
+       for real, host-page aligned. tests/ppc/ipcq. PPCX_NO_SHAREDANON=1: private, as before. */
+    if ((flags & MAP_ANON) && (flags & MAP_SHARED) && !getenv("PPCX_NO_SHAREDANON") && (!(flags & MAP_FIXED) || !(addr & (u32)(getpagesize() - 1)))) {
+        u32 mem_map_fd(u32 addr, u32 len, int prot, int fd, s64 off, int fixed);
+        if ((got = mem_map_fd(addr, len, (int)prot | PROT_READ, -1, 0, (flags & MAP_FIXED) != 0))) {
+            TR(1, "[sys] mmap(%08x, %x, %x, %x, shared anonymous) -> %08x\n", addr, len, prot, flags, got);
+            return got;
+        }
+    }
+    /* a mapping made read-only or inaccessible (a guard region, a read-only file) gets that protection (mem.c),
+       and, not placed by the program, whole host pages of its own, so that no read-write neighbour shares them
+       (sigq2: an 8 KB read-only mapping) */
+    {   int ro = !(prot & (PROT_WRITE | PROT_EXEC)) && !getenv("PPCX_NO_MPROTECT");
+        got = mem_alloc(addr, len, (flags & MAP_FIXED) ? 1 : ro ? MEM_ANYWHERE_HPAGE : 0);
+        if (!got) { errno = ENOMEM; return -1; }
+        if (!(flags & MAP_ANON) && fd >= 0) {
+            ssize_t n = pread(fd, GPTR(got), len, off);
+            if (n < 0) { int e = errno; mem_free(got, len); errno = e; return -1; }
+            if (prot & 4) note_map(got, len, (u32)off, fd);
+            if ((flags & MAP_SHARED) && (prot & PROT_WRITE)) TR(1, "[sys] mmap: shared writable file mapping copied (writes are not written back)\n");
+        }
+        if (ro) { int mem_protect(u32, u32, int); mem_protect(got, len, (int)prot); }
+    }
+    if (g_trace) { char pb[1024] = ""; if (fd >= 0 && !(flags & MAP_ANON)) fcntl(fd, F_GETPATH, pb);
+        TR(1, "[sys] mmap(%08x, %x, %x, %x, %d %s, %llx) -> %08x\n", addr, len, prot, flags, fd, pb, (long long)off, got); }
+    return got;
+}
+
+/* kevent (32-bit struct kevent, 20 bytes) and kevent64 (48 bytes), big-endian. Mach port filters
+   cannot reach a guest port: they are refused (EINVAL in the event's data, EV_ERROR) */
+static s64 do_kevent(cpu_t *c, int is64) {
+    int kq = (int)A(0), nch = (int)A(2), nev = (int)A(4), k, n;
+    u32 ch = A(1), ev = A(3), tsp = is64 ? A(6) : A(5), sz = is64 ? 48 : 20;
+    struct kevent64_s *hc, *he;
+    struct timespec ts, *tp = 0;
+    if (nch < 0 || nev < 0 || nch > 4096 || nev > 4096) { errno = EINVAL; return -1; }
+    hc = calloc((size_t)nch + 1, sizeof *hc); he = calloc((size_t)nev + 1, sizeof *he);
+    for (k = 0; k < nch; k++) {
+        u32 a = ch + sz * (u32)k;
+        if (is64) { hc[k].ident = ld64(a); hc[k].filter = (int16_t)ld16(a + 8); hc[k].flags = ld16(a + 10); hc[k].fflags = ld32(a + 12);
+                    hc[k].data = (s64)ld64(a + 16); hc[k].udata = ld64(a + 24); }
+        else { hc[k].ident = ld32(a); hc[k].filter = (int16_t)ld16(a + 4); hc[k].flags = ld16(a + 6); hc[k].fflags = ld32(a + 8);
+               hc[k].data = (s32)ld32(a + 12); hc[k].udata = ld32(a + 16); }
+        if (hc[k].filter == EVFILT_MACHPORT) hc[k].fflags &= ~0x00000004u;   /* (no MACH_RCV_MSG: a received message would need converting) */
+        /* flags 10.6 did not have: 0x100 is EV_UDATA_SPECIFIC today, and 10.6's libdispatch sets it in its
+           manager wake-up (an EVFILT_USER trigger), which then matched no knote (ENOENT): the manager never
+           woke, no dispatch source was registered, and a daemon serving its Mach ports through dispatch
+           (fontworker, fontd) never received a message */
+        hc[k].flags &= 0xf0ffu;
+        TR(1, "[kevent] change: ident %#llx filter %d flags %#x fflags %#x data %lld\n", (unsigned long long)hc[k].ident, hc[k].filter, hc[k].flags, hc[k].fflags, (long long)hc[k].data);
+    }
+    if (tsp) { ts.tv_sec = (s32)ld32(tsp); ts.tv_nsec = (s32)ld32(tsp + 4); tp = &ts; }
+    {   /* Mach port filters: pass the others; report the refused ones as errors */
+        int m = 0, bad = 0; struct kevent64_s *pc = calloc((size_t)nch + 1, sizeof *pc);
+        for (k = 0; k < nch; k++) pc[m++] = hc[k];
+        if (bad) tp = &ts, ts.tv_sec = 0, ts.tv_nsec = 0;
+        n = kevent64(kq, pc, m, he + bad, nev - bad, 0, tp);
+        if (g_trace) { int q; for (q = 0; q < n; q++) TR(1, "[kevent] event: ident %#llx filter %d flags %#x fflags %#x data %lld\n", (unsigned long long)he[bad + q].ident, he[bad + q].filter, he[bad + q].flags, he[bad + q].fflags, (long long)he[bad + q].data); }
+        free(pc);
+        if (n >= 0) n += bad;
+        else if (bad) n = bad;
+    }
+    for (k = 0; k < n; k++) {
+        u32 a = ev + sz * (u32)k;
+        if (is64) { st64(a, he[k].ident); st16(a + 8, (u16)he[k].filter); st16(a + 10, he[k].flags); st32(a + 12, he[k].fflags);
+                    st64(a + 16, (u64)he[k].data); st64(a + 24, he[k].udata); st64(a + 32, he[k].ext[0]); st64(a + 40, he[k].ext[1]); }
+        else { st32(a, (u32)he[k].ident); st16(a + 4, (u16)he[k].filter); st16(a + 6, he[k].flags); st32(a + 8, he[k].fflags);
+               st32(a + 12, (u32)he[k].data); st32(a + 16, (u32)he[k].udata); }
+    }
+    free(hc); free(he);
+    return n;
+}
+
+/* "/" is the sealed read-only system volume, but what is written goes to the Data volume behind it: the
+   startup disk is writable as 10.6 understood it (liboah's oah_statfs_apfs). CarbonCore took it for a locked
+   volume: FSpExchangeFiles gave wPrErr (-44) and Word could not save its Normal template at quit. The guest's
+   own system files (the root's /System) stay on a read-only volume, as fontd expects. PPCX_ROOT_LOCKED=1: as is. */
+static void fix_rdonly(struct statfs *f, const char *hpath) {
+    size_t rl = strlen(g_root);
+    if (getenv("PPCX_ROOT_LOCKED")) return;
+    if ((f->f_flags & MNT_RDONLY) && !strcmp(f->f_mntonname, "/") && !access("/System/Volumes/Data", F_OK)) f->f_flags &= ~(u32)MNT_RDONLY;
+    if (hpath && rl && !strncmp(hpath, g_root, rl) && !strncmp(hpath + rl, "/System/", 8)) f->f_flags |= MNT_RDONLY;
+}
+/* statfs/fstatfs of a file on the startup disk name the Data volume (/System/Volumes/Data), which is mounted
+   nobrowse; CarbonCore made that its bDoNotDisplay, and the open panels' sidebar (LSSharedFileList's
+   volumes) left the startup disk out - Go to Folder then went nowhere. (The File Manager's volume list by index
+   is bridge.c's, from the browsable mounts of this Mac: no separate "Data" volume there.) */
+static void fix_browse(struct statfs *f) {
+    if (!getenv("PPCX_ROOT_LOCKED") && (f->f_flags & MNT_DONTBROWSE) && !strcmp(f->f_mntonname, "/System/Volumes/Data")) f->f_flags &= ~(u32)MNT_DONTBROWSE;
+}
+/* The startup disk as one volume, as 10.6 saw it: every file's st_dev is the Data volume's, so CarbonCore
+   took the Data mount ("Data", at /System/Volumes/Data) for the startup disk, while the volume list
+   (bridge.c) calls it "Macintosh HD" at "/": a volume's name found nothing ("Macintosh HD:" nsvErr, Go to
+   Folder in the open panels went nowhere). The Data mount is "/" here and "/" has its fsid; getfsstat
+   gives one of them. PPCX_NO_ROOTMERGE: as is. */
+static int g_datafsid_ok; static fsid_t g_datafsid;
+static int root_merge_on(void) { static int on = -1; if (on < 0) { struct statfs d; on = !getenv("PPCX_NO_ROOTMERGE") && !statfs("/System/Volumes/Data", &d) && !strcmp(d.f_mntonname, "/System/Volumes/Data"); if (on) { g_datafsid = d.f_fsid; g_datafsid_ok = 1; } } return on; }
+static void root_merge(struct statfs *f) {
+    if (!root_merge_on()) return;
+    if (!strcmp(f->f_mntonname, "/System/Volumes/Data")) { snprintf(f->f_mntonname, sizeof f->f_mntonname, "/"); f->f_flags &= ~(u32)MNT_DONTBROWSE; }
+    else if (!strcmp(f->f_mntonname, "/") && g_datafsid_ok) { f->f_fsid = g_datafsid; f->f_flags &= ~(u32)MNT_RDONLY; }
+}
+/* APFS (the startup disk) as HFS+, the only kind of startup disk 10.6 knew: Adobe CS2's installer offers only
+   volumes whose type is "hfs" (its Install plugin's isVolumeTargetable), so the startup disk was not offered - only
+   another HFS+ disk was ("Macintosh HD 2"), and its component list then drew nothing. liboah did the same
+   (oah_statfs_apfs). PPCX_NO_APFS_HFS=1: as is. */
+static const char *fstype_10_6(const struct statfs *f, u32 *type) {
+    static int off = -1; if (off < 0) off = getenv("PPCX_NO_APFS_HFS") ? 1 : 0;
+    *type = f->f_type;
+    if (!off && !strcmp(f->f_fstypename, "apfs")) { *type = 17; return "hfs"; }   /* (17: hfs's type number) */
+    return f->f_fstypename;
+}
+/* struct statfs64 (the 64-bit-inode statfs, 2168 bytes), big-endian; paths are guest paths */
+static void put_statfs64(u32 a, const struct statfs *f) {
+    memset(GPTR(a), 0, 2168);
+    st32(a, f->f_bsize); st32(a + 4, (u32)f->f_iosize); st64(a + 8, f->f_blocks); st64(a + 16, f->f_bfree); st64(a + 24, f->f_bavail);
+    st64(a + 32, f->f_files); st64(a + 40, f->f_ffree); st32(a + 48, (u32)f->f_fsid.val[0]); st32(a + 52, (u32)f->f_fsid.val[1]);
+    {   u32 ty; const char *tn = fstype_10_6(f, &ty); char nb[16] = { 0 }; strncpy(nb, tn, 15);
+        st32(a + 56, f->f_owner); st32(a + 60, ty); st32(a + 64, f->f_flags); st32(a + 68, f->f_fssubtype);
+        memcpy(GPTR(a + 72), nb, 16); }
+    memcpy(GPTR(a + 88), f->f_mntonname, 1024); memcpy(GPTR(a + 1112), f->f_mntfromname, 1024);
+}
+
+/* the old struct statfs (157 statfs, 158 fstatfs: 272 bytes, 32-bit counts, 15- and 90-byte names), which
+   10.6 still served to 32-bit code built before 10.5: SimCity 4 looks at its disc's volume with fstatfs.
+   Block counts too big for 32 bits are given in larger blocks, as the kernel did. */
+static void put_statfs32(u32 a, const struct statfs *f) {
+    u64 bs = f->f_bsize, bl = f->f_blocks, bf = f->f_bfree, ba = f->f_bavail;
+    while (bl > 0x7fffffffull && bs < 0x40000000ull) { bs <<= 1; bl >>= 1; bf >>= 1; ba >>= 1; }
+    memset(GPTR(a), 0, 272);
+    st32(a + 4, (u32)bs); st32(a + 8, (u32)f->f_iosize); st32(a + 12, (u32)bl); st32(a + 16, (u32)bf); st32(a + 20, (u32)ba);
+    st32(a + 24, (u32)(f->f_files > 0x7fffffffull ? 0x7fffffffull : f->f_files)); st32(a + 28, (u32)(f->f_ffree > 0x7fffffffull ? 0x7fffffffull : f->f_ffree));
+    st32(a + 32, (u32)f->f_fsid.val[0]); st32(a + 36, (u32)f->f_fsid.val[1]); st32(a + 40, f->f_owner);
+    {   u32 ty; const char *tn = fstype_10_6(f, &ty); char nb[15] = { 0 }; strncpy(nb, tn, 14);
+        st16(a + 46, (u16)ty); st32(a + 48, f->f_flags); memcpy(GPTR(a + 60), nb, 14); }
+    memcpy(GPTR(a + 75), f->f_mntonname, 89); memcpy(GPTR(a + 165), f->f_mntfromname, 89);
+}
+static int do_getdirentries64(cpu_t *c, s64 *res) {
+    /* the host's own getdirentries64: its struct dirent (ino64) is the guest's, in the other byte order:
+       d_ino u64, d_seekoff u64, d_reclen u16, d_namlen u16, d_type u8, name */
+    int fd = (int)A(0); u32 buf = A(1), size = A(2), posp = A(3), off = 0;
+    s64 base = 0; long n;
+    u8 *tmp;
+    {   extern int attr_getdirentries64_sorted(int, u32, u32, u32, s64 *); int r = attr_getdirentries64_sorted(fd, buf, size, posp, res);
+        if (r <= 0) return r; }
+    tmp = malloc(size ? size : 1);
+    if (!tmp) { errno = ENOMEM; return -1; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    n = syscall(344, fd, tmp, (size_t)size, &base);
+#pragma clang diagnostic pop
+    if (n < 0) { free(tmp); return -1; }
+    while (off + 21 <= (u32)n) {
+        u8 *e = tmp + off; u16 rl, nl; u64 ino, so;
+        memcpy(&ino, e, 8); memcpy(&so, e + 8, 8); memcpy(&rl, e + 16, 2); memcpy(&nl, e + 18, 2);
+        if (!rl || off + rl > (u32)n) break;
+        mem_copyout(buf + off, e, rl);
+        st64(buf + off, ino); st64(buf + off + 8, so); st16(buf + off + 16, rl); st16(buf + off + 18, nl);
+        off += rl;
+    }
+    free(tmp);
+    if (posp) st64(posp, (u64)base);
+    *res = n;
+    return 0;
+}
+
+/* getdirentries (196): the old struct dirent (u32 d_ino, u16 d_reclen, u8 d_type, u8 d_namlen, the name and
+   its NUL, the record a multiple of 4), as 32-bit code built before 10.5 reads directories (SimCity 4).
+   Entries come from getdirentries64 above (HFS+ order); the old records are smaller, so all of them fit. */
+static int do_getdirentries32(cpu_t *c, s64 *res) {
+    int fd = (int)A(0); u32 buf = A(1), size = A(2), basep = A(3), off = 0, k = 0, n;
+    extern int attr_getdirentries64_sorted(int, u32, u32, u32, s64 *);
+    u32 m = guest_scratch_mark(), tmp = guest_scratch(size ? size : 4); s64 r = 0; u8 *h = 0;
+    int how = attr_getdirentries64_sorted(fd, tmp, size, 0, &r);
+    if (how < 0) { guest_scratch_release(m); return -1; }
+    if (how > 0) {                                  /* not sorted here: the host's own order */
+        s64 base = 0;
+        if (!(h = malloc(size ? size : 1))) { guest_scratch_release(m); errno = ENOMEM; return -1; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        r = syscall(344, fd, h, (size_t)size, &base);
+#pragma clang diagnostic pop
+        if (r < 0) { int e = errno; free(h); guest_scratch_release(m); errno = e; return -1; }
+    }
+    n = (u32)r;
+    while (k + 21 <= n) {
+        u64 ino; u16 rl, nl; u8 ty; const u8 *nm;
+        if (h) { memcpy(&ino, h + k, 8); memcpy(&rl, h + k + 16, 2); memcpy(&nl, h + k + 18, 2); ty = h[k + 20]; nm = h + k + 21; }
+        else { ino = ((u64)ld32(tmp + k) << 32) | ld32(tmp + k + 4); rl = (u16)(ld32(tmp + k + 16) >> 16); nl = (u16)ld32(tmp + k + 16); ty = ld8(tmp + k + 20); nm = (const u8 *)GPTR(tmp + k + 21); }
+        if (!rl) break;
+        {   u32 orl = (8u + nl + 1u + 3u) & ~3u;
+            if (nl > 255 || off + orl > size) break;
+            memset(GPTR(buf + off), 0, orl);
+            st32(buf + off, (u32)ino); st16(buf + off + 4, (u16)orl); st8(buf + off + 6, ty); st8(buf + off + 7, (u8)nl);
+            memmove(GPTR(buf + off + 8), nm, nl);
+            off += orl;
+        }
+        k += rl;
+    }
+    if (basep) st32(basep, 0);
+    free(h); guest_scratch_release(m);
+    *res = off;
+    return 0;
+}
+void gm_idle(void);
+static void sys_call_x(cpu_t *c);
+/* PPCX_SYSERR=1: each failed BSD call (number, errno, the first arguments, the caller) to stderr */
+
+/* ---- system calls found missing by comparing the switch below with 10.6's syscall.h (tests/ppc/sysq2) ---- */
+#include <libproc.h>
+#include <sys/proc_info.h>
+extern char g_exe_path[];
+/* proc_info (libproc: proc_pidpath, proc_name, proc_listpids, proc_pidinfo): unimplemented, so libproc
+   answered nothing. The calls programs use: the process list, a process's BSD and task information, and its
+   path. The structures have fixed-width fields on both sides (numbers swapped). This process is shown as the
+   guest program (its path and name), not as ppcx. */
+static int proc_self_name(char *n, size_t sz) {
+    const char *b = strrchr(g_exe_path, '/'); if (!g_exe_path[0]) return 0;
+    snprintf(n, sz, "%s", b ? b + 1 : g_exe_path); return 1;
+}
+static s64 do_proc_info(cpu_t *c) {
+    int call = (int)A(0), pid = (int)A(1); u32 flavor = A(2), buf = A(5); int size = (int)A(6);
+    u64 arg = (u64)A(3) << 32 | A(4);
+    if (size < 0 || (buf && size && !mem_mapped(buf, (u32)size))) { errno = EFAULT; return -1; }
+    if (call == 1) {                                                /* LISTPIDS(type, typeinfo, buffer, size) */
+        int n, k, *v = size > 0 ? malloc((size_t)size) : NULL;
+        n = proc_listpids((uint32_t)pid, flavor, v, buf ? size : 0);
+        if (n > 0 && buf && v) for (k = 0; k < n / 4; k++) st32(buf + 4 * (u32)k, (u32)v[k]);
+        free(v); return n;
+    }
+    if (call != 2) { errno = ENOTSUP; return -1; }                  /* (fd, kernel message buffer, control: not offered) */
+    (void)arg;
+    if (flavor == PROC_PIDPATHINFO) {
+        char path[PROC_PIDPATHINFO_MAXSIZE]; int r;
+        if (pid == getpid() && g_exe_path[0]) { snprintf(path, sizeof path, "%s", g_exe_path); r = (int)strlen(path); }
+        else if ((r = proc_pidpath(pid, path, sizeof path)) <= 0) return -1;
+        if (!buf || size <= 0) { errno = ENOMEM; return -1; }
+        snprintf((char *)GPTR(buf), (size_t)size, "%s", path);
+        return 0;
+    }
+    if (flavor == PROC_PIDTBSDINFO) {
+        struct proc_bsdinfo b; int r, k; u32 *w = (u32 *)&b;
+        if (size < (int)sizeof b) { errno = ENOMEM; return -1; }
+        if ((r = proc_pidinfo(pid, PROC_PIDTBSDINFO, arg, &b, sizeof b)) <= 0) return r ? r : -1;
+        if (pid == getpid()) { proc_self_name(b.pbi_comm, sizeof b.pbi_comm); proc_self_name(b.pbi_name, sizeof b.pbi_name); }
+        memcpy(GPTR(buf), &b, sizeof b);
+        for (k = 0; k < 12; k++) st32(buf + 4 * (u32)k, w[k]);    /* flags .. rfu_1 */
+        for (k = 0; k < 6; k++) st32(buf + 96 + 4 * (u32)k, ((u32 *)&b.pbi_nfiles)[k]);   /* nfiles .. nice (after comm[16], name[32]) */
+        st64(buf + 120, b.pbi_start_tvsec); st64(buf + 128, b.pbi_start_tvusec);   /* (136 bytes in all) */
+        return (s64)sizeof b;
+    }
+    if (flavor == PROC_PIDTASKINFO) {
+        struct proc_taskinfo t; int r, k;
+        if (size < (int)sizeof t) { errno = ENOMEM; return -1; }
+        if ((r = proc_pidinfo(pid, PROC_PIDTASKINFO, arg, &t, sizeof t)) <= 0) return r ? r : -1;
+        for (k = 0; k < 6; k++) st64(buf + 8 * (u32)k, ((u64 *)&t)[k]);
+        for (k = 0; k < 12; k++) st32(buf + 48 + 4 * (u32)k, ((u32 *)&t.pti_policy)[k]);
+        return (s64)sizeof t;
+    }
+    errno = ENOTSUP; return -1;
+}
+/* sendfile(fd, s, offset, off_t *len, struct sf_hdtr *hdtr, flags): unimplemented (servers: Apache,
+   lighttpd). The headers and trailers are 32-bit iovec arrays. */
+static s64 do_sendfile(cpu_t *c) {
+    int fd = (int)A(0), sk = (int)A(1), r, k; off_t off = (off_t)((u64)A(2) << 32 | A(3)), len = 0;
+    u32 lp = A(4), hp = A(5); struct sf_hdtr h, *hh = NULL; struct iovec hv[16], tv[16];
+    if (lp && mem_mapped(lp, 8)) len = (off_t)((u64)ld32(lp) << 32 | ld32(lp + 4));
+    if (hp && mem_mapped(hp, 16)) {
+        u32 hb = ld32(hp), hc = ld32(hp + 4), tb = ld32(hp + 8), tc = ld32(hp + 12);
+        if (hc > 16 || tc > 16) { errno = EINVAL; return -1; }
+        for (k = 0; k < (int)hc; k++) { u32 b = ld32(hb + 8 * (u32)k), l = ld32(hb + 8 * (u32)k + 4); if (!mem_mapped(b, l ? l : 1)) { errno = EFAULT; return -1; } hv[k].iov_base = GPTR(b); hv[k].iov_len = l; }
+        for (k = 0; k < (int)tc; k++) { u32 b = ld32(tb + 8 * (u32)k), l = ld32(tb + 8 * (u32)k + 4); if (!mem_mapped(b, l ? l : 1)) { errno = EFAULT; return -1; } tv[k].iov_base = GPTR(b); tv[k].iov_len = l; }
+        h.headers = hc ? hv : NULL; h.hdr_cnt = (int)hc; h.trailers = tc ? tv : NULL; h.trl_cnt = (int)tc; hh = &h;
+    }
+    r = sendfile(fd, sk, off, lp ? &len : NULL, hh, (int)A(6));
+    if (lp && mem_mapped(lp, 8)) { st32(lp, (u32)((u64)len >> 32)); st32(lp + 4, (u32)len); }
+    return r;
+}
+/* waitid(idtype, id, siginfo_t *, options): unimplemented. The 32-bit siginfo: signo errno code pid uid status,
+   then the address, value and band words. (10.6's own kernel left si_code 0 and si_pid wrong here; this gives
+   the values POSIX describes.) */
+static s64 do_waitid(cpu_t *c) {
+    siginfo_t si; int r; u32 g = A(2);
+    memset(&si, 0, sizeof si);
+    r = waitid((idtype_t)A(0), (id_t)A(1), &si, (int)A(3));
+    if (r == 0 && g && mem_mapped(g, 64)) {
+        memset(GPTR(g), 0, 64);
+        st32(g, (u32)si.si_signo); st32(g + 4, (u32)si.si_errno); st32(g + 8, (u32)si.si_code); st32(g + 12, (u32)si.si_pid);
+        st32(g + 16, (u32)si.si_uid); st32(g + 20, (u32)si.si_status);
+    }
+    return r;
+}
+/* a BSD call that the kernel answered EFAULT while host pages are closed for guard pages beside open guest pages
+   (mem.c): those host pages are opened and the call is made again (the kernel cannot reach them; 10.6's could) */
+static void sys_call_x(cpu_t *c);
+static void sys_call_g(cpu_t *c) {
+    int mem_guard_any(void), mem_guard_open_all(void);
+    u32 pc0 = c->pc, g[8]; int k;
+    if (!mem_guard_any()) { sys_call_x(c); return; }
+    for (k = 0; k < 8; k++) g[k] = c->gpr[3 + k];
+    {   u32 g0 = c->gpr[0];
+        sys_call_x(c);
+        if ((s32)g0 >= 0 && c->pc == pc0 + 4 && c->gpr[3] == EFAULT && mem_guard_open_all()) {
+            for (k = 0; k < 8; k++) c->gpr[3 + k] = g[k];
+            c->gpr[0] = g0; c->pc = pc0;
+            TR(1, "[sys] %d: EFAULT with guard host pages closed; opened, again\n", (int)(s32)g0);
+            sys_call_x(c);
+        }
+    }
+}
+static void sys_call_g2(cpu_t *c) { c->insc++; sys_call_g(c); c->insc--; }
+void sys_call(cpu_t *c) {
+    static int on = -1; u32 pc0, a0, a1, a2, lr; s32 num;
+    if (on < 0) on = getenv("PPCX_SYSERR") ? 1 : 0;
+    if (!on) { sys_call_g2(c); return; }
+    pc0 = c->pc; num = (s32)c->gpr[0]; a0 = c->gpr[3]; a1 = c->gpr[4]; a2 = c->gpr[5]; lr = c->lr;
+    sys_call_g2(c);
+    if (num >= 0 && c->pc == pc0 + 4 && num != 0x7ff1 && num != 0x7ff2) {
+        char p[400] = ""; if (num == 0 ? 0 : (a0 >= 0x1000 && mem_mapped(a0, 1))) {   /* (a path: other bytes as \xHH) */
+            int k, o = 0; for (k = 0; k < 160 && o < 390 && mem_mapped(a0 + k, 1) && ld8(a0 + k); k++) { u8 b = ld8(a0 + k); if (b >= 32 && b < 127) p[o++] = (char)b; else o += snprintf(p + o, sizeof p - o, "\\x%02x", b); }
+            p[o] = 0; if (k == 160) snprintf(p + o, sizeof p - o, "..."); }
+        if ((num == 98 || num == 104) && a1 && mem_mapped(a1, 16)) {   /* connect, bind: the address */
+            int k; for (k = 0; k < 16 && k * 3 < 90; k++) snprintf(p + k * 3, 4, "%02x ", ld8(a1 + (u32)k));
+        }
+        {   char w[96]; const char *guest_where(u32, char *, int);
+            fprintf(stderr, "[syserr] %d -> errno %u (%08x %08x %08x) lr %08x %s %s\n", num, c->gpr[3], a0, a1, a2, lr, guest_where(lr, w, sizeof w), p); }
+    }
+}
+static void sys_call_x(cpu_t *c) {
+    s32 num = (s32)c->gpr[0];
+    char p1[2048], p2[2048], p3[2048], p4[2048];
+    struct stat st;
+    t_sys_dyld = c->pc >= 0x8fe00000u && c->pc < 0x8fe80000u;
+    if (num < 0) {
+        /* about to block (a receive, a semaphore wait, a sleep): a GL context current here is let go when other
+           threads use GL (Vue 5 Esprit's view threads waited 500 ms per bind on the idle main thread) */
+        if (((num == -31 || num == -32) && (A(1) & 2 /* MACH_RCV_MSG */)) || (num <= -36 && num >= -39) || num == -90 /* mach_wait_until: usleep */ || num == -59 || num == -61 /* swtch_pri, thread_switch */) gm_idle();
+        c->gpr[3] = (u32)mach_trap(c, -num); c->pc += 4; return;
+    }
+    if (num == 0x7ff1) { c->cthread = A(0); c->pc += 4; return; }   /* thread_fast_set_cthread_self */
+    if (num == 0x7ff2) { c->gpr[3] = c->cthread; c->pc += 4; return; }
+    if (num == 0) {                                                 /* syscall(n, ...): shift */
+        int k; num = (s32)A(0);
+        for (k = 0; k < 7; k++) A(k) = A(k + 1);
+    }
+    switch (num) {                                                  /* the _nocancel forms (10.6 numbers) of calls handled below */
+    case 420: num = 271; break;                                     /* sem_wait_nocancel */
+    case 421: num = 315; break;                                     /* aio_suspend_nocancel */
+    case 400: num = 7; break; case 405: num = 65; break; case 408: num = 95; break; case 411: num = 120; break;
+    case 412: num = 121; break; case 417: num = 230; break; case 423: num = 334; break; }
+    TR(1, "[sys] %d(%08x, %08x, %08x, %08x)\n", num, A(0), A(1), A(2), A(3));
+    switch (num) { case 93: case 230: case 271: case 301: case 305: case 334: case 363: case 368: case 369: case 407: gm_idle(); }   /* select, poll, sem_wait, psynch waits, __semwait_signal, kevent/64, workq, select_nc */
+    errno = 0;
+    switch (num) {
+    case 1:                                                         /* exit: the whole process, from any thread */
+        TR(1, "[exit] %d after %llu instructions\n", (int)A(0), (unsigned long long)c->ninsn);
+        if (getenv("PPCX_EXITBT")) {                               /* who quit: the guest's frames */
+            const char *guest_where(u32 a, char *buf, int n); char w[128]; u32 sp = c->gpr[1]; int f;
+            fprintf(stderr, "[exit] %d, lr %s\n", (int)A(0), guest_where(c->lr, w, sizeof w));
+            for (f = 0; f < 24 && sp && mem_mapped(sp, 12); f++) {
+                u32 nsp = ld32(sp), lr = nsp && mem_mapped(nsp + 8, 4) ? ld32(nsp + 8) : 0;
+                if (!lr) break;
+                fprintf(stderr, "[exit]     %s\n", guest_where(lr, w, sizeof w)); sp = nsp;
+                if (atoi(getenv("PPCX_EXITBT")) > 1 && mem_mapped(lr - 160, 168)) {   /* =2: the code before each return address */
+                    u32 k; fprintf(stderr, "[exitcode] %08x:", lr - 160);
+                    for (k = 0; k < 42; k++) fprintf(stderr, " %08x", ld32(lr - 160 + 4 * k));
+                    fprintf(stderr, "\n");
+                }
+            }
+        }
+        fflush(stdout); exit((int)A(0));
+    case 2: case 66: {                                              /* fork, vfork (proc.c) */
+        int proc_fork(cpu_t *); int e = proc_fork(c);
+        if (e) ret_err(c, e); else c->pc += 8;
+        return; }
+    case 59: { int proc_execve(cpu_t *, u32, u32, u32); ret_err(c, proc_execve(c, A(0), A(1), A(2))); return; }   /* execve: returns only on failure */
+    case 244: {                                                     /* posix_spawn(pid *, path, args desc, argv, envp) */
+        int proc_spawn(cpu_t *, u32, u32, u32, u32, u32); int e = proc_spawn(c, A(0), A(1), A(2), A(3), A(4));
+        if (e) ret_err(c, e); else ret_ok(c, 0);
+        return; }
+    case 7: { s64 proc_wait4(u32, u32, u32, u32); ret(c, proc_wait4(A(0), A(1), A(2), A(3))); return; }   /* wait4 */
+    case 360: {                                                     /* bsdthread_create(func, arg, stack, pthread, flags) */
+        u32 pt = thr_create(c, A(0), A(1), A(2), A(3), A(4));
+        if (!pt) ret_err(c, errno); else ret_ok(c, pt); return; }
+    case 361: thr_terminate(c, A(0), A(1), A(2), A(3));            /* bsdthread_terminate */
+    case 334: { int e = sys_semwait_signal(c); if (e) ret_err(c, e); else ret_ok(c, 0); return; }   /* __semwait_signal */
+    case 328: {                                                     /* __pthread_kill(thread port, sig): pending for the process (the
+                                                                       first thread that takes it, or a sigwait: MySQL's shutdown woke its
+                                                                       signal thread this way and waited forever) */
+        void sig_raise(int); if (A(1) > 0 && A(1) < 32) { sig_kick(A(0), (int)A(1)); if (!sig_direct(A(0), (int)A(1))) sig_raise((int)A(1));
+            if (getenv("PPCX_SIGTRACE")) fprintf(stderr, "[sig] pthread_kill port %x sig %u (self %x)\n", A(0), A(1), c->thread_port); } ret_ok(c, 0); return; }
+    case 331: ret_ok(c, 0); return;                                 /* __disable_threadsignal */
+    case 3: case 396: if (is_rtsock((int)A(0))) { ret(c, rtsock_read((int)A(0), A(1), A(2))); return; } cgs_store_untrack(A(1), A(2)); ret(c, read((int)A(0), GPTR(A(1)), A(2))); return;
+    case 4: case 397: if (is_rtsock((int)A(0))) { ret(c, rtsock_write((int)A(0), A(1), A(2))); return; } ret(c, write((int)A(0), GPTR(A(1)), A(2))); return;
+    case 5: case 398: { int r;
+        {   int seed_skip(const char *); char sp[PATH_MAX];
+            if (seed_skip(sys_path(GSTR(0), sp, sizeof sp))) { TR(1, "[sys] open %s: a privacy-protected folder, skipped by the seeding scan\n", sp); errno = EPERM; ret(c, -1); return; } }
+        if (!strcmp(GSTR(0), "/dev/fsevents") && !getenv("PPCX_NO_FAKE_FSEVENTS")) { r = fsev_open(); TR(1, "[sys] open /dev/fsevents -> %d (stand-in)\n", r); ret(c, r); return; }
+        {   const char *hp = sys_path(GSTR(0), p1, sizeof p1); media_fetch(hp); r = open(hp, (int)A(1), (int)A(2));
+            if (r < 0 && errno == EROFS && hp[0] == '/' && hp[1] && !strchr(hp + 1, '/')) {
+                char d[PATH_MAX], rp[PATH_MAX], bd[PATH_MAX];
+                if (ro_root_dir(d, sizeof d)) {
+                    snprintf(bd, sizeof bd, "%s/Library/Application Support/Behistun", getenv("HOME"));
+                    mkdir(bd, 0755); mkdir(d, 0755);
+                    snprintf(rp, sizeof rp, "%s/%s", d, hp + 1);
+                    r = open(rp, (int)A(1), (int)A(2));
+                    if (r >= 0) TR(1, "[sys] open %s -> %s (read-only root redirect, fd %d)\n", hp, rp, r);
+                }
+            }
+        }   /* (media_fetch: media.c) */
+        TR(1, "[sys] open %s -> %d\n", p1, r); ret(c, r); return; }
+    case 6: case 399: if ((int)A(0) >= 0 && (int)A(0) < RTSOCK_MAX) g_rtsock[A(0)] = 0; if ((int)A(0) >= 0 && (int)A(0) < LSHUT_MAX) g_lshut[A(0)] = 0; evw_close((int)A(0)); { extern void attr_dir_closed(int); attr_dir_closed((int)A(0)); } if (fsev_fake((int)A(0))) g_fsev[A(0)] = 0; ret(c, close((int)A(0))); return;
+    case 231: case 232: case 233: ret(c, do_evwatch(c, (int)num)); return;   /* watchevent, waitevent, modwatch */
+#define GP0(n) (A(n) ? GPTR(A(n)) : (void *)0)
+    case 234: ret(c, getxattr(sys_path(GSTR(0), p1, sizeof p1), GSTR(1), GP0(2), A(3), A(4), (int)A(5))); return;
+    case 235: ret(c, fgetxattr((int)A(0), GSTR(1), GP0(2), A(3), A(4), (int)A(5))); return;
+    case 236: ret(c, setxattr(sys_path(GSTR(0), p1, sizeof p1), GSTR(1), GP0(2), A(3), A(4), (int)A(5))); return;
+    case 237: ret(c, fsetxattr((int)A(0), GSTR(1), GP0(2), A(3), A(4), (int)A(5))); return;
+    case 238: ret(c, removexattr(sys_path(GSTR(0), p1, sizeof p1), GSTR(1), (int)A(2))); return;
+    case 239: ret(c, fremovexattr((int)A(0), GSTR(1), (int)A(2))); return;
+    case 240: ret(c, listxattr(sys_path(GSTR(0), p1, sizeof p1), GP0(1), A(2), (int)A(3))); return;
+    case 241: ret(c, flistxattr((int)A(0), GP0(1), A(2), (int)A(3))); return;
+    case 268: case 269: case 270: case 271: case 272: case 273: {   /* POSIX named semaphores */
+        /* sem_open(name, oflag, mode, value) -> a handle (an index here), sem_close / wait / trywait / post(handle),
+           sem_unlink(name). Office 2004's shared state (ShMem.bundle: ShMemIntCrit<asid>, ShMemExtCrit<asid>) uses
+           them: without them Excel said "cannot load the Microsoft Office shared libraries". The name gets the
+           shared memory's prefix. */
+        static sem_t *sems[256]; static pthread_mutex_t smu = PTHREAD_MUTEX_INITIALIZER;
+        char nm[64]; const char *pre = getenv("PPCX_SHM_PREFIX"); u32 h; int k; sem_t *sp;
+        if (num == 268 || num == 270) {
+            snprintf(nm, sizeof nm, "%s%s", pre ? pre : "pX", GSTR(0));
+            if (strlen(nm) > 30) nm[30] = 0;                        /* (PSEMNAMLEN 31) */
+            office_stale(GSTR(0));
+            if (num == 270) { ret(c, sem_unlink(nm)); return; }
+            sp = (A(1) & O_CREAT) ? sem_open(nm, (int)A(1), (mode_t)A(2), (unsigned)A(3)) : sem_open(nm, (int)A(1));
+            if (sp == SEM_FAILED) { ret(c, -1); return; }
+            pthread_mutex_lock(&smu);
+            for (k = 0; k < 256 && sems[k]; k++) ;
+            if (k < 256) sems[k] = sp;
+            pthread_mutex_unlock(&smu);
+            if (k == 256) { sem_close(sp); errno = ENFILE; ret(c, -1); return; }
+            TR(1, "[sys] sem_open \"%s\" %#x -> handle %d\n", nm, A(1), k + 1);
+            ret(c, k + 1); return;
+        }
+        h = A(0);
+        if (!h || h > 256 || !(sp = sems[h - 1])) { errno = EINVAL; ret(c, -1); return; }
+        switch (num) {
+        case 269: pthread_mutex_lock(&smu); sems[h - 1] = 0; pthread_mutex_unlock(&smu); ret(c, sem_close(sp)); return;
+        case 271: ret(c, sem_wait(sp)); return;
+        case 272: ret(c, sem_trywait(sp)); return;
+        default: ret(c, sem_post(sp)); return;
+        }
+    }
+    case 254: case 255: case 256: {                                 /* semctl, semget, semop */
+        /* SysV semaphores and message queues (below): the host's own, so other processes share them. They had no
+           case (ENOSYS): tests/ppc/posixq "semget failed". The guest's structures are converted (sembuf, the
+           u16 arrays of GETALL/SETALL, semid_ds and msqid_ds for IPC_STAT/IPC_SET, the msgbuf's 32-bit mtype).
+           PPCX_NO_SYSVIPC=1: ENOSYS, as before. */
+        if (getenv("PPCX_NO_SYSVIPC")) { ret_err(c, ENOSYS); return; }
+        if (num == 255) { ret(c, semget((key_t)A(0), (int)A(1), (int)A(2))); return; }
+        if (num == 256) {
+            u32 n = A(2), k; struct sembuf *ops;
+            if (n > 1024 || (n && !mem_mapped(A(1), 6 * n))) { ret_err(c, n > 1024 ? E2BIG : EFAULT); return; }
+            ops = calloc(n ? n : 1, sizeof *ops);
+            for (k = 0; k < n; k++) { ops[k].sem_num = ld16(A(1) + 6 * k); ops[k].sem_op = (short)ld16(A(1) + 6 * k + 2); ops[k].sem_flg = (short)ld16(A(1) + 6 * k + 4); }
+            ret(c, semop((int)A(0), ops, (size_t)n)); free(ops); return;
+        }
+        {   int id = (int)A(0), sn = (int)A(1), cmd = (int)A(2); u32 arg = A(3); union semun su; int r;
+            switch (cmd) {
+            case GETVAL: case GETPID: case GETNCNT: case GETZCNT: case IPC_RMID: su.val = 0; ret(c, semctl(id, sn, cmd, su)); return;
+            case SETVAL: su.val = (int)arg; ret(c, semctl(id, sn, cmd, su)); return;
+            case GETALL: case SETALL: {
+                struct semid_ds ds; u32 k; unsigned short *v; union semun q; q.buf = &ds;
+                if (semctl(id, 0, IPC_STAT, q) < 0) { ret(c, -1); return; }
+                if (!mem_mapped(arg, 2u * ds.sem_nsems)) { ret_err(c, EFAULT); return; }
+                v = calloc(ds.sem_nsems ? ds.sem_nsems : 1, sizeof *v); su.array = v;
+                if (cmd == SETALL) for (k = 0; k < ds.sem_nsems; k++) v[k] = ld16(arg + 2 * k);
+                r = semctl(id, 0, cmd, su);
+                if (cmd == GETALL && r >= 0) for (k = 0; k < ds.sem_nsems; k++) st16(arg + 2 * k, v[k]);
+                free(v); ret(c, r); return; }
+            case IPC_STAT: case IPC_SET: {   /* 10.6's 32-bit semid_ds: ipc_perm {uid, gid, cuid, cgid, mode u16, seq u16, key} (24), sem_base, sem_nsems u16 (+28), otime (+32), ctime (+40) */
+                struct semid_ds ds; union semun q; q.buf = &ds;
+                if (!mem_mapped(arg, 64)) { ret_err(c, EFAULT); return; }
+                if (semctl(id, 0, IPC_STAT, q) < 0) { ret(c, -1); return; }
+                if (cmd == IPC_SET) { ds.sem_perm.uid = ld32(arg); ds.sem_perm.gid = ld32(arg + 4); ds.sem_perm.mode = ld16(arg + 16); ret(c, semctl(id, 0, IPC_SET, q)); return; }
+                memset(GPTR(arg), 0, 64);
+                st32(arg, ds.sem_perm.uid); st32(arg + 4, ds.sem_perm.gid); st32(arg + 8, ds.sem_perm.cuid); st32(arg + 12, ds.sem_perm.cgid);
+                st16(arg + 16, ds.sem_perm.mode); st16(arg + 18, ds.sem_perm._seq); st32(arg + 20, (u32)ds.sem_perm._key);
+                st16(arg + 28, ds.sem_nsems); st32(arg + 32, (u32)ds.sem_otime); st32(arg + 40, (u32)ds.sem_ctime);
+                ret_ok(c, 0); return; }
+            }
+        }
+        ret_err(c, EINVAL); return;
+    }
+    case 258: case 259: case 260: case 261: {                       /* msgctl, msgget, msgsnd, msgrcv */
+        if (getenv("PPCX_NO_SYSVIPC")) { ret_err(c, ENOSYS); return; }
+        if (num == 259) { ret(c, msgget((key_t)A(0), (int)A(1))); return; }
+        if (num == 260 || num == 261) {                             /* msgbuf: {long mtype (32 bits here), mtext[]} */
+            u32 gb = A(1), sz = A(2); char *hb; ssize_t r;
+            if (sz > 0x100000 || !mem_mapped(gb, 4 + sz)) { ret_err(c, sz > 0x100000 ? EINVAL : EFAULT); return; }
+            if (!(hb = malloc(sizeof(long) + sz + 1))) { ret_err(c, ENOMEM); return; }
+            if (num == 260) {
+                *(long *)hb = (long)(s32)ld32(gb); memcpy(hb + sizeof(long), GPTR(gb + 4), sz);
+                ret(c, msgsnd((int)A(0), hb, sz, (int)A(3)));
+            } else {
+                r = msgrcv((int)A(0), hb, sz, (long)(s32)A(3), (int)A(4));
+                if (r >= 0) { st32(gb, (u32)*(long *)hb); memcpy(GPTR(gb + 4), hb + sizeof(long), (size_t)r); }
+                ret(c, r);
+            }
+            free(hb); return;
+        }
+        {   int id = (int)A(0), cmd = (int)A(1); u32 g = A(2); struct msqid_ds ds;
+            if (cmd == IPC_RMID) { ret(c, msgctl(id, IPC_RMID, 0)); return; }
+            if (cmd != IPC_STAT && cmd != IPC_SET) { ret_err(c, EINVAL); return; }
+            /* 10.6's 32-bit msqid_ds: ipc_perm (24), msg_first, msg_last, msg_cbytes, msg_qnum, msg_qbytes, lspid, lrpid, stime, pad, rtime, pad, ctime... */
+            if (!mem_mapped(g, 96)) { ret_err(c, EFAULT); return; }
+            if (msgctl(id, IPC_STAT, &ds) < 0) { ret(c, -1); return; }
+            if (cmd == IPC_SET) { ds.msg_perm.uid = ld32(g); ds.msg_perm.gid = ld32(g + 4); ds.msg_perm.mode = ld16(g + 16); ds.msg_qbytes = ld32(g + 40); ret(c, msgctl(id, IPC_SET, &ds)); return; }
+            memset(GPTR(g), 0, 96);
+            st32(g, ds.msg_perm.uid); st32(g + 4, ds.msg_perm.gid); st32(g + 8, ds.msg_perm.cuid); st32(g + 12, ds.msg_perm.cgid);
+            st16(g + 16, ds.msg_perm.mode); st16(g + 18, ds.msg_perm._seq); st32(g + 20, (u32)ds.msg_perm._key);
+            st32(g + 32, (u32)ds.msg_cbytes); st32(g + 36, (u32)ds.msg_qnum); st32(g + 40, (u32)ds.msg_qbytes);
+            st32(g + 44, (u32)ds.msg_lspid); st32(g + 48, (u32)ds.msg_lrpid); st32(g + 52, (u32)ds.msg_stime); st32(g + 60, (u32)ds.msg_rtime); st32(g + 68, (u32)ds.msg_ctime);
+            ret_ok(c, 0); return;
+        }
+    }
+    case 65: {                                                      /* msync(addr, len, flags): the host pages under it */
+        u64 h = (u64)(uintptr_t)GPTR(A(0)), e = h + A(1), hp = (u64)getpagesize();
+        h &= ~(hp - 1); e = (e + hp - 1) & ~(hp - 1);
+        if (!A(1)) { ret_ok(c, 0); return; }
+        ret(c, msync((void *)(uintptr_t)h, (size_t)(e - h), (int)A(2))); return;
+    }
+    case 265: case 262: case 264: case 263: {                       /* shmget, shmat, shmdt, shmctl */
+        /* SysV shared memory: the host's own segments, so another process (the X server: MIT-SHM images and
+           pixmaps of GTK Wireshark; it ended with BadPixmap when shmget failed) attaches the same memory. A
+           segment is attached in the guest's space (mem_map_shm). shmid_ds is converted for IPC_STAT / IPC_SET.
+           PPCX_NO_SYSVSHM=1: ENOSYS, as before. */
+        if (getenv("PPCX_NO_SYSVSHM")) { ret_err(c, ENOSYS); return; }
+        if (num == 265) { int id = shmget((key_t)A(0), (size_t)A(1), (int)A(2)); TR(1, "[sys] shmget(%#x, %u, %#o) -> %d\n", A(0), A(1), A(2), id); ret(c, id); return; }
+        if (num == 262) {
+            struct shmid_ds ds; u32 ga;
+            if (A(1)) { ret_err(c, EINVAL); return; }   /* (an address of the guest's choosing: not done) */
+            if (shmctl((int)A(0), IPC_STAT, &ds)) { ret(c, -1); return; }
+            ga = mem_map_shm((int)A(0), (u32)ds.shm_segsz, (A(2) & SHM_RDONLY) != 0);
+            TR(1, "[sys] shmat(%d) %zu bytes -> %08x\n", (int)A(0), (size_t)ds.shm_segsz, ga);
+            if (!ga) { ret_err(c, ENOMEM); return; }
+            ret_ok(c, ga); return;
+        }
+        if (num == 264) { ret(c, mem_unmap_shm(A(0))); return; }
+        {   int cmd = (int)A(1); struct shmid_ds ds; u32 b = A(2);
+            /* the guest's struct (10.6, 32-bit, pack(4)): ipc_perm uid gid cuid cgid (4 each) mode seq (2 each) key (4);
+               segsz lpid cpid (4 each), nattch (2, +2), atime dtime ctime (4 each), internal (4): 56 bytes */
+            if (cmd == IPC_RMID) { ret(c, shmctl((int)A(0), IPC_RMID, 0)); return; }
+            if ((cmd != IPC_STAT && cmd != IPC_SET) || !b || !mem_mapped(b, 56)) { ret_err(c, EINVAL); return; }
+            if (shmctl((int)A(0), IPC_STAT, &ds)) { ret(c, -1); return; }
+            if (cmd == IPC_SET) {
+                ds.shm_perm.uid = ld32(b); ds.shm_perm.gid = ld32(b + 4); ds.shm_perm.mode = ld16(b + 16);
+                ret(c, shmctl((int)A(0), IPC_SET, &ds)); return;
+            }
+            st32(b, ds.shm_perm.uid); st32(b + 4, ds.shm_perm.gid); st32(b + 8, ds.shm_perm.cuid); st32(b + 12, ds.shm_perm.cgid);
+            st16(b + 16, ds.shm_perm.mode); st16(b + 18, ds.shm_perm._seq); st32(b + 20, (u32)ds.shm_perm._key);
+            st32(b + 24, (u32)ds.shm_segsz); st32(b + 28, (u32)ds.shm_lpid); st32(b + 32, (u32)ds.shm_cpid);
+            st16(b + 36, ds.shm_nattch); st16(b + 38, 0);
+            st32(b + 40, (u32)ds.shm_atime); st32(b + 44, (u32)ds.shm_dtime); st32(b + 48, (u32)ds.shm_ctime); st32(b + 52, 0);
+            ret_ok(c, 0); return;
+        }
+    }
+    case 266: case 267: {                                           /* shm_open(name, oflag, mode), shm_unlink(name) */
+        /* POSIX shared memory between PowerPC processes (pboard's and its clients' CFPBS segments, ColorSync's
+           profile cache): a name of their own ("pX" + the name, PPCX_SHM_PREFIX), so that they meet only each
+           other - today's processes keep segments of the same names with layouts of their own (CFPasteboardCreate
+           trapped, ColorSync spun on a lock word of -1). PPCX_NO_SHM=1 refuses them (ENOSYS), as before. */
+        char nm[64]; const char *pre = getenv("PPCX_SHM_PREFIX"); int fd;
+        if (getenv("PPCX_NO_SHM")) { ret_err(c, ENOSYS); return; }
+        /* (the pasteboard's segments, CFPBS:<uid>:, are shared by pboard and its clients: unprefixed, as the
+           first engine named them) */
+        snprintf(nm, sizeof nm, "%s%s", !strncmp(GSTR(0), "CFPBS:", 6) && !getenv("PPCX_SHM_PREFIX") ? "" : pre ? pre : "pX", GSTR(0));
+        if (strlen(nm) > 31) nm[31] = 0;            /* (PSHMNAMLEN) */
+        if (num == 267) { ret(c, shm_unlink(nm)); return; }
+        office_stale(GSTR(0));
+        fd = shm_open(nm, (int)A(1), (mode_t)A(2));
+        TR(1, "[sys] shm_open \"%s\" %#x -> %d\n", nm, A(1), fd);
+        ret(c, fd); return; }
+    case 26: ret_ok(c, 0); return;                                   /* ptrace (PT_DENY_ATTACH and the like): nothing here */
+    case 10: ret(c, unlink(nr_path(ab_path(GSTR(0), p1, sizeof p1), p3, sizeof p3, 1))); return;
+    case 12: ret(c, chdir(sys_path(GSTR(0), p1, sizeof p1))); return;
+    case 13: ret(c, fchdir((int)A(0))); return;
+    case 310: ret(c, getsid((pid_t)A(0))); return;
+    case 225: { extern int attr_searchfs(cpu_t *, const char *); ret(c, getenv("PPCX_NO_SEARCHFS") ? (errno = ENOTSUP, -1) : attr_searchfs(c, sys_path(GSTR(0), p1, sizeof p1))); return; }   /* searchfs */                  /* getsid: was unimplemented */
+    case 173: case 416: ret(c, do_waitid(c)); return;               /* waitid(_nocancel) */
+    case 324: ret(c, mlockall((int)A(0))); return;
+    case 325: ret(c, munlockall()); return;
+    case 336: { s64 r = do_proc_info(c); ret(c, r < 0 ? -1 : r); return; }   /* proc_info (libproc) */
+    case 337: ret(c, do_sendfile(c)); return;                       /* sendfile */
+    case 348: ret(c, (int)syscall(SYS___pthread_chdir, sys_path(GSTR(0), p1, sizeof p1))); return;   /* the thread's own working */
+    case 349: ret(c, (int)syscall(SYS___pthread_fchdir, (int)A(0))); return;                       /* directory (pthread_chdir_np) */
+    case 313: {                                                     /* aio_fsync(op, aiocb): done at once, like aio_read */
+        u32 cb = A(1); int r, k;
+        if (!cb || !mem_mapped(cb, 4)) { errno = EINVAL; ret(c, -1); return; }
+        r = (A(0) & O_DSYNC) == O_DSYNC && (A(0) & O_SYNC) != O_SYNC ? fcntl((int)ld32(cb), F_FULLFSYNC) : fsync((int)ld32(cb));
+        pthread_mutex_lock(&g_aio_mu); k = aio_slot(cb, 1); if (k >= 0) { g_aio_ops[k].ret = r; g_aio_ops[k].err = r < 0 ? errno : 0; } pthread_mutex_unlock(&g_aio_mu);
+        ret_ok(c, 0); return; }                     /* fchdir: was unimplemented (fts, find, rm -r and
+                                                                       NSDirectoryEnumerator-style walkers that return to a directory by descriptor) */
+    case 20: ret_ok(c, (u32)getpid()); return;
+    case 24: ret_ok(c, csd_root() ? 0 : getuid()); return;
+    case 25: ret_ok(c, csd_root() ? 0 : geteuid()); return;
+    case 33: ret(c, access(sys_path(GSTR(0), p1, sizeof p1), (int)A(1))); return;
+    case 39: ret_ok(c, (u32)getppid()); return;
+    case 41: ret(c, dup((int)A(0))); return;
+    case 43: ret_ok(c, getegid()); return;
+    case 47: ret_ok(c, getgid()); return;
+    /* credentials (a daemon dropping to its own user: Version Cue's MySQL, "setgid: Function not implemented") */
+    case 23: ret(c, setuid(A(0))); return;
+    case 181: ret(c, setgid(A(0))); return;
+    case 182: ret(c, setegid(A(0))); return;
+    case 183: ret(c, seteuid(A(0))); return;
+    case 126: ret(c, setreuid(A(0), A(1))); return;
+    case 127: ret(c, setregid(A(0), A(1))); return;
+    case 80: {                                                      /* setgroups(n, list) */
+        u32 n = A(0), k; gid_t g[64];
+        if (n > 64 || (n && !mem_mapped(A(1), 4 * n))) { errno = EINVAL; ret(c, -1); return; }
+        for (k = 0; k < n; k++) g[k] = ld32(A(1) + 4 * k);
+        ret(c, setgroups((int)n, g)); return; }
+    case 318: case 319: if (aio_start(A(0), num == 319)) { ret(c, -1); return; } ret_ok(c, 0); return;
+    case 317: case 314: {                                           /* aio_error / aio_return */
+        int k; pthread_mutex_lock(&g_aio_mu); k = aio_slot(A(0), 0);
+        if (k < 0) { pthread_mutex_unlock(&g_aio_mu); errno = EINVAL; ret(c, -1); return; }
+        if (num == 317) { int e = g_aio_ops[k].err; pthread_mutex_unlock(&g_aio_mu); ret_ok(c, (u32)e); return; }
+        { s32 r = g_aio_ops[k].ret; int e = g_aio_ops[k].err; g_aio_ops[k].cb = 0; pthread_mutex_unlock(&g_aio_mu); if (r < 0) { errno = e; ret(c, -1); } else ret_ok(c, (u32)r); } return; }
+    case 315: ret_ok(c, 0); return;                                 /* aio_suspend: all done already */
+    case 316: ret_ok(c, 2); return;                                 /* aio_cancel: AIO_ALLDONE */
+    case 320: {                                                     /* lio_listio(mode, list, nent, sigevent) */
+        u32 i, lst = A(1), ne = A(2);
+        for (i = 0; i < ne && i < 4096; i++) { u32 cb = ld32(lst + 4 * i); u32 op = cb ? ld32(cb + 44) : 0; if (op == 1 || op == 2) aio_start(cb, op == 2); }
+        ret_ok(c, 0); return; }
+    case 49: {                                                      /* getlogin(buf, len) (coreservicesd) */
+        const char *n = getlogin(); u32 l = n ? (u32)strlen(n) + 1 : 0;
+        if (!n) { ret(c, -1); return; }
+        if (l > A(1)) { errno = ERANGE; ret(c, -1); return; }
+        mem_copyout(A(0), n, l); ret_ok(c, 0); return; }
+    case 46: { int e = sig_action(A(0), A(1), A(2)); if (e) ret_err(c, e); else ret_ok(c, 0); return; }   /* __sigaction (sig.c) */
+    case 48: case 329: { int e = sig_procmask(A(0), A(1), A(2)); if (e) ret_err(c, e); else ret_ok(c, 0); return; }   /* sigprocmask, __pthread_sigmask */
+    case 53: { int e = sig_altstack(A(0), A(1)); if (e) ret_err(c, e); else ret_ok(c, 0); return; }   /* sigaltstack */
+    case 83: case 86: {                                             /* setitimer(which, new, old) / getitimer(which, cur): 32-bit itimervals */
+        struct itimerval n, o; memset(&o, 0, sizeof o);
+        int r;
+        if (num == 83) {
+            if (A(1)) { n.it_interval.tv_sec = (s32)ld32(A(1)); n.it_interval.tv_usec = (s32)ld32(A(1) + 4); n.it_value.tv_sec = (s32)ld32(A(1) + 8); n.it_value.tv_usec = (s32)ld32(A(1) + 12); }
+            else memset(&n, 0, sizeof n);
+            r = setitimer((int)A(0), &n, &o);
+        } else r = getitimer((int)A(0), &o);
+        {   u32 out = num == 83 ? A(2) : A(1);
+            if (!r && out) { st32(out, (u32)o.it_interval.tv_sec); st32(out + 4, (u32)o.it_interval.tv_usec); st32(out + 8, (u32)o.it_value.tv_sec); st32(out + 12, (u32)o.it_value.tv_usec); } }
+        ret(c, r); return; }
+    case 52: if (A(0)) st32(A(0), sig_pending_for(c->thread_port) & sig_get_mask()); ret_ok(c, 0); return;           /* sigpending */
+    case 184: if (sig_return(c, A(0), A(1))) ret_err(c, EINVAL); return;                                 /* sigreturn: the pc is the restored one */
+    case 111: case 410: {                                           /* sigsuspend(_nocancel)(mask): wait for a signal the mask lets through */
+        u32 old = sig_get_mask();
+        sig_set_mask(A(0));
+        while (!(sig_pending_for(c->thread_port) & ~sig_get_mask())) usleep(2000);
+        ret_err(c, EINTR);
+        {   u32 pc0 = c->pc;                        /* delivered now, with the suspend mask; sigreturn brings back the old one */
+            sig_check(c);
+            if (c->pc != pc0 && c->gpr[7]) st32(c->gpr[7] + 4, old); else sig_set_mask(old); }
+        return; }
+    case 330: case 422: {                                           /* __sigwait(_nocancel)(const sigset_t *set, int *sig) */
+        /* MySQL's signal thread: "not implemented", in a tight loop (100% CPU) */
+        int sig_wait(u32 set, u32 port); int s;
+        if (!A(0) || !mem_mapped(A(0), 4)) { ret_err(c, EINVAL); return; }
+        s = sig_wait(ld32(A(0)), c->thread_port);
+        if (s <= 0) { ret_err(c, EINVAL); return; }
+        if (A(1) && mem_mapped(A(1), 4)) st32(A(1), (u32)s);
+        ret_ok(c, 0); return; }
+    case 54: ret(c, do_ioctl(c)); return;
+    case 58: {
+        /* /etc/localtime points into /var/db/timezone/zoneinfo/ today; 10.6's CFTimeZoneCopySystem takes the
+           zone's name from a link into /usr/share/zoneinfo/ only and fell back to GMT: every Cocoa and Carbon
+           date was in UTC (TextWrangler's print header 6 hours off). The link is given in 10.6's form
+           (/usr/share/zoneinfo is that folder here too). PPCX_NO_TZLINK=1: as it is. */
+        const char *gp = GSTR(0);
+        if ((!strcmp(gp, "/etc/localtime") || !strcmp(gp, "/private/etc/localtime")) && !getenv("PPCX_NO_TZLINK")) {
+            char t[1024], o[1100]; ssize_t n = readlink(gp, t, sizeof t - 1); const char *pre = "/var/db/timezone/zoneinfo/";
+            if (n > 0) {
+                t[n] = 0;
+                if (!strncmp(t, pre, strlen(pre))) snprintf(o, sizeof o, "/usr/share/zoneinfo/%s", t + strlen(pre)); else snprintf(o, sizeof o, "%s", t);
+                n = (ssize_t)strlen(o); if ((u32)n > A(2)) n = (ssize_t)A(2);
+                memcpy(GPTR(A(1)), o, (size_t)n); ret(c, n); return;
+            }
+        }
+        ret(c, readlink(sys_lpath(gp, p1, sizeof p1), (char *)GPTR(A(1)), A(2))); return; }
+    case 60: ret_ok(c, (u32)umask((mode_t)A(0))); return;
+    case 73: mem_free(A(0), A(1)); ret_ok(c, 0); return;            /* munmap */
+    case 74: {                                                      /* mprotect (mem.c: enforced for data pages) */
+        int mem_protect(u32, u32, int);
+        if (mem_protect(A(0), A(1), (int)A(2))) { ret_err(c, ENOMEM); return; }
+        ret_ok(c, 0); return; }
+    case 75: ret_ok(c, 0); return;                                  /* madvise */
+    case 90: if ((int)A(1) >= 0 && (int)A(1) < LSHUT_MAX) g_lshut[A(1)] = 0; ret(c, dup2((int)A(0), (int)A(1))); return;
+    case 92: case 406: {                                            /* fcntl */
+        int cmd = (int)A(1);
+        if (cmd == F_GETFD || cmd == F_SETFD || cmd == F_GETFL || cmd == F_SETFL || cmd == F_DUPFD || cmd == 67 /* F_DUPFD_CLOEXEC */)
+            ret(c, fcntl((int)A(0), cmd, (int)A(2)));
+        else if (cmd == F_GETPATH) { char b[MAXPATHLEN]; if (fcntl((int)A(0), F_GETPATH, b) < 0) ret(c, -1); else { guest_path(b); mem_copyout(A(2), b, strlen(b) + 1); ret_ok(c, 0); } }
+        else if (cmd == F_GETLK || cmd == F_SETLK || cmd == F_SETLKW) {   /* record locks (SQLite): struct flock, big-endian:
+                                                                         l_start (8), l_len (8), l_pid, l_type (2), l_whence (2) */
+            struct flock fl; u32 a = A(2); int r;
+            memset(&fl, 0, sizeof fl);
+            fl.l_start = (off_t)ld64(a); fl.l_len = (off_t)ld64(a + 8); fl.l_pid = (pid_t)ld32(a + 16);
+            fl.l_type = (short)ld16(a + 20); fl.l_whence = (short)ld16(a + 22);
+            r = fcntl((int)A(0), cmd, &fl);
+            if (r >= 0 && cmd == F_GETLK) { st64(a, (u64)fl.l_start); st64(a + 8, (u64)fl.l_len); st32(a + 16, (u32)fl.l_pid); st16(a + 20, (u16)fl.l_type); st16(a + 22, (u16)fl.l_whence); }
+            ret(c, r);
+        }
+        else if (cmd == F_FULLFSYNC) ret(c, fcntl((int)A(0), F_FULLFSYNC));
+        else if (cmd == 42 /* F_PREALLOCATE */) {   /* fstore_t, big-endian: flags, posmode, offset (8), length (8),
+                                                       bytesalloc (8). FSAllocateFork: Vue 5 Esprit's file copies failed (-50) */
+            fstore_t fs; u32 a = A(2); int r;
+            memset(&fs, 0, sizeof fs);
+            fs.fst_flags = ld32(a); fs.fst_posmode = (int)ld32(a + 4); fs.fst_offset = (off_t)ld64(a + 8); fs.fst_length = (off_t)ld64(a + 16);
+            r = fcntl((int)A(0), F_PREALLOCATE, &fs);
+            if (r < 0 && (fs.fst_flags & F_ALLOCATECONTIG)) {   /* (APFS: contiguous space may not be given; that is only a wish) */
+                fs.fst_flags &= ~(u32)F_ALLOCATECONTIG; r = fcntl((int)A(0), F_PREALLOCATE, &fs);
+            }
+            st64(a + 24, (u64)fs.fst_bytesalloc);
+            ret(c, r);
+        }
+        else if (cmd == F_NOCACHE || cmd == F_RDAHEAD || cmd == 44 /* F_ADDFILESIGS */ || cmd == 59 || cmd == 61) ret_ok(c, 0);
+        else { TR(1, "[sys] fcntl cmd %d\n", cmd); ret_err(c, EINVAL); }
+        return; }
+    case 116: { struct timeval tv; gettimeofday(&tv, 0); if (A(0)) { st32(A(0), (u32)tv.tv_sec); st32(A(0) + 4, (u32)tv.tv_usec); } ret_ok(c, 0); return; }
+    case 230: {                                                     /* poll(fds, n, timeout): struct pollfd is ints, big-endian */
+        u32 fa = A(0), n = A(1), k; struct pollfd *pf; int r;
+        if (n > 4096) { ret_err(c, EINVAL); return; }
+        pf = calloc(n + 1, sizeof *pf);
+        for (k = 0; k < n; k++) { pf[k].fd = (int)ld32(fa + 8 * k); pf[k].events = (short)ld16(fa + 8 * k + 4); }
+        r = poll(pf, n, (int)A(2));
+        if (r >= 0) for (k = 0; k < n; k++) st16(fa + 8 * k + 6, (u16)pf[k].revents);
+        free(pf);
+        ret(c, r); return; }
+    case 121: case 120: {                                           /* writev, readv: the host's, in one call */
+        /* writev was a write per buffer: on a non-blocking socket one could come back short or with EAGAIN after
+           an earlier one went out, and the caller (Xlib) then sent part of its stream twice or skipped some of it
+           - GTK Wireshark's X server answered BadLength and the program quit. readv was a read per buffer, wrong
+           for a datagram socket. PPCX_OLD_RWV=1: as before. */
+        u32 iov = A(1), n = A(2), k; struct iovec v[1024];
+        if (getenv("PPCX_OLD_RWV")) {
+            s64 tot = 0;
+            if (num == 121) { for (k = 0; k < n; k++) { ssize_t w = write((int)A(0), GPTR(ld32(iov + 8 * k)), ld32(iov + 8 * k + 4)); if (w < 0) { ret(c, -1); return; } tot += w; } ret(c, tot); return; }
+            for (k = 0; k < n; k++) { u32 l = ld32(iov + 8 * k + 4); ssize_t r = read((int)A(0), GPTR(ld32(iov + 8 * k)), l); if (r < 0) { if (!tot) { ret(c, -1); return; } break; } tot += r; if ((u32)r < l) break; }
+            ret(c, tot); return;
+        }
+        if (n > 1024) { ret_err(c, EINVAL); return; }
+        for (k = 0; k < n; k++) { v[k].iov_base = GPTR(ld32(iov + 8 * k)); v[k].iov_len = ld32(iov + 8 * k + 4); if (num == 120) cgs_store_untrack(ld32(iov + 8 * k), ld32(iov + 8 * k + 4)); }
+        ret(c, num == 121 ? writev((int)A(0), v, (int)n) : readv((int)A(0), v, (int)n)); return; }
+    case 154: case 415: ret(c, pwrite((int)A(0), GPTR(A(1)), A(2), (off_t)((u64)A(3) << 32 | A(4)))); return;
+    case 137: ret(c, rmdir(sys_path(GSTR(0), p1, sizeof p1))); return;
+    case 226: ret(c, unlink(sys_path(GSTR(0), p1, sizeof p1))); return;   /* delete (Carbon semantics) */
+    case 191: ret(c, pathconf(sys_path(GSTR(0), p1, sizeof p1), (int)A(1))); return;
+    case 192: ret(c, fpathconf((int)A(0), (int)A(1))); return;
+    case 79: {                                                      /* getgroups(n, list) */
+        gid_t g[1024]; int n = getgroups(1024, g), k;   /* (this Mac's user can be in more than 64) */
+        if (n < 0) { ret(c, -1); return; }
+        /* (more groups than the caller has room for - 10.6 had at most 16, this Mac's user is in more: Python's
+           os.getgroups() failed with EINVAL): the first ones, as many as fit */
+        if (A(0)) { if ((int)A(0) < n) n = (int)A(0); for (k = 0; k < n; k++) st32(A(1) + 4 * (u32)k, g[k]); }
+        ret_ok(c, (u32)n); return; }
+    case 428: ret_ok(c, 0); return;                                 /* audit_session_self */
+    case 427: {                                                     /* fsgetpath(buf, size, fsid *, u64 objid) */
+        fsid_t fs; char b[MAXPATHLEN]; ssize_t n;
+        fs.val[0] = (s32)ld32(A(2)); fs.val[1] = (s32)ld32(A(2) + 4);
+        n = fsgetpath_sysid(b, sizeof b, &fs, (u64)A(3) << 32 | A(4));
+        TR(1, "[sys] fsgetpath(fsid %08x:%08x, objid %llx) -> %zd %s\n", fs.val[0], fs.val[1], (unsigned long long)((u64)A(3) << 32 | A(4)), n, n < 0 ? strerror(errno) : b);
+        if (n < 0) { ret(c, -1); return; }
+        guest_path(b); n = (ssize_t)strlen(b) + 1;
+        if ((u32)n > A(1)) { ret_err(c, ENOSPC); return; }
+        mem_copyout(A(0), b, (size_t)n); ret_ok(c, (u32)n); return; }
+    case 153: case 414: cgs_store_untrack(A(1), A(2)); ret(c, pread((int)A(0), GPTR(A(1)), A(2), (off_t)((u64)A(3) << 32 | A(4)))); return;
+    case 169:                                                       /* csops(pid, op, addr, size) */
+        /* The guest program is not code signed in any way 10.6 could check (the host process is ppcx's), so it
+           is answered as an unsigned process: CS_OPS_STATUS gives flags 0 (not CS_VALID), CDHASH has none
+           (EBADEXEC), PIDOFFSET the slice's offset, as 10.6 answered an unsigned program (measured there). ENOSYS before: SecCodeCopySelf failed with
+           100078 (UNIX ENOSYS) where 10.6 gave a code object whose check says errSecCSUnsigned (misc3q).
+           Other processes' status: ESRCH unless it is ours. PPCX_NO_CSOPS=1: ENOSYS. */
+        TR(1, "[sys] csops(pid %d, op %u, size %u)\n", (int)A(0), A(1), A(3));
+        if (getenv("PPCX_NO_CSOPS")) { ret_err(c, ENOSYS); return; }
+        if (A(0) && (pid_t)A(0) != getpid()) { ret_err(c, ESRCH); return; }
+        if (A(1) == 0) { if (!A(2) || A(3) < 4) { ret_err(c, EINVAL); return; } st32(A(2), 0); ret_ok(c, 0); return; }   /* CS_OPS_STATUS */
+        if (A(1) == 1 || A(1) == 2 || A(1) == 3) { ret_ok(c, 0); return; }   /* MARKINVALID / MARKHARD / MARKKILL: nothing to mark */
+        if (A(1) == 6 && A(2) && A(3) >= 8) {                       /* CS_OPS_PIDOFFSET: the main executable's slice */
+            u32 off = 0, h[2], a[5], k; int fd = open(g_exe_path, O_RDONLY);
+            if (fd >= 0 && pread(fd, h, 8, 0) == 8 && __builtin_bswap32(h[0]) == 0xcafebabeu)   /* fat: the ppc slice */
+                for (k = 0; k < __builtin_bswap32(h[1]) && k < 32; k++)
+                    if (pread(fd, a, 20, 8 + 20 * k) == 20 && __builtin_bswap32(a[0]) == 18) { off = __builtin_bswap32(a[2]); break; }
+            if (fd >= 0) close(fd);
+            TR(1, "[sys] csops PIDOFFSET: %s at %u\n", g_exe_path, off);
+            st32(A(2), 0); st32(A(2) + 4, off); ret_ok(c, 0); return;
+        }
+        if (A(1) == 4) { ret_err(c, EPERM); return; }               /* CS_OPS_PIDPATH (10.6: EPERM) */
+        if (A(1) == 5) { ret_err(c, EBADEXEC); return; }            /* CS_OPS_CDHASH of an unsigned program */
+        ret_err(c, EINVAL); return;
+    case 188: case 190: if ((num == 188 ? stat : lstat)(media_fetch_p((num == 188 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1)), &st)) ret(c, -1); else { put_stat(A(1), &st); ret_ok(c, 0); } return;
+    case 189: if (fstat((int)A(0), &st)) ret(c, -1); else { put_stat(A(1), &st); ret_ok(c, 0); } return;
+    /* The *_extended calls (10.6's, with a kauth filesec for ACLs): copyfile(3) begins with stat64_extended /
+       lstat64_extended, which had no case (ENOSYS) - NSFileManager's copyItemAtPath and every copyfile failed
+       ("Function not implemented", tests/ppc/cocoaq). Done as the plain calls; no ACL is reported (the filesec
+       size is 0) and one passed in is not applied. PPCX_NO_EXTSTAT=1: ENOSYS, as before. */
+    case 279: case 280: case 281: case 341: case 342: case 343: {   /* (l/f)stat_extended, (l/f)stat64_extended (path|fd, stat, xsec, size_t *xsec_size) */
+        int is64 = num >= 341, k = (int)num - (is64 ? 341 : 279);
+        if (getenv("PPCX_NO_EXTSTAT")) { ret_err(c, ENOSYS); return; }
+        if (!getenv("PPCX_NO_ACL") && A(2) && A(3) && mem_mapped(A(3), 4)) {   /* the ACL too (this Mac's stat64_extended), as 10.6 gave it */
+            static u8 hx[44 + 24 * XSEC_MAXACE * 2]; static pthread_mutex_t xmu = PTHREAD_MUTEX_INITIALIZER;
+            size_t hsz = sizeof hx; int r; u32 gsz = ld32(A(3));
+            pthread_mutex_lock(&xmu);
+            if (k == 2) r = syscall(343, (int)A(0), &st, hx, &hsz);
+            else r = syscall(k == 0 ? 341 : 342, (k == 0 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1), &st, hx, &hsz);
+            if (r) { pthread_mutex_unlock(&xmu); ret(c, -1); return; }
+            if (hsz >= 44 && (int)hsz <= (int)sizeof hx && gsz >= hsz && mem_mapped(A(2), (u32)hsz)) xsec_h2g(A(2), hx, (int)hsz);
+            pthread_mutex_unlock(&xmu);
+            st32(A(3), (u32)hsz);
+            TR(1, "[sys] stat_extended -> filesec %zu bytes\n", hsz);
+            if (is64) put_stat64(A(1), &st); else put_stat(A(1), &st);
+            ret_ok(c, 0); return;
+        }
+        if (k == 2 ? fstat((int)A(0), &st) : (k == 0 ? stat : lstat)((k == 0 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1), &st)) { ret(c, -1); return; }
+        if (is64) put_stat64(A(1), &st); else put_stat(A(1), &st);
+        if (A(3) && mem_mapped(A(3), 4)) st32(A(3), 0);
+        ret_ok(c, 0); return; }
+    case 282: case 283: {                                           /* chmod_extended / fchmod_extended(path|fd, uid, gid, mode, xsec) */
+        int r = 0; int mode = (int)A(3);
+        if (getenv("PPCX_NO_EXTSTAT")) { ret_err(c, ENOSYS); return; }
+        if (num == 282) sys_path(GSTR(0), p1, sizeof p1);   /* (for the chown and the ACL even when the mode stays) */
+        if (mode != -1) r = num == 282 ? chmod(sys_path(GSTR(0), p1, sizeof p1), (mode_t)(mode & 07777)) : fchmod((int)A(0), (mode_t)(mode & 07777));
+        {   /* (KAUTH_UID_NONE / KAUTH_GID_NONE, -101, leave the owner as it is - acl_set_file passes them; a chown to
+               them failed, and with it every ACL change) */
+            u32 ou = A(1) == 0xffffff9bu ? 0xffffffffu : A(1), og = A(2) == 0xffffff9bu ? 0xffffffffu : A(2);
+            if (!r && ((int)ou != -1 || (int)og != -1)) r = num == 282 ? chown(p1, (uid_t)ou, (gid_t)og) : fchown((int)A(0), (uid_t)ou, (gid_t)og);
+        }
+        if (!r && A(4) && !getenv("PPCX_NO_ACL")) {   /* the ACL (acl_set_file, chmodx_np, copyfile): this Mac's chmod_extended
+                                                        with the filesec swapped - it was dropped, and acl_set_file failed */
+            int bad; void *x = xsec_g2h(A(4), &bad);
+            if (bad) { ret_err(c, EINVAL); return; }
+            if (num == 282) r = syscall(282, p1, KAUTH_UID_NONE_, KAUTH_UID_NONE_, -1, x);
+            else r = syscall(283, (int)A(0), KAUTH_UID_NONE_, KAUTH_UID_NONE_, -1, x);
+            TR(1, "[sys] chmod_extended filesec -> %d (errno %d)\n", r, r ? errno : 0);
+            if ((uintptr_t)x > 1) free(x);
+        }
+        ret(c, r); return; }
+    case 277: {                                                     /* open_extended(path, flags, uid, gid, mode, xsec) */
+        int r; if (getenv("PPCX_NO_EXTSTAT")) { ret_err(c, ENOSYS); return; }
+        r = open(sys_path(GSTR(0), p1, sizeof p1), (int)A(1), (int)(A(4) & 07777)); TR(1, "[sys] open_extended %s -> %d\n", p1, r); ret(c, r); return; }
+    case 278: ret_ok(c, (u32)umask((mode_t)A(0))); return;          /* umask_extended(newmask, xsec) */
+    case 291: ret(c, mkfifo(ab_path(GSTR(0), p1, sizeof p1), (mode_t)(A(3) & 07777))); return;   /* mkfifo_extended(path, uid, gid, mode, xsec) */
+    case 292: ret(c, mkdir(ab_path(GSTR(0), p1, sizeof p1), (mode_t)(A(3) & 07777))); return;    /* mkdir_extended(path, uid, gid, mode, xsec) */
+    case 338: case 340: if ((num == 338 ? stat : lstat)(media_fetch_p((num == 338 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1)), &st)) { int e_ = errno; TR(1, "[sys] stat64 %s -> errno %d\n", p1, e_); errno = e_; ret(c, -1); } else { put_stat64(A(1), &st); ret_ok(c, 0); } return;
+    case 339: if (fstat((int)A(0), &st)) ret(c, -1); else { put_stat64(A(1), &st); ret_ok(c, 0); } return;
+    case 194: { struct rlimit rl; if (getrlimit((int)A(0), &rl)) { ret(c, -1); return; }
+        if (rl.rlim_cur > 0x7fffffffffffffffull) rl.rlim_cur = 0x7fffffffffffffffull;
+        if (((int)A(0) & 0xfff) == RLIMIT_NOFILE && g_nofile_soft) rl.rlim_cur = g_nofile_soft;
+        st64(A(1), rl.rlim_cur); st64(A(1) + 8, rl.rlim_max); ret_ok(c, 0); return; }
+    case 195: {   /* setrlimit: open files, core size, CPU time, file size and processes are this Mac's (they were
+                     accepted and ignored: a tool raising its descriptor limit still got EMFILE at 256). A lower
+                     open-file limit than ppcx has is only remembered (its own descriptors must not run out); the
+                     address-space, data, stack and memory limits stay accepted and ignored (they would limit
+                     ppcx's 4 GB guest mapping). PPCX_NO_SETRLIMIT=1: all accepted and ignored. */
+        int res = (int)A(0) & 0xfff; struct rlimit rl, cur; u64 sc, mx;   /* (10.6 libc adds _RLIMIT_POSIX_FLAG, 0x1000) */
+        if (!mem_mapped(A(1), 16)) { ret_err(c, EFAULT); return; }
+        sc = (u64)ld32(A(1)) << 32 | ld32(A(1) + 4); mx = (u64)ld32(A(1) + 8) << 32 | ld32(A(1) + 12);
+        if (sc > mx) { ret_err(c, EINVAL); return; }
+        if (getenv("PPCX_NO_SETRLIMIT") || (res != RLIMIT_NOFILE && res != RLIMIT_CORE && res != RLIMIT_CPU && res != RLIMIT_FSIZE && res != RLIMIT_NPROC)) { ret_ok(c, 0); return; }
+        if (getrlimit(res, &cur)) { ret(c, -1); return; }
+        if (res == RLIMIT_NOFILE) {
+            if (sc < cur.rlim_cur) { g_nofile_soft = sc; ret_ok(c, 0); return; }
+            g_nofile_soft = 0; rl.rlim_max = mx < cur.rlim_max ? cur.rlim_max : mx;   /* (never below ppcx's hard limit) */
+            if (sc > OPEN_MAX) sc = OPEN_MAX;
+        } else rl.rlim_max = mx;
+        rl.rlim_cur = sc;
+        ret(c, setrlimit(res, &rl)); return; }
+    case 197: { s64 r = do_mmap(c); ret(c, r < 0 ? -1 : r); return; }
+    case 93: case 407: ret(c, do_select(c)); return;
+    case 97: case 98: case 409: case 104: case 106: case 30: case 404: case 31: case 32: case 133: case 413: case 29: case 403:
+    case 28: case 402: case 27: case 401: case 105: case 118: case 134: case 135: ret(c, do_socket(c, (int)num)); return;   /* BSD sockets */                /* select, select_nocancel */
+    case 199: {   /* (a directory's sorted listing starts again when the guest seeks it back to its start) */
+        off_t o = (off_t)((u64)A(1) << 32 | A(2)); extern void attr_dir_seek(int, off_t, int);
+        attr_dir_seek((int)A(0), o, (int)A(3));
+        ret64(c, lseek((int)A(0), o, (int)A(3))); return; }
+    case 202: ret(c, do_sysctl(c)); return;
+    case 294: ret_err(c, EINVAL); return;                           /* shared_region_check_np: none */
+    case 327: ret_ok(c, (u32)issetugid()); return;
+    case 157: { struct statfs f; if (statfs(sys_path(GSTR(0), p1, sizeof p1), &f)) { ret(c, -1); return; } fix_rdonly(&f, p1); fix_browse(&f); root_merge(&f); put_statfs32(A(1), &f); ret_ok(c, 0); return; }
+    case 158: { struct statfs f; if (fstatfs((int)A(0), &f)) { ret(c, -1); return; } if (fcntl((int)A(0), F_GETPATH, p1)) p1[0] = 0; fix_rdonly(&f, p1); fix_browse(&f); root_merge(&f); put_statfs32(A(1), &f); ret_ok(c, 0); return; }
+    case 345: { struct statfs f; if (statfs(sys_path(GSTR(0), p1, sizeof p1), &f)) { ret(c, -1); return; } fix_rdonly(&f, p1); fix_browse(&f); root_merge(&f); put_statfs64(A(1), &f); ret_ok(c, 0); return; }
+    case 346: { struct statfs f; if (fstatfs((int)A(0), &f)) { ret(c, -1); return; } if (fcntl((int)A(0), F_GETPATH, p1)) p1[0] = 0; fix_rdonly(&f, p1); fix_browse(&f); root_merge(&f); put_statfs64(A(1), &f); ret_ok(c, 0); return; }
+    case 15: ret(c, chmod(sys_path(GSTR(0), p1, sizeof p1), (mode_t)A(1))); return;
+    /* calls that had no case and failed with ENOSYS (Snow Leopard's Python under ppcx: os.link, os.symlink, os.fchmod,
+       os.mkfifo, os.getpgid, os.killpg, os.nice ...) */
+    case 9: ret(c, link(sys_path(GSTR(0), p1, sizeof p1), sys_path(GSTR(1), p2, sizeof p2))); return;
+    case 57: ret(c, symlink(GSTR(0), sys_lpath(GSTR(1), p1, sizeof p1))); return;          /* (the link's text as given) */
+    case 364: ret(c, lchown(sys_lpath(GSTR(0), p1, sizeof p1), (uid_t)A(1), (gid_t)A(2))); return;
+    case 123: ret(c, fchown((int)A(0), (uid_t)A(1), (gid_t)A(2))); return;
+    case 124: ret(c, fchmod((int)A(0), (mode_t)A(1))); return;
+    case 132: ret(c, mkfifo(sys_path(GSTR(0), p1, sizeof p1), (mode_t)A(1))); return;
+    case 81: ret_ok(c, (u32)getpgrp()); return;
+    case 89: ret_ok(c, (u32)getdtablesize()); return;
+    case 82: ret(c, setpgid((pid_t)A(0), (pid_t)A(1))); return;
+    case 151: { pid_t g = getpgid((pid_t)A(0)); if (g < 0) { ret(c, -1); return; } ret_ok(c, (u32)g); return; }
+    case 147: { pid_t g = setsid(); if (g < 0) { ret(c, -1); return; } ret_ok(c, (u32)g); return; }
+    case 100: { int pr; errno = 0; pr = getpriority((int)A(0), (id_t)A(1)); if (pr == -1 && errno) { ret(c, -1); return; } ret_ok(c, (u32)pr); return; }
+    case 96: ret(c, setpriority((int)A(0), (id_t)A(1), (int)A(2))); return;
+    case 131: ret(c, flock((int)A(0), (int)A(1))); return;
+    case 36: sync(); ret_ok(c, 0); return;
+    case 200: ret(c, truncate(sys_path(GSTR(0), p1, sizeof p1), (off_t)((u64)A(1) << 32 | A(2)))); return;
+    case 187: ret(c, fsync((int)A(0))); return;                                              /* fdatasync */
+    case 203: ret(c, mlock(GPTR(A(0)), (size_t)A(1))); return;
+    case 204: ret(c, munlock(GPTR(A(0)), (size_t)A(1))); return;
+    case 61: ret(c, chroot(sys_path(GSTR(0), p1, sizeof p1))); return;
+    case 34: ret(c, chflags(sys_path(GSTR(0), p1, sizeof p1), (unsigned)A(1))); return;   /* chflags */
+    case 35: ret(c, fchflags((int)A(0), (unsigned)A(1))); return;                        /* fchflags */
+    case 138: case 139: {                                           /* utimes(path, tv[2]) / futimes(fd, tv[2]): 32-bit timevals, or 0 for now
+                                                                       (Python's os.utime, shutil.copystat: "Function not implemented") */
+        struct timeval tv[2]; int k;
+        for (k = 0; k < 2 && A(1); k++) { tv[k].tv_sec = (s32)ld32(A(1) + 8 * (u32)k); tv[k].tv_usec = (s32)ld32(A(1) + 8 * (u32)k + 4); }
+        if (num == 138) ret(c, utimes(sys_path(GSTR(0), p1, sizeof p1), A(1) ? tv : 0));
+        else ret(c, futimes((int)A(0), A(1) ? tv : 0));
+        return; }
+    case 16: ret(c, chown(sys_path(GSTR(0), p1, sizeof p1), (uid_t)A(1), (gid_t)A(2))); return;
+    case 142: { uuid_t u; struct timespec ts = { 0, 0 }; if (gethostuuid(u, &ts)) { ret(c, -1); return; } mem_copyout(A(0), u, 16); ret_ok(c, 0); return; }
+    case 220:                                                                         /* getattrlist */
+        if (A(4) & 1 /* FSOPT_NOFOLLOW */) { ret(c, attr_get(c, sys_lpath(GSTR(0), p1, sizeof p1), -1)); return; }
+        ret(c, attr_get(c, sys_path(GSTR(0), p1, sizeof p1), -1)); return;
+    case 221: ret(c, attr_set(c, sys_path(GSTR(0), p1, sizeof p1), -1)); return;   /* setattrlist */
+    case 223: {                                                                       /* exchangedata(path1, path2, options) */
+        /* APFS has no exchangedata: Snow Leopard's FSpExchangeFiles / FSExchangeObjects failed, and Word could not
+           save ("Word Work File D_2: a naming or permissions error"). The contents (data and resource forks)
+           change places in place, as liboah does: each file keeps its name and file ID (Word then deletes its
+           work file by ID, so a rename swap would delete the document). */
+        char p2[PATH_MAX], t[PATH_MAX + 32]; int r;
+        sys_path(GSTR(0), p1, sizeof p1); sys_path(GSTR(1), p2, sizeof p2);
+        snprintf(t, sizeof t, "%s.ppcx-xchg", p2); unlink(t);
+        r = copyfile(p1, t, NULL, COPYFILE_DATA | COPYFILE_XATTR);
+        if (!r) { removexattr(p1, "com.apple.ResourceFork", XATTR_NOFOLLOW); r = copyfile(p2, p1, NULL, COPYFILE_DATA | COPYFILE_XATTR); }
+        if (!r) { removexattr(p2, "com.apple.ResourceFork", XATTR_NOFOLLOW); r = copyfile(t, p2, NULL, COPYFILE_DATA | COPYFILE_XATTR); }
+        { int e = errno; unlink(t); errno = e; }
+        TR(1, "[sys] exchangedata(%s, %s) -> %d\n", p1, p2, r);
+        ret(c, r ? -1 : 0); return; }
+    case 228: ret(c, attr_get(c, 0, (int)A(0))); return;                            /* fgetattrlist */
+    case 229: ret(c, attr_set(c, 0, (int)A(0))); return;                            /* fsetattrlist */
+    case 222: { s64 r; if (attr_getdirentries(c, &r)) ret(c, -1); else ret(c, r); return; }
+    case 18: {                                                      /* getfsstat(buf, size, flags): the old 272-byte statfs (Zoo
+                                                                       Tycoon 2's getmntinfo looking for its disc: "not implemented") */
+        int n = getfsstat(0, 0, MNT_NOWAIT), k, m; struct statfs *f;
+        if (n < 0) { ret(c, -1); return; }
+        if (!A(0)) { ret_ok(c, (u32)(root_merge_on() && n > 0 ? n - 1 : n)); return; }
+        f = calloc((size_t)n + 1, sizeof *f); m = getfsstat(f, (int)((size_t)(n + 1) * sizeof *f), (int)A(2));
+        {   int o = 0;
+            for (k = 0; k < m; k++) {
+                if (root_merge_on() && !strcmp(f[k].f_mntonname, "/System/Volumes/Data")) continue;
+                if ((u32)(o + 1) * 272 > A(1)) break;
+                fix_rdonly(&f[k], 0); fix_browse(&f[k]); root_merge(&f[k]); put_statfs32(A(0) + 272 * (u32)o, &f[k]); o++;
+            }
+            free(f); ret_ok(c, (u32)o); return; } }
+    case 347: {                                                     /* getfsstat64(buf, size, flags) */
+        int n = getfsstat(0, 0, MNT_NOWAIT), k, m; struct statfs *f;
+        if (n < 0) { ret(c, -1); return; }
+        if (!A(0)) { ret_ok(c, (u32)n); return; }
+        f = calloc((size_t)n + 1, sizeof *f); m = getfsstat(f, (int)((size_t)(n + 1) * sizeof *f), (int)A(2));
+        {   int o = 0;
+            for (k = 0; k < m; k++) {
+                if (root_merge_on() && !strcmp(f[k].f_mntonname, "/System/Volumes/Data")) continue;   /* (one startup disk: "/") */
+                if ((u32)(o + 1) * 2168 > A(1)) break;
+                fix_rdonly(&f[k], 0); fix_browse(&f[k]); root_merge(&f[k]); put_statfs64(A(0) + 2168 * (u32)o, &f[k]); o++;
+            }
+            free(f); ret_ok(c, (u32)o); return; } }
+    case 367: ret_ok(c, 0); return;                                 /* workq_open */
+    case 368: { int e = thr_workq(c, A(0), A(1), A(2), A(3)); if (e > 0) ret_err(c, e); else if (!e) ret_ok(c, 0); return; }   /* workq_kernreturn */
+    case 362: ret(c, kqueue()); return;
+    case 363: ret(c, do_kevent(c, 0)); return;
+    case 369: ret(c, do_kevent(c, 1)); return;                      /* kevent64(kq, changes, n, events, n, flags, timeout) */
+    case 196: { s64 r; if (do_getdirentries32(c, &r)) ret(c, -1); else ret(c, r); return; }
+    case 344: { s64 r; if (do_getdirentries64(c, &r)) ret(c, -1); else ret(c, r); return; }
+    case 366: thr_register(A(0), A(1), A(2)); ret_ok(c, 0); return;   /* bsdthread_register(threadstart, wqthread, pthsize) */
+    case 372: ret_ok(c, (u32)pthread_mach_thread_np(pthread_self())); return;   /* thread_selfid */
+    case 136: ret(c, mkdir(ab_path(GSTR(0), p1, sizeof p1), (mode_t)A(1))); return;
+    case 128: { int gpr_merge(const char *, const char *); const char *f = nr_path(ab_path(GSTR(0), p1, sizeof p1), p3, sizeof p3, 1), *t = nr_path(ab_path(GSTR(1), p2, sizeof p2), p4, sizeof p4, 0);
+        if (gpr_merge(f, t)) { ret_ok(c, 0); return; }
+        ret(c, rename(f, t)); return; }
+    case 42: { int fds[2]; if (pipe(fds)) { ret(c, -1); return; } c->gpr[4] = (u32)fds[1]; ret_ok(c, (u32)fds[0]); return; }
+    case 37: ret(c, kill((pid_t)A(0), (int)A(1))); return;
+    case 95: ret(c, fsync((int)A(0))); return;
+    case 201: ret(c, ftruncate((int)A(0), (off_t)((u64)A(1) << 32 | A(2)))); return;
+    case 117: { struct rusage ru; u32 k; long *l; if (getrusage((int)A(0), &ru)) { ret(c, -1); return; }
+        if (!mem_mapped(A(1), 72)) { ret_err(c, EFAULT); return; }
+        memset(GPTR(A(1)), 0, 72); st32(A(1), (u32)ru.ru_utime.tv_sec); st32(A(1) + 4, (u32)ru.ru_utime.tv_usec);
+        st32(A(1) + 8, (u32)ru.ru_stime.tv_sec); st32(A(1) + 12, (u32)ru.ru_stime.tv_usec);
+        /* (maxrss and the counters as wait4 gives them: they were left 0 - tests/ppc/thq2) */
+        for (k = 0, l = &ru.ru_maxrss; k < 14; k++) st32(A(1) + 16 + 4 * k, (u32)(l[k] > 0x7fffffffL ? 0x7fffffffL : l[k]));
+        ret_ok(c, 0); return; }
+    case 78: {                                                      /* mincore(addr, len, vec): this Mac's residency, a byte a guest page */
+        u32 a = A(0) & ~0xfffu, len = A(1) + (A(0) & 0xfffu), np = (len + 0xfff) / 0x1000, k; size_t hp = (size_t)getpagesize();
+        uintptr_t h0, h1; char *hv;
+        if (!len || !mem_mapped(a, len) || !mem_mapped(A(2), np)) { ret_err(c, ENOMEM); return; }
+        h0 = (uintptr_t)GPTR(a) & ~(uintptr_t)(hp - 1); h1 = ((uintptr_t)GPTR(a) + len + hp - 1) & ~(uintptr_t)(hp - 1);
+        if (!(hv = malloc((h1 - h0) / hp))) { ret_err(c, ENOMEM); return; }
+        if (mincore((void *)h0, h1 - h0, hv)) { int e = errno; free(hv); ret_err(c, e); return; }
+        for (k = 0; k < np; k++) ((u8 *)GPTR(A(2)))[k] = (u8)hv[((uintptr_t)GPTR(a + k * 0x1000) - h0) / hp];
+        free(hv); ret_ok(c, 0); return; }
+    case 250: {                                                     /* minherit(addr, len, inherit) */
+        /* Accepted. The guest's pages share this Mac's larger pages with their neighbours, so a page's
+           inheritance cannot be set alone; VM_INHERIT_SHARE (0) is applied when the range covers whole host
+           pages (a block mapped for sharing with a child). It was ENOSYS. */
+        size_t hp = (size_t)getpagesize(); uintptr_t h = (uintptr_t)GPTR(A(0));
+        if (!A(1) || !mem_mapped(A(0), A(1))) { ret_err(c, ENOMEM); return; }
+        if (A(2) > 2) { ret_err(c, EINVAL); return; }
+        if (A(2) == 0 && !(h & (hp - 1)) && !(A(1) & (hp - 1))) (void)minherit((void *)h, A(1), VM_INHERIT_SHARE);
+        ret_ok(c, 0); return; }
+    case 381: {                                                      /* __mac_syscall(policy, call, arg) */
+        /* Snow Leopard's quarantine library marks the files a quarantined app writes through the "Quarantine"
+           policy (after setting the com.apple.quarantine attribute itself with setxattr). Unimplemented, the
+           File Manager failed the save with ioErr (-36) and deleted the new file: on a new Mac every app the
+           user had downloaded (quarantined) could not save a document. The policy call is answered as done;
+           any other policy is still ENOSYS. PPCX_NO_QTNMAC=1: as before. */
+        const char *pol = A(0) && mem_mapped(A(0), 1) ? GSTR(0) : "";
+        if (!strcmp(pol, "Quarantine") && !getenv("PPCX_NO_QTNMAC")) { TR(1, "[sys] __mac_syscall(Quarantine, %u): done\n", A(1)); ret_ok(c, 0); return; }
+        /* "Sandbox": sandbox_check (call 2: is this process sandboxed / may it do X) and sandbox_init. 10.6's
+           AddressBook asks sandbox_check on every open and logged "sandbox_check error: Function not implemented"
+           twice per call. A PowerPC process is not sandboxed: allowed. PPCX_NO_SANDBOXMAC=1: ENOSYS. */
+        if (!strcmp(pol, "Sandbox") && !getenv("PPCX_NO_SANDBOXMAC")) { TR(1, "[sys] __mac_syscall(Sandbox, %u): not sandboxed\n", A(1)); ret_ok(c, 0); return; }
+        TR(1, "[sys] __mac_syscall(%s, %u): not implemented\n", pol, A(1));
+        ret_err(c, ENOSYS); return; }
+    case 284: {                                                      /* access_extended(entries, size, int *results, uid) */
+        /* (the File Manager asks it before writing; unimplemented it answered ENOSYS) struct accessx_descriptor:
+           name offset, flags, two pad words - 16 bytes each, the names after them; an offset of 0 repeats the
+           previous name. Each entry is checked with this Mac's access(): read, write (and delete, append, the
+           attribute and ACL rights) or execute/search. */
+        u32 buf = A(0), size = A(1), res = A(2), n, k, first, prev = 0; char pb[1100];
+        if (!buf || size < 16 || size > 65536 || !mem_mapped(buf, size) || !res) { ret_err(c, EINVAL); return; }
+        first = ld32(buf); n = first >= 16 && first <= size ? first / 16 : 1;
+        if (!mem_mapped(res, 4 * n)) { ret_err(c, EFAULT); return; }
+        for (k = 0; k < n; k++) {
+            u32 off = ld32(buf + 16 * k), fl = ld32(buf + 16 * k + 4); int mode = 0, r;
+            if (off) prev = off;
+            if (!prev || prev >= size) { st32(res + 4 * k, (u32)EINVAL); continue; }
+            if (fl & (4 | (1u << 9) | (1u << 15) | (1u << 17) | (1u << 19))) mode |= R_OK;                 /* R_OK _READ_OK _RATTR_OK _REXT_OK _RPERM_OK */
+            if (fl & (2 | (1u << 10) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 16) | (1u << 18) | (1u << 20) | (1u << 21))) mode |= W_OK;
+            if (fl & (1 | (1u << 11))) mode |= X_OK;
+            r = access(sys_path((const char *)GPTR(buf + prev), pb, sizeof pb), mode ? mode : F_OK);
+            st32(res + 4 * k, r ? (u32)errno : 0);
+        }
+        ret_ok(c, 0); return; }
+    }
+    (void)p2;
+    TR(1, "[sys] system call %d is not implemented\n", num);
+    if (g_trace) fprintf(stderr, "ppcx: system call %d not implemented (pc %08x)\n", num, c->pc);
+    ret_err(c, ENOSYS);
+}
+
+/* Launch Services seeding (lsregister -seed, which the guest coreservicesd starts while its database is unseeded)
+   walks the whole disk by volume id and inode (/.vol/dev/ino). Under today's macOS opening the user's Desktop,
+   Documents, Downloads, Pictures, Music, Movies, other apps' data in ~/Library or another volume asks the user
+   for permission for "ppcx" - prompts for Photos and Apple Music nobody asked for, after every update of ppcx
+   (its ad-hoc signature changes), for any user's home it reaches. While a prompt waits, open() blocks: the seed never ended and coreservicesd
+   started another every few minutes (seven hung on GG after an hour). The seeding scan skips those places (EPERM,
+   as if refused); applications are not kept there. PPCX_SEED_TCC=1: it opens them as before. */
+#include <sys/mount.h>
+#include <sys/fsgetpath.h>
+#include <pwd.h>
+int seed_skip(const char *hp) {
+    static int on = -1; static char home[PATH_MAX];
+    static const char *const sub[] = { "Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies", "Public",
+        "Library/Mail", "Library/Messages", "Library/Safari", "Library/Calendars", "Library/Containers",
+        "Library/Group Containers", "Library/Mobile Documents", "Library/Application Support/AddressBook",
+        "Library/Application Support/CallHistoryDB", "Library/Reminders", "Library/HomeKit", "Library/Cookies",
+        "Library/Metadata", "Library/Suggestions", "Library/IdentityServices", "Library/Accounts",
+        "Library/Application Support/com.apple.TCC", "Library/Daemon Containers", "Library/Biome", "Library/Trial",
+        "Library/Photos", "Library/Autosave Information", ".Trash", 0 };
+    char rp[PATH_MAX]; const char *p = hp; size_t hl; int i;
+    if (on < 0) {
+        const char *b = strrchr(g_exe_path, '/'), *h = getenv("HOME"); struct passwd *pw;
+        on = b && !strcmp(b + 1, "lsregister") && !getenv("PPCX_SEED_TCC");
+        if (!h || !*h) h = (pw = getpwuid(getuid())) ? pw->pw_dir : "";
+        snprintf(home, sizeof home, "%s", h);
+    }
+    if (!on || !hp) return 0;
+    if (!strncmp(hp, "/.vol/", 6)) {                /* /.vol/<dev>/<inode>[/rest]: its path, without opening it */
+        unsigned long long dev, ino; int n = 0, cnt, k, found = 0; struct statfs *m; fsid_t fs;
+        if (sscanf(hp + 6, "%llu/%llu%n", &dev, &ino, &n) != 2) return 0;
+        cnt = getmntinfo(&m, MNT_NOWAIT);
+        for (k = 0; k < cnt; k++) if ((unsigned long long)(unsigned)m[k].f_fsid.val[0] == dev) { fs = m[k].f_fsid; found = 1; break; }
+        if (!found || fsgetpath(rp, sizeof rp, &fs, ino) < 0) return 0;
+        if (hp[6 + n]) strlcat(rp, hp + 6 + n, sizeof rp);
+        p = rp;
+    }
+    if (!strncmp(p, "/System/Volumes/Data/", 21)) p += 20;
+    if (!strncmp(p, "/Volumes/", 9)) { char r2[PATH_MAX]; return !(realpath(p, r2) && !strcmp(r2, "/")); }
+    /* any user's folders (the scan can reach other home directories as well) */
+    if (!strncmp(p, "/Users/", 7) && strchr(p + 7, '/')) hl = (size_t)(strchr(p + 7, '/') - p);
+    else { hl = strlen(home); if (!hl || strncmp(p, home, hl) || p[hl] != '/') return 0; }
+    for (i = 0; sub[i]; i++) { size_t sl = strlen(sub[i]);
+        if (!strncmp(p + hl + 1, sub[i], sl) && (!p[hl + 1 + sl] || p[hl + 1 + sl] == '/')) return 1; }
+    return 0;
+}
+
+/* The global preferences domain (.GlobalPreferences.plist, and ByHost/.GlobalPreferences.<host>.plist): 10.6's
+   CFPreferences writes a domain by writing the whole dictionary to a temporary file and renaming it over the
+   plist. Today cfprefsd owns these files: a PowerPC app's save panel (NSNavRecentPlaces and the like are global)
+   replaced the file with the dictionary the app had read, which can drop a value another app had just set
+   through cfprefsd, and lost the file's extended attributes. The guest's new dictionary is applied through this
+   Mac's CFPreferences instead, key by key where it differs (keys the guest no longer has are left: they may be
+   other apps' new ones), and the temporary file removed. App domains are still written by the guest.
+   PPCX_NO_GPREFS=1: the rename, as before. */
+int gpr_merge(const char *from, const char *to) {
+    static int on = -1; const char *h = getenv("HOME"), *base; char pre[PATH_MAX], bh[PATH_MAX]; CFStringRef host = NULL;
+    CFDataRef d; CFPropertyListRef pl; FILE *fp; char *buf; size_t n; CFIndex i, cnt; int applied = 0;
+    if (on < 0) on = !getenv("PPCX_NO_GPREFS");
+    if (!on || !h || !to || !from) return 0;
+    snprintf(pre, sizeof pre, "%s/Library/Preferences/.GlobalPreferences.plist", h);
+    snprintf(bh, sizeof bh, "%s/Library/Preferences/ByHost/.GlobalPreferences.", h);
+    if (strcmp(to, pre)) {
+        if (strncmp(to, bh, strlen(bh))) return 0;
+        base = to + strlen(bh); if (!strstr(base, ".plist")) return 0;
+        host = kCFPreferencesCurrentHost;
+    } else host = kCFPreferencesAnyHost;
+    if (!(fp = fopen(from, "rb"))) return 0;
+    buf = malloc(8 << 20); n = buf ? fread(buf, 1, 8 << 20, fp) : 0; fclose(fp);
+    if (!n) { free(buf); return 0; }
+    d = CFDataCreate(NULL, (const UInt8 *)buf, (CFIndex)n); free(buf);
+    pl = d ? CFPropertyListCreateWithData(NULL, d, 0, NULL, NULL) : NULL; if (d) CFRelease(d);
+    if (!pl || CFGetTypeID(pl) != CFDictionaryGetTypeID()) { if (pl) CFRelease(pl); return 0; }
+    cnt = CFDictionaryGetCount(pl);
+    {   const void **k = malloc(sizeof *k * (size_t)(cnt + 1)), **v = malloc(sizeof *v * (size_t)(cnt + 1));
+        CFDictionaryGetKeysAndValues(pl, k, v);
+        for (i = 0; i < cnt; i++) {
+            CFPropertyListRef cur;
+            if (CFGetTypeID(k[i]) != CFStringGetTypeID()) continue;
+            cur = CFPreferencesCopyValue(k[i], kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, host);
+            if (!cur || !CFEqual(cur, v[i])) { CFPreferencesSetValue(k[i], v[i], kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, host); applied++; }
+            if (cur) CFRelease(cur);
+        }
+        free(k); free(v);
+    }
+    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, host);
+    CFRelease(pl);
+    unlink(from);
+    TR(1, "[prefs] global domain%s: %d of %ld values set through cfprefsd\n", host == kCFPreferencesCurrentHost ? " (this host)" : "", applied, (long)cnt);
+    return 1;
+}

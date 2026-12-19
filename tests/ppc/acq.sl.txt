@@ -1,0 +1,10 @@
+default output 0 some
+stream format 0
+device: lpcm flags 0000000b bytes/pkt 8 frames/pkt 1 bytes/frame 8 ch 2 bits 32
+convert int16 BE 44.1k st -> device: 0
+convert int24 BE 48k st -> device: 0
+convert int16 BE 22k mono -> device: 0
+convert float32 BE -> device: 0
+convert int24 BE -> float32 BE: 0
+convert int24 BE -> float32 LE: 0
+convert int24 BE -> float32 BE non-interleaved: 0

@@ -1,0 +1,10 @@
+fault: signal SEGV/BUS
+second fault: handled
+trap: signal SIGTRAP
+kill SIGUSR1: handled 1 time(s)
+while blocked: 0; pending 1; after unblocking: 1
+SA_ONSTACK handler on the alternate stack: no
+SIGALRM: at least 3 ticks
+sigsuspend: handled 1, mask restored 1
+SA_RESETHAND: handled 1, now still set
+done

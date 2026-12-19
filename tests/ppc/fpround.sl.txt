@@ -1,0 +1,21 @@
+log10(x)       0.39794      round 0 mul inf
+floor(x)       2            round 0 mul inf
+ceil(x)        3            round 0 mul inf
+rint(x)        2            round 0 mul inf
+round(x)       3            round 0 mul inf
+trunc(x)       2            round 0 mul inf
+fmod(x, 3)     2.5          round 0 mul inf
+modf(x, &ip)   0.5          round 0 mul inf
+pow(10, x)     316.228      round 0 mul inf
+exp(x)         12.1825      round 0 mul inf
+sqrt(x)        1.58114      round 0 mul inf
+nearbyint(x)   2            round 0 mul inf
+(double)lround(x) 3            round 0 mul inf
+(double)lrint(x) 2            round 0 mul inf
+(double)(long long)x 2            round 0 mul inf
+(double)(int)x 2            round 0 mul inf
+fabs(-x)       2.5          round 0 mul inf
+copysign(x, -1) -2.5         round 0 mul inf
+remainder(x, 2) 0.5          round 0 mul inf
+snprintf 2.500000 2.5 2.500000e+00 round 0
+exp(1e4)       inf          round 0 mul inf

@@ -1,0 +1,14 @@
+IORegisterForSystemPower connected, port 1, run loop source 1
+display reconfiguration callback 0
+active displays 0 some, main some, bounds some
+window list some, first has number 1 layer 1 bounds 1 pid 1
+window id list some
+window list image made
+event source 1
+keyboard event 1 type 10
+current event 1 location some
+key state answered 1, seconds since last event some
+listen-only tap made
+AXAPIEnabled 1 AXIsProcessTrusted 0
+session dictionary some, on console 1, user name 1
+cursor visible answered 1

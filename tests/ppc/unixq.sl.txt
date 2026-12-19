@@ -1,0 +1,15 @@
+sendmsg 1
+recvmsg 1 byte x rights 1 new fd differs 1
+read through passed fd 7 'through' shares offset 7
+bind 0 connect 0 accept 1 getpeereid 0 mine 0 socket file 1
+flock ex 0 child flock nb -> EWOULDBLOCK setlk 0 child getlk sees it 1
+openpty 0 name /dev/ttys 1 isatty 1 echo 1 icanon 1 winsize 100x30 slave read 6 'hello' raw 1 master read 10 'hello
+out'
+poll empty 1 in 0 out 1 nb read -1 EAGAIN 1 poll after write 1 in 1 closed: hup 1
+aio_read 0 error 0 return 7 'io data'
+writev 11 pwrite 2 pread 11 'abcDXYghijk' offset 11 readv 11 'abc|DXY|ghijk'
+setxattr 0 get 6 'value1' create existing -1 errno EEXIST 1 rsrc fork 0 namedfork size 8 list 1 names finderinfo 0 remove 0 missing ENOATTR 1
+utimes 0 atime 1000000000 mtime 1234567890 futimes 0 mtime 1300000000 ftruncate 0 truncate 0 size 1048576
+link 0 nlink 2 symlink 0 readlink 1 't' lstat link 1 mkstemp 1 fchdir 0 relative open 1 rename over 0
+statfs blocks>0 1 bsize 1 pathconf name_max 255 path_max 1024 sysconf open_max>=256 1 pagesize 4096 clk_tck 100 nofile cur>=256 1 setrlimit 0 now 300
+dup2 40 cloexec 0 -> 1 dup's flag 0 getfl rdonly 1 F_DUPFD 50 F_GETPATH ends 1

@@ -1,0 +1,8 @@
+readdir 63616665cc812e747874 namlen 10
+readdir 6e6169cc8876652e747874 namlen 11
+open NFD spelling of NFC file 1
+open NFC spelling of NFD file 1
+open upper case 1
+FSGetCatalogInfo name length 9 units 0063 0061 0066 0065 0301 002e 0074 0078 0074
+FSRefMakePath tail 636166c3a92e747874
+CFURL last component length 8

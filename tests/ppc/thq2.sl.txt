@@ -1,0 +1,11 @@
+CAS counter 80000 spinlock counter 80000 queue 400
+add32 15 or32 orig f now ff testset 0 again 1
+sched policy other 1 setschedparam 0 priority lowered 1
+priority range 15..47
+vfork+exec wait4 same 1 exit 7 rusage sane 1
+getrusage self user some 1 children user or sys some 1 maxrss some 1
+madvise willneed 0 dontneed 0
+mincore 0 first resident 1 last resident 0
+minherit none 0
+child sees inherited page 1 shared write seen 1
+ptrace deny attach 0

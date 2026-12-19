@@ -1,0 +1,7 @@
+error                     0
+left (clear)                 00 00 00 00
+right, red texels            ff ff 00 00
+right, green texels          ff 00 ff 00
+shared: red texels           ff ff 00 00
+shared: green texels         ff 00 ff 00
+done

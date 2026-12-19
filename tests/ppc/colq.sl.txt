@@ -1,0 +1,23 @@
+CMGetSystemProfile 0 1
+header 0 class 'mntr' space 'RGB ' pcs 'XYZ '
+description 0 1
+kCGColorSpaceGenericRGB: 1 comps 3 model 1 icc 1
+kCGColorSpaceGenericGray: 1 comps 1 model 0 icc 1
+kCGColorSpaceGenericCMYK: 1 comps 4 model 2 icc 1
+kCGColorSpaceSRGB: 1 comps 3 model 1 icc 1
+kCGColorSpaceGenericRGBLinear: 1 comps 3 model 1 icc 1
+kCGColorSpaceAdobeRGB1998: 1 comps 3 model 1 icc 1
+generic red in generic RGB -> 255 0 0 255
+generic white in gray -> 255
+generic mid in gray -> 128
+gray 0.5 in generic RGB -> 128 128 128 255
+sRGB red in generic RGB -> 251 0 7 255
+generic mid in sRGB -> 146 146 146 255
+calibrated orange as white 0.630
+as generic CMYK 1 comps 5
+redColor calibrated 1.00 0.00 0.00
+NSColorSpace generic RGB model 1 comps 3 name 1
+NSColorSpace from sRGB ICC 1 model 1
+Apple color list 1 keys 11
+own list 1 orange red 1.00
+pattern color space NSPatternColorSpace

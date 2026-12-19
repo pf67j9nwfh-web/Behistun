@@ -1,0 +1,13 @@
+mounted: 0
+volume info 0 signature BD
+volparms 0 long names 0 unicode 1 exchange 0
+create 0
+data fork 0 5
+resource fork create 0
+open resource file 0
+resource read back yes
+finder info 0 type TEXT creator BHST
+rename 0
+exchange objects: refused
+listing (4): ._.Trashes other.txt renamed.txt ._renamed.txt 
+data after rename 'hello'

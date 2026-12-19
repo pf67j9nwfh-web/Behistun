@@ -1,0 +1,7 @@
+startQuery 1
+gathered 1, gathering now 0
+results some
+item class ok 1
+path Finder.app
+display name some
+results array some

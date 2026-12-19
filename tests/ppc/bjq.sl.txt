@@ -1,0 +1,5 @@
+DNSServiceRegister 0
+registered 1
+DNSServiceBrowse 0
+found own 1 resolved port 4321
+NSNetService published 1 found 1 resolved 1

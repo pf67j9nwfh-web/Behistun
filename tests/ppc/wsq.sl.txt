@@ -1,0 +1,6 @@
+fullPath TextEdit found
+bundle id Finder found
+launchedApplications has Finder 1
+launch running Finder 1
+getInfoForFile /Applications 1 type empty
+package TextEdit 1

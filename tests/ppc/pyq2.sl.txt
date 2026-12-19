@@ -1,0 +1,12 @@
+qsort [1, 2, 3, 4, 5, 7, 8, 9] True
+struct 16 fffd0000400400000000000061626300
+applier [10, 20, 30]
+pyobjc string u'H\xc9LLO' (
+    a,
+    b,
+    c
+)
+subclass total 55 True NSObject
+sorted [u'Apple', u'banana', u'fig', u'pear']
+dict [u'k1', u'k2'] v2
+date 2010-07-05 05:20

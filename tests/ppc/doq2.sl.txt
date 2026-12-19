@@ -1,0 +1,8 @@
+ready notification 1
+lookup ok
+server pid is child 1
+echo:ping
+callBack 5
+client got from server
+server exit 0
+lookup after exit nil

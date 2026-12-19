@@ -1,0 +1,2 @@
+send right, receive destroyed: invalidated 1, valid 0
+child task port: task_for_pid not allowed

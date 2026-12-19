@@ -1,0 +1,13 @@
+FSPathMakeRef 0
+FSNewAlias 0
+FSResolveAlias after rename 0 changed yes -> two.txt
+FSNewAliasMinimalUnicode 0 resolve 0
+FSGetCatalogInfo 0 size 12 file yes
+FSSetCatalogInfo 0 -> TEXT/ttxt flags 0x400
+resource fork 0 'rsrc data' xattr size 9
+xattr value1 list has it yes
+flock 0 second -1
+fcntl setlk 0 getlk type unlocked(same process)
+mmap shared J
+FSFindFolder temporary 0 absolute
+FSFindFolder preferences 0 ~/Library/Preferences

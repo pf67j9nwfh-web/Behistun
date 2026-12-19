@@ -1,0 +1,17 @@
+#!/bin/bash
+# rpython - the Python 2 that Behistun's own tools run with (installed as ROOT/rpython).
+# macOS 12.3 and later have no /usr/bin/python: then Snow Leopard's Python 2.6 from the export runs,
+# its PowerPC code under ppcx with the export's own Python.framework and PyObjC (the tools' host
+# commands - plutil, xattr, lsregister - run natively). native/py26compat adds what the tools use
+# from 2.7. Its Quartz sees the PowerPC side's windows, not this Mac's: the GUI test tools use
+# tests/hostq.py (tools/hostui) for those.
+if [ -z "$BEHISTUN_PY26" ] && [ -x /usr/bin/python ] && /usr/bin/python -c 1 2>/dev/null; then
+  exec /usr/bin/python "$@"
+fi
+R="$(cd "$(dirname "$0")" && pwd -P)"
+P="$R/System/Library/Frameworks/Python.framework/Versions/2.6"
+[ -d "$P/lib/python2.6" ] && [ -x "$R/ppcx" ] || { echo "rpython: no Python 2 (Snow Leopard's comes with the export: run install.sh)" >&2; exit 69; }
+# (PPCX_PREBRIDGE_DYLD: a library read as a file is that file, not its .prebridge copy: install.sh patches them)
+export PPCX_ROOT="$R" OAH_GTB=${OAH_GTB:-1} PYTHONHOME="$P" PPCX_PREBRIDGE_DYLD=1
+export PYTHONPATH="$R/native/py26compat${PYTHONPATH:+:$PYTHONPATH}"
+exec "$R/ppcx" "$P/bin/python2.6" "$@"

@@ -1,0 +1,3 @@
+# sysq: the model string and the host name differ by Mac
+^sysctl 6\.2 
+^sysctl 1\.10 

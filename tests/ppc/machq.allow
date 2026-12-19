@@ -1,0 +1,4 @@
+# vm_protect is not enforced or tracked (NOTES: mprotect), so vm_region shows the whole 16 KB host page read-write
+^vm_allocate 0 zeroed 1 protect 0 region 0 at 1 size
+# this Mac accepts a time-constraint policy 10.6 refused (KERN_INVALID_ARGUMENT)
+^extended policy 0 precedence 0 time constraint

@@ -1,0 +1,10 @@
+SndNewChannel 0
+idle: busy 0
+queued: busy 1
+callback 1 came 1, then busy 0
+200 ms later: busy 0
+callback 2 came 1, then busy 1
+700 ms later: busy 0
+loop 3: callback came 1, busy 0
+loop 4: callback came 1, busy 0
+loop 5: callback came 1, busy 0

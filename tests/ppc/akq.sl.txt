@@ -1,0 +1,10 @@
+rtf data roundtrip-string 1 font Helvetica-Bold
+doc data roundtrip-string 0
+html data roundtrip-string 1
+layout glyphs 130 lines 5 used 195x78
+times size 75.00x19.00 ascender 10.50
+helvetica xheight 6.28
+bezier bounds 0.0 0.0 110.0 70.0 elements 7
+bitmap rep crc bb032580
+calibrated white 0.4196 hsb 0.7222
+pasteboard pasteboard text

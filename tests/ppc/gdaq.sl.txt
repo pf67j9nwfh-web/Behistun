@@ -1,0 +1,11 @@
+entries 7 batches 3 dirs 1 file bytes 20 end 1
+  é-name
+  f0
+  f1
+  f2
+  f3
+  f4
+  sub
+after end r 1 count 0
+rewound r 1 count 7
+FSGetCatalogInfoBulk total 7 last -1417

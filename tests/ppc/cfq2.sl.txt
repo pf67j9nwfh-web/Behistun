@@ -1,0 +1,35 @@
+xml plist 581 bytes
+xml round trip equal 1
+binary plist 164 bytes, header bplist00
+binary round trip equal 1 format 200
+old-style plist: fail
+prefs sync 1 Name xé
+prefs Count 42 exists 1
+prefs keys 2
+prefs removed 1
+global AppleLocale present 1
+bundle id com.apple.CoreServices
+bundle version 44
+bundle load 1 FSGetVolumeInfo found 1
+AppKit resource found 0 localizations>10 1
+uuid bytes 6875..67
+uuid string 68753A44-4D6F-1226-9C60-0050E4C00067
+strip marks: Straße cafe 日本
+to latin: Straße cafe rì běn
+uppercase: STRASSE
+fold: strasse
+SJIS->EUC-JP 4: c6 fc cb dc mac encoding name Japanese (Mac OS)
+de date: 5. Juli 2010 07:20
+de custom: Montag, 5. Juli 2010 07:20 MESZ
+de parse back 300000000
+de currency: 1.234.567,89 €
+spell out: one thousand two hundred and thirty-four
+calendar 2008-02-28 +2d +11M = 2009-02-01 weekday 7
+attributed run 6-5 plain run 0-6
+bitvector count 6 first 3 last 14
+stream write 11 read 11 'stream data' status 2
+timer fired 3
+  note cfq2.note
+  info b
+local notes 1
+bag count x 3 total 6, set 3

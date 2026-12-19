@@ -1,0 +1,45 @@
+defaults sync 1 read v1 7 removed 1
+registered default reg
+mkdir 1 write 1 read 'héllo' copy 1 move 1 size 6 subpaths (
+    a,
+    "a/b",
+    "a/b/d.txt",
+    "a/f.txt"
+)
+setAttributes posix 1 -> 600 symlink 1 dest ok 1 displayName Applications
+NSTask status 0 out 'task out
+'
+NSXMLDocument 2 nodes, second 'two & three', attr 1 xml '<?xml version="1.0"?><r a="1"><i>one</i><i>two &amp; three</i></r>'
+keyed archive Ann 30, s
+NSArchiver old archiver
+plist has date 1
+RTF round trip text same 1, bold run font Helvetica-Bold
+HTML import 'a b' bold 1
+scanner 12 350 bob
+fr percent 26 %
+date 2009-02-13T23:31:30+0000
+parsed 0
+predicate (
+    Amy,
+    Bob
+)
+sorted (
+    Amy,
+    Bob,
+    Zed
+)
+kvc avg 30
+kvc max 40
+  kvo age 20 -> 21
+  kvo age 21 -> 22
+kvo count 2
+url host example.com port 8080 path '/a/b c.html' query q=1&r=2 fragment frag user user
+relative http://user:pw@example.com:8080/x/y.png
+fileURL file://localhost/tmp/a%20b
+escape a%20b&c/%C3%A9
+encodings macroman 11 sjis 14 utf16 24 decomposed 13
+capitalized Hello World
+  distributed io.github.behistun.cocoaq object me
+distributed received 1
+image png ok 8x8 pixel r1.00 g0.00 b0.00
+hsb->rgb 0.00 1.00 1.00

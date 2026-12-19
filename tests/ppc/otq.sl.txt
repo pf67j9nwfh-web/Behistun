@@ -1,0 +1,17 @@
+InitOpenTransport 0
+StringToHost 0 0a010203 back 10.1.2.3
+OpenInternetServices 0 1
+StringToAddress localhost 0 first 7f000001
+StringToAddress literal 0 first 7f000001
+StringToAddress unknown failed 1
+OpenEndpoint tcp 0 1 servtype 2
+Bind 0 state 2
+Connect 0 state 5
+Snd 5
+Rcv 10 'got[hello]'
+Rcv at end -3158 look 128
+RcvOrderlyDisconnect 0
+SndOrderlyDisconnect 0 state 2
+OpenEndpoint udp 0 1
+udp Bind 0 port some 1
+udp SndUData 0 RcvUData 0 len 5 'dgram' from self 1

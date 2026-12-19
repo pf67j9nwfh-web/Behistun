@@ -1,0 +1,5 @@
+book open
+people list yes groups list yes
+search ran yes
+vcard ok N yes EMAIL yes
+unsaved changes 0

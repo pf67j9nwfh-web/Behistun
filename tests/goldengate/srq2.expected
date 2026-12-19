@@ -1,0 +1,44 @@
+open system 0
+rejected word refcon set
+== srq2-open.aiff by callback: recognizer 0
+model items 4
+audio URL 0
+set language model 0
+start listening 0
+done 1, beginning notified
+result status 0
+text 'open the file'
+  lmob '<commands>' refcon 0
+    phra 'open the file' refcon 1
+      word 'open' refcon 0
+      word 'the' refcon 0
+      word 'file' refcon 0
+== srq2-volume.aiff by Apple Event: recognizer 0
+model items 4
+audio URL 0
+set language model 0
+start listening 0
+done 1
+result status 0
+text 'set the volume to two'
+  lmob '<commands>' refcon 0
+    path 'set the volume to two' refcon 4
+      phra 'set the volume to' refcon 0
+        word 'set' refcon 0
+        word 'the' refcon 0
+        word 'volume' refcon 0
+        word 'to' refcon 0
+      lmob '<number>' refcon 0
+        phra 'two' refcon 12
+          word 'two' refcon 0
+== srq2-banana.aiff by callback: recognizer 0
+model items 4
+audio URL 0
+set language model 0
+start listening 0
+done 1, beginning notified
+result status 0
+text '???'
+  lmob '<commands>' refcon 0
+    word '???' refcon 99
+close 0

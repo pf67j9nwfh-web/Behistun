@@ -1,0 +1,12 @@
+nodesForXPath //i            3 first 'one'
+nodesForXPath /r/i           2 first 'one'
+nodesForXPath /r/i[2]        1 first 'two & three'
+nodesForXPath //i[@n='3']    1 first 'four'
+nodesForXPath count(//i)     0
+nodesForXPath r/g/i          1 first 'four'
+nodesForXPath *              1 first 'onetwo & threefour'
+nodesForXPath //i/text()     3 first 'one'
+nodesForXPath //@n           3 first '1'
+element-relative 'i' 2
+xquery 3 
+NSXMLParser parse 1 starts 5 chars 18

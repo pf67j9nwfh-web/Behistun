@@ -1,0 +1,12 @@
+layout: list.object 6; dict.object 6 theDict 10; count.count 10; nth.index 10 child 14 info 18; reg.events 10 proc 14 opts 18; type.type 10 prop 14
+ICAGetDeviceList 0, header err 0, object yes
+property dictionary 0, header err 0, got
+  1 keys
+  devices: array of 0
+child count 0, header err 0, count 0
+first child -9907, header err -9907, child no
+register (10.5 API) 0, header err 0
+register (old API) 0, header err 0
+property by type -9906, header err -9906, property no
+async ICAGetDeviceList 0, completed at once 0
+async completion 0, err 0, object no

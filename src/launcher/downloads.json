@@ -1,0 +1,35 @@
+{
+  "_comment": "Apple's packages that Behistun Setup can download (Apple's own servers; Apple software is never part of Behistun). Each is checked against its size. Groups: java (PowerPC Java), slupdates (Snow Leopard 10.6.8, for an install disc; import/dvd/updates.tsv lists the same files). Folders are below ~/Behistun Downloads.",
+  "java": { "folder": "PowerPC Java", "title": "The most recent PowerPC Java updates for Mac OS X 10.4 Tiger", "files": [
+    { "name": "JavaForMacOSX10.5Update10.pkg", "size": 126389229, "url": "http://swcdn.apple.com/content/downloads/53/38/041-85057-A_3GW9PC09JW/pv86xntmxno6sqpfg22l8jjot6ija2x7gr/JavaForMacOSX10.5Update10.pkg" },
+    { "name": "Java131and142Release2.tar", "size": 47513600, "url": "http://swcdn.apple.com/content/downloads/46/63/061-2071/3bW2nCmk6h4ckp5WstM2Qbw5pZKW56j7hG/Java131and142Release2.tar" },
+    { "name": "JavaForMacOSX10.4Release9.tar", "size": 85032960, "url": "http://swcdn.apple.com/content/downloads/37/29/061-6615/Nqfgpx7f9T3Gs26LhBkcvHPNfNzcxKHK9w/JavaForMacOSX10.4Release9.tar" } ] },
+  "slupdates": { "folder": "Snow Leopard 10.6.8 Updates", "title": "Snow Leopard 10.6.8 updates", "files": [
+    { "name": "MacOSXUpdCombo10.6.8.Part0.pkg", "size": 15181012, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part0.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part1.pkg", "size": 43087965, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part1.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part2.pkg", "size": 12227187, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part2.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part3.pkg", "size": 84741548, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part3.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part4.pkg", "size": 54631334, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part4.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part5.pkg", "size": 85204709, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part5.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part6.pkg", "size": 22449437, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part6.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part7.pkg", "size": 24907192, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part7.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part8.pkg", "size": 951749, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part8.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part9.pkg", "size": 710565, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part9.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part10.pkg", "size": 58699896, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part10.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part11.pkg", "size": 201182363, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part11.pkg" },
+    { "name": "MacOSXUpdCombo10.6.8.Part12.pkg", "size": 124457468, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part12.pkg" },
+    { "name": "SUBaseSystemCombo10.6.8.pkg", "size": 337054834, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/SUBaseSystemCombo10.6.8.pkg" },
+    { "name": "X11ForCombo10.6.8.pkg", "size": 24623095, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/X11ForCombo10.6.8.pkg" },
+    { "name": "QuickTimePlayer7ForCombo10.6.8.pkg", "size": 1493238, "url": "http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/QuickTimePlayer7ForCombo10.6.8.pkg" },
+    { "name": "MacOSXUpd10.6.8Supp.pkg", "size": 10477018, "url": "http://swcdn.apple.com/content/downloads/41/37/041-87964-A_K41KSMBMV5/x4ivczmm3jifqsgo7lokl8ohejfavop537/MacOSXUpd10.6.8Supp.pkg" },
+    { "name": "SecUpd2013-004.pkg", "size": 348940892, "url": "http://swcdn.apple.com/content/downloads/59/44/041-91751-A_6E8UPFATJA/pzuccll6v4vpgcdddnpjn9jq5mhkcvt6j6/SecUpd2013-004.pkg" },
+    { "name": "Safari5.1.10SnowLeopard.pkg", "size": 50376463, "url": "http://swcdn.apple.com/content/downloads/51/12/041-92704-A_RWSKU2GQP1/trpie0tx0ehtp9sqkai8qus5pr8gg3fofj/Safari5.1.10SnowLeopard.pkg" },
+    { "name": "JavaForMacOSX10.6.pkg", "size": 72179502, "url": "http://swcdn.apple.com/content/downloads/22/51/041-90789-A_MN0WY0B55D/neomuall16qnv716zkql9875ttsc7f0ejk/JavaForMacOSX10.6.pkg" },
+    { "name": "JavaSecurity.pkg", "size": 504938, "url": "http://swcdn.apple.com/content/downloads/22/51/041-90789-A_MN0WY0B55D/neomuall16qnv716zkql9875ttsc7f0ejk/JavaSecurity.pkg" },
+    { "name": "MacAppStoreUpdateNB.pkg", "size": 3372458, "url": "http://swcdn.apple.com/content/downloads/19/42/041-88414-A_NDYPBI6VJ6/zwx67h93ppwrfuxrshb7rsgrcbbafao61d/MacAppStoreUpdateNB.pkg" },
+    { "name": "MacAppStoreUpdate.pkg", "size": 79267, "url": "http://swcdn.apple.com/content/downloads/19/42/041-88414-A_NDYPBI6VJ6/zwx67h93ppwrfuxrshb7rsgrcbbafao61d/MacAppStoreUpdate.pkg" } ] },
+  "links": {
+    "slArchive": "https://archive.org/details/691-6634-A2ZMac_OS_Snow_Leopard._Install_DVD._v10.6.3_DVD_DL",
+    "leopardArchive": "https://archive.org/details/691-6232-A2ZMac_OS_X_Leopard_v10.5.4._Install_DVD_DVD_DL"
+  }
+}

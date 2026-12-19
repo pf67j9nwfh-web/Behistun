@@ -1,0 +1,4 @@
+# ppcx answers CSIdentity's DirectoryService queries from this Mac's Open Directory (dsapi.c): the identity
+# query and the admin group are found, as on native 10.6 (i386); under Rosetta DirectoryService refused (sl.txt).
+^identity query 
+^admin group found 

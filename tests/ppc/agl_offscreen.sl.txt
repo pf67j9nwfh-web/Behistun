@@ -1,0 +1,9 @@
+choose pixel format       a format (error 0)
+create context            a context (error 0)
+set off screen            1 (error 0)
+set current               1
+row 0, x 0                   ff 00 00 ff
+row 0, x 39                  ff ff ff ff
+row 19, x 0                  ff 00 00 ff
+row 19, x 39                 ff ff ff ff
+done

@@ -1,0 +1,6 @@
+gl error                       0
+rectangle, left (8, 16)        20 40 c0 ff
+rectangle, right (56, 16)      c0 40 20 ff
+2d, left (8, 48)               20 40 c0 ff
+2d, right (56, 48)             c0 40 20 ff
+done

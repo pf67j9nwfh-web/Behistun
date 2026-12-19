@@ -1,0 +1,10 @@
+drawn c0a5b0a1
+display colorspace yes model 1
+png count 1 96x64 depth 8 pixels c0a5b0a1
+tiff count 1 96x64 depth 8 pixels c0a5b0a1
+jpeg count 1 96x64 depth 8 pixels 3d133134 bytes 2648 crc 39699906
+gif count 1 96x64 depth 8 pixels 1ce075d4 bytes 3207 crc 5aa9e573
+bmp count 1 96x64 depth 8 pixels c0a5b0a1 bytes 24630 crc 6006f2e2
+gray half 1f9004aa copyWithColorSpace NULL
+pdf pages 2 box 612x792 header %PDF-
+pdf render 5ca11775

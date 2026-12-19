@@ -1,0 +1,3 @@
+# Snow Leopard's ICAGetDeviceList with a completion routine: the completion did not come within 5 s (the extension answers
+# through the app's Apple event handling); ppcx calls it before the call returns.
+^async 

@@ -1,0 +1,12 @@
+system   fonts         0 /System/Library/Fonts
+system   appsupport  -43 
+system   prefs       -43 
+local    fonts         0 /Library/Fonts
+local    appsupport    0 /Library/Application Support
+local    prefs         0 /Library/Preferences
+network  fonts       -43 
+network  appsupport  -43 
+network  prefs       -43 
+user     fonts         0 /Users/JR/Library/Fonts
+user     appsupport    0 /Users/JR/Library/Application Support
+user     prefs         0 /Users/JR/Library/Preferences

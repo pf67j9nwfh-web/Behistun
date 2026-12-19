@@ -1,0 +1,9 @@
+stream opened 1 done 1 status line 1 body 1
+request one 10 bytes status 200
+cookies stored 1 name sid value abc123
+request two 'second' cookie sent 'sid=abc123'
+cookies after delete 0
+URL cache hit 0 data 0 usage some 0
+URL cache after remove 0
+download done 1 content 'download me'
+CFHost resolve 1 resolved 1 has 127.0.0.1 1

@@ -1,0 +1,7 @@
+readdir: 63 61 66 65 cc 81 20 41 cc 88
+stat by NFD: 0
+stat by NFC: 0
+getattrlist name: 63 61 66 65 cc 81 20 41 cc 88
+FSGetCatalogInfo name: 8 units: 0063 0061 0066 0065 0301 0020 0041 0308
+FSRefMakePath: 2f 70 72 69 76 61 74 65 2f 74 6d 70 2f 6e 66 64 71 2e 64 2f 63 61 66 c3 a9 20 c3 84
+CFURL last component length 6

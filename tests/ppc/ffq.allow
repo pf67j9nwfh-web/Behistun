@@ -1,0 +1,5 @@
+# user-domain folders that need not exist (kDontCreateFolder): ~/Applications, ~/Library/Internet Plug-Ins
+^applications/user
+^plugins/user
+# environment: the user may have no ~/Library/PreferencePanes
+^sysprefs/user

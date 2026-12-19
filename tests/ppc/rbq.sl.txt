@@ -1,0 +1,16 @@
+version 1.8.7 platform ppc false big true
+bignum 1267650600228229401496703205376 14285714285714285714 -4 2 2147483648
+float 0.3 1.4142135623731 Infinity 2.68 10000000000000000
+string Hello World abd 003.1|ab  |ff
+regexp [["a", "b", "com"], ["c", "d", "org"]] bye bye
+hash [["a", 1], ["b", 2]] array [3, 2, 1] 55
+zlib 45 crc 1058772810 inflate true
+digest 53f08ffd47142309c989c4c7291ee4be 1e3bf0b1fef2ec3e
+marshal true yaml true
+threads 4000 [0, 1, 2, 3]
+popen from child
+fork pipe child wrote
+child status 4
+rubycocoa ["a", "b", "c"] ABC
+subclass 55 true
+nsarray 3 Apple true

@@ -1,0 +1,17 @@
+choose pixel format       0 (a format)
+create context            0
+set off screen            0
+get off screen            0 64x32 rowbytes 256 same buffer 1
+set current               0
+gl error                  0
+buffer row 0, x 0            ff 00 00 ff
+buffer row 0, x 63           ff ff 00 00
+buffer row 31, x 0           ff 00 ff 00
+buffer row 31, x 63          ff 00 ff 00
+readpixels y 0, x 0          00 ff 00 ff
+readpixels y 0, x 63         00 ff 00 ff
+readpixels y 31, x 0         00 00 ff ff
+readpixels y 31, x 63        ff 00 00 ff
+flush drawable            0
+second frame row 0, x 0      ff ff ff 00
+done

@@ -1,0 +1,19 @@
+C                set ok point '.' sep '' currency '' printf 1234.50 strtod("2,5") 2 date 'Friday 13 February 2009' codeset US-ASCII yes '^[yY]'
+en_US.UTF-8      set ok point '.' sep ',' currency '$' printf 1234.50 strtod("2,5") 2 date 'Friday 13 February 2009' codeset UTF-8 yes '^[yYsS].*'
+de_DE.UTF-8      set ok point ',' sep '' currency 'Eu' printf 1234,50 strtod("2,5") 2,5 date 'Freitag 13 Februar 2009' codeset UTF-8 yes '^[jJyY].*'
+fr_FR.ISO8859-1  set ok point ',' sep '' currency 'Eu' printf 1234,50 strtod("2,5") 2,5 date 'Vendredi 13 février 2009' codeset ISO8859-1 yes '^[oOyY].*'
+ja_JP.UTF-8      set ok point '.' sep ',' currency 'Â¥' printf 1234.50 strtod("2,5") 2 date 'é‡‘æ›œæ—¥ 13 2æœˆ 2009' codeset UTF-8 yes '^[yYï½™ï¼¹ã¯ãƒ].*'
+ru_RU.KOI8-R     set ok point ',' sep ' ' currency 'ÒÕÂ.' printf 1234,50 strtod("2,5") 2,5 date 'ÐÑÔÎÉÃÁ 13 ÆÅ×ÒÁÌÑ 2009' codeset KOI8-R yes '^[ÄäyY].*'
+sv_SE.UTF-8      set ok point ',' sep ' ' currency 'kr' printf 1234,50 strtod("2,5") 2,5 date 'Fredag 13 Februari 2009' codeset UTF-8 yes '^[jJyY].*'
+pt_BR.UTF-8      set ok point ',' sep '.' currency 'R$' printf 1234,50 strtod("2,5") 2,5 date 'Sexta Feira 13 Fevereiro 2009' codeset UTF-8 yes '^[sSyY].*'
+de collation: Apfel Ofen Zebra apfel Ã–l ÃŸe Ã¤pfel
+strxfrm len 44
+mbstowcs 8: 006e 0061 00ef 0076 0065 0020 65e5 672c
+towupper 00cf 03a3 iswalpha 0 wcwidth 2 1
+wcstombs 13 'naÃ¯ve æ—¥æœ¬'
+newlocale 1 strtod_l 3.25 printf_l 1,500 strftime_l 'Ven fÃ©v'
+iconv ISO-8859-1->UTF-8 left 0 out 63 61 66 c3 a9
+iconv UTF-8->MACINTOSH left 0 out 63 61 66 8e
+iconv UTF-8->SHIFT_JIS left 0 out 93 fa 96 7b
+iconv UTF-8->UTF-16BE left 0 out 00 41 00 e9
+iconv WINDOWS-1251->UTF-8 left 0 out d0 9f d1 80 d0 b8

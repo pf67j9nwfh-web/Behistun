@@ -1,0 +1,9 @@
+layout com.apple.keylayout.US: 4980 bytes
+opt-u down code 32 mods 08 action 0: err 0, state 00000000 -> 00000004, 0 char(s)
+u down     code 32 mods 00 action 0: err 0, state 00000004 -> 00040000, 1 char(s) 00fc
+y down     code 16 mods 00 action 0: err 0, state 00040000 -> 00000000, 1 char(s) 0079
+opt-e down code 14 mods 08 action 0: err 0, state 00000000 -> 00000001, 0 char(s)
+e down     code 14 mods 00 action 0: err 0, state 00000001 -> 00010000, 1 char(s) 00e9
+z down     code  6 mods 00 action 0: err 0, state 00010000 -> 00000000, 1 char(s) 007a
+opt-e down code 14 mods 08 action 0: err 0, state 00000000 -> 00000001, 0 char(s)
+z down     code  6 mods 00 action 0: err 0, state 00000001 -> 00000000, 2 char(s) 00b4 007a

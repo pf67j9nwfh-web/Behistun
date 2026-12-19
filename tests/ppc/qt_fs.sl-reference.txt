@@ -1,0 +1,10 @@
+Snow Leopard 10.6 (Rosetta): ./qt_fs Aspyr.mov 10 [visible] - CGDisplayCapture + CGLSetFullScreen
+(cleared green), the movie into a 640x480 window's port. Hidden and visible alike: the screen stays
+green, the movie is not seen (the window is under the full-screen picture).
+window 0x21c700 visible 1
+capture 0
+choose 0
+create 0
+full screen 0
+movie 0
+done

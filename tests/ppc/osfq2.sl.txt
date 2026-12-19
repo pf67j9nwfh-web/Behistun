@@ -1,0 +1,10 @@
+OSAKit: compiled 1, result 42 3, language AppleScript
+JavaScriptCore: 1-2-3 42 {"k":[1,"x"]}
+JavaScriptCore: exception on null.x yes
+LatentSemanticMapping: built 1, categories 2, "pear apple plum" -> fruit
+Tcl: ok, a-b-c 42 TCL, version 8.5
+ServiceManagement: user jobs some
+ServiceManagement: first job has a label 1, looked up by it 1, same label 1, has a program 1
+ServiceManagement: unknown job NULL
+PCSC: establish no service
+done

@@ -1,0 +1,3 @@
+# this Mac's voices give no phonemes (-50 from every one, as under Rosetta); speech.c passes the result on
+^TextToPhonemes err
+^phonemes some

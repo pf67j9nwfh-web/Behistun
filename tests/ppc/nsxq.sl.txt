@@ -1,0 +1,20 @@
+xml parsed 1, root lib, books 3
+xpath: Beta Gamma
+xquery: Gamma Alpha (error none)
+xslt: Beta=7;Alpha=12.5;Gamma=20; (error none)
+output: <?xml version="1.0" encoding="UTF-8"?><lib><book id="1" year="1999"><t>Alpha</t><p>12.5</p></book><book id="2" year="2005"><t>Beta</t><p>7</p></book><book id="3" year="2010"><t>Gamma</t><p>20</p></book><note>a &lt; b &amp; c</note></lib>
+rtf string: Plain Bold Italic é end. (length 24)
+rtf bold run: 6+4, traits bold 1
+rtf italic: traits italic 1, size 12
+rtf round trip equal text 1
+html text: Hello|bold|and|a|link.||•|one||•|two|
+html link: http://example.com/x, run 6
+predicate: apple,cherry,avocado
+expression: 52
+predicate format: age > 30 AND name IN {"a", "b"}
+scanner: 42 'apples' 3.75 31
+spell out: one thousand two hundred and thirty-four
+currency: ($1,234.50)
+percent: 26%
+plist: binary 84 bytes, round trip equal 1, xml 355 bytes
+done

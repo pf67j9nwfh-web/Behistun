@@ -1,0 +1,11 @@
+MDItemCreate ok
+content type public.plain-text
+fs name mdq-probe.txt
+type tree some
+attribute names some
+folder type public.folder
+apps query: run 1 results some
+apps query: first has a path 1
+name query: run 1 results some
+name query: first has a path 1
+schema name none

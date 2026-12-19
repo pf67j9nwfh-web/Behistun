@@ -1,0 +1,4 @@
+current a keylayout layout yes ascii yes sources some
+layout data yes key 0 -> a
+reselect current 0
+unchanged 1

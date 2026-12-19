@@ -1,0 +1,9 @@
+sample.wav: AudioFileOpenURL 0, 2 ch 44100 Hz, packets some
+sample.wav: AudioFileOpen 0
+sample.wav: ExtAudioFileOpenURL 0, frames about 22050, read 0 n 4096, peak 0.24
+sample.flac: AudioFileOpenURL 1954115647
+sample.flac: AudioFileOpen 1954115647
+sample.flac: ExtAudioFileOpenURL 1954115647
+sample-opus.caf: AudioFileOpenURL 0, 2 ch 48000 Hz, packets some
+sample-opus.caf: AudioFileOpen 0
+sample-opus.caf: ExtAudioFileOpenURL 0, frames about 22050, read 0 n 1, peak 0.00

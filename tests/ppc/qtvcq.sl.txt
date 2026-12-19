@@ -1,0 +1,6 @@
+movie 160x120, 1800 ticks of 600
+QTPixelBufferContextCreate 0
+pixel buffers: done 1, images 20 or more, distinct frames 20 or more
+CGL context ok
+QTOpenGLTextureContextCreate 0
+OpenGL textures: done 1, images 20 or more

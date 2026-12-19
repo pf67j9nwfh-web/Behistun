@@ -1,0 +1,10 @@
+CalendarStore: store yes, calendars answered
+CalendarStore: events query answered
+Kerberos: init_context 0
+Kerberos: default realm none (error)
+OpenDirectory: session yes, local node yes, my record found, uid matches
+Collaboration: me found, posix uid matches, full name set
+Collaboration: staff found, I am a member 1
+ScreenSaver: defaults yes, value back 42
+SecurityInterface: SFCertificatePanel made
+done

@@ -1,0 +1,24 @@
+  in handler: USR1 blocked 1 USR2 blocked 1
+  in handler: USR1 blocked 1 USR2 blocked 1
+nested depth without NODEFER 1 calls 3
+nested depth with NODEFER 3 calls 3
+RESETHAND hits 1 handler now default 0
+pending USR1 1 hits 0
+sigsuspend -1 errno 4 hits 1 (signals coalesce)
+sigwait 0 sig USR1 hits 1
+pthread_kill: handler ran on target 1
+pthread_kill self: on main 1
+ITIMER_REAL 5 ticks, interval 20000
+ITIMER_VIRTUAL 3 ticks
+alarm remaining 1
+write to closed pipe -1 errno 32 SIGPIPE 1
+ignored: -1 errno 32
+child SEGV: signaled 1 sig 10
+child TERM: signaled 1 sig 15
+child STOP: stopped 1 sig 17
+child KILL: sig 9
+child abort: sig 6
+SIGCHLD 1 waitpid ok 0 errno 60 exit 0
+SA_RESTART SIGCHLD 1 waitpid ok 1 exit 4
+child raise BUS: signaled 1 sig 10
+done

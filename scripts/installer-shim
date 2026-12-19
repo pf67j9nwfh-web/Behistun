@@ -1,0 +1,328 @@
+#!/bin/bash
+# Behistun: /usr/sbin/installer as started by a PowerPC program (the CS2 installer runs
+# "installer -pkg X -target /" for each package).
+#
+# macOS's installd runs a package's preflight/postflight/InstallationCheck/VolumeCheck scripts
+# itself, outside Behistun, and those scripts call PowerPC helper tools (Adobe's invokeSelfHeal,
+# MakeAnAlias, HFSTest...): "Bad CPU type in executable", and the package fails.
+# So hand installer a shadow copy of the package: everything is a symlink to the original
+# except the scripts, which become small wrappers that run the original script with Behistun's
+# own bash and libppcexec.dylib (PowerPC tools then run through Behistun, as Rosetta did on 10.6).
+# OAH_NO_PKGSHIM=1: run installer unchanged.
+ROOT="${OAH_BEHISTUN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+export OAH_IN_PKGSHIM=1    # libppcexec.dylib: our own /usr/sbin/installer call is not redirected here again
+[ -n "$OAH_NO_PKGSHIM" ] && exec /usr/sbin/installer "$@"
+[ -x "$ROOT/native/bash" ] && [ -f "$ROOT/native/libppcexec.dylib" ] || exec /usr/sbin/installer "$@"
+
+TMPD="/tmp/behistun-pkg.$$"
+shadow() {   # shadow <pkg>  -> prints the shadow path (or the original when nothing to wrap)
+    local src="${1%/}" base dst f b wrapped=0 first
+    [ -d "$src/Contents" ] || { echo "$src"; return; }
+    base=$(basename "$src"); dst="$TMPD/$base"
+    mkdir -p "$dst/Contents/Resources" || { echo "$src"; return; }
+    for f in "$src"/Contents/* "$src"/Contents/.[!.]*; do
+        [ -e "$f" ] || continue
+        b=$(basename "$f"); [ "$b" = Resources ] && continue
+        ln -s "$f" "$dst/Contents/$b"
+    done
+    for f in "$src"/Contents/Resources/* "$src"/Contents/Resources/.[!.]*; do
+        [ -e "$f" ] || continue
+        b=$(basename "$f")
+        case "$b" in
+        RefreshFinderWindows.scpt) wrapped=1; continue;;   # (osascript as root telling Finder to update windows loops password prompts on modern macOS)
+        preflight|postflight|preinstall|postinstall|preupgrade|postupgrade|InstallationCheck|VolumeCheck)
+            first=$(head -c 64 "$f" | head -1)
+            case "$first" in
+            "#!/bin/sh"*|"#!/bin/bash"*)
+                sh=sh; case "$first" in "#!/bin/bash"*) sh=bash;; esac
+                cat > "$dst/Contents/Resources/$b" <<EOF
+#!/bin/sh
+# Behistun wrapper (installer-shim): run the package's own script so that it can use PowerPC tools
+export OAH_BEHISTUN_ROOT="$ROOT"
+export DYLD_INSERT_LIBRARIES="$ROOT/native/libppcexec.dylib"
+exec -a $sh "$ROOT/native/bash" "$f" "\$@"
+EOF
+                chmod 755 "$dst/Contents/Resources/$b"; wrapped=1; continue;;
+            esac;;
+        esac
+        ln -s "$f" "$dst/Contents/Resources/$b"
+    done
+    if [ $wrapped = 1 ]; then echo "$dst"; else rm -rf "$dst"; echo "$src"; fi
+}
+
+# ---- bundle packages, installed here ----
+# macOS 27's installer refuses every bundle-style (.pkg folder) package: "This package is
+# incompatible with this version of macOS" - the CS2 installer then reported each one as
+# installed and nothing was. Such a package is installed here as 10.4's Installer did: its
+# InstallationCheck/VolumeCheck (run, logged, not enforced: the PowerPC installer made its own
+# checks), preflight, preinstall/preupgrade, the payload (Archive.pax.gz) expanded at the
+# package's default location on the target, postinstall/postupgrade, postflight, and a receipt in
+# /Library/Receipts. Scripts get 10.4's arguments (package path, destination, target volume, "/")
+# and run with Behistun's bash and libppcexec.dylib (their PowerPC tools through Behistun); their
+# output goes to the log, and stdout carries installer's -verboseR lines for the caller.
+# OAH_PKG_EMULATE=0: always hand bundles to installer; 1: always install them here.
+bundle_rejected() {   # bundle_rejected <pkg>: 0 when /usr/sbin/installer will not take it
+    case "${OAH_PKG_EMULATE:-auto}" in 0) return 1;; 1) return 0;; esac
+    /usr/sbin/installer -pkginfo -pkg "$1" 2>&1 | grep -q "incompatible with this version"
+}
+run_pkg_script() {    # run_pkg_script <pkg> <name> <dest> <target>: the script's status (0 if none)
+    local f="$1/Contents/Resources/$2" first sh rc
+    if [ ! -f "$f" ]; then   # 10.1-10.2 names: <package>.pre_install, .post_upgrade ...
+        case "$2" in preinstall) f=pre_install;; postinstall) f=post_install;; preupgrade) f=pre_upgrade;;
+                     postupgrade) f=post_upgrade;; *) return 0;; esac
+        f="$1/Contents/Resources/$(basename "$1" .pkg).$f"
+        [ -f "$f" ] || return 0
+    fi
+    first=$(head -c 64 "$f" | head -1)
+    echo "[installer-shim] running $2" >&2
+    case "$first" in
+    "#!/bin/sh"*|"#!/bin/bash"*)
+        sh=sh; case "$first" in "#!/bin/bash"*) sh=bash;; esac
+        # OAH_IN_PKGSHIM unset: a script's own "installer -pkg" (Adobe's supplemental packages,
+        # LocalizedContent.pkg ...) comes back here through libppcexec.dylib
+        ( cd "$1/Contents/Resources" 2>/dev/null; unset OAH_IN_PKGSHIM
+          DYLD_INSERT_LIBRARIES="$ROOT/native/libppcexec.dylib" OAH_BEHISTUN_ROOT="$ROOT" SCRIPT_NAME="$2" \
+              exec -a $sh "$ROOT/native/bash" "$f" "$1" "$3" "$4" "/" ) 1>&2
+        rc=$?;;
+    "#!"*)
+        # other scripts (perl ...) through their interpreter: a script on a downloaded (quarantined) disc
+        # image run itself is stopped by macOS's security policy at exec ("Killed: 9", 137 - iWork '09's
+        # InstallationCheck and preflight), while the interpreter reading it is not
+        local prog arg
+        read -r prog arg <<< "${first#\#!}"
+        ( cd "$1/Contents/Resources" 2>/dev/null; unset OAH_IN_PKGSHIM
+          SCRIPT_NAME="$2" exec "$prog" ${arg:+"$arg"} "$f" "$1" "$3" "$4" "/" ) 1>&2
+        rc=$?;;
+    *)  ( cd "$1/Contents/Resources" 2>/dev/null; unset OAH_IN_PKGSHIM; SCRIPT_NAME="$2" exec "$f" "$1" "$3" "$4" "/" ) 1>&2
+        rc=$?;;
+    esac
+    echo "[installer-shim] $2 -> $rc" >&2
+    return $rc
+}
+vers_gt() {           # vers_gt A B: 0 when version A is later than B (numeric parts, "2.5.5" > "1.0.10")
+    awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, /[^0-9]+/); nb = split(b, y, /[^0-9]+/); n = na > nb ? na : nb;
+        for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 } exit 1 }'
+}
+bundle_version() {    # bundle_version <Info.plist>
+    local v
+    v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1" 2>/dev/null)
+    [ -n "$v" ] || v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$1" 2>/dev/null)
+    echo "$v"
+}
+# A package's bundle for Behistun's 10.6 tree that is older than the one there is left out:
+# iLife '09's iLifeMediaBrowser 1.0.10 replaced 10.6.8's 2.5.5 (the 10.4/10.5 Installer would have
+# kept the newer one), and iPhoto '09 then stopped at launch (dyld: Symbol not found:
+# _ILiPhotoShowTrashAlbumAttributeKey). no_downgrade <archive listing> <dest> <arch>: pax -s rules
+# that skip such bundles, one per line. OAH_PKG_DOWNGRADE=1 installs them anyway.
+no_downgrade() {
+    local list="$1" dest="$2" arch="$3" n t root pl old new tmp
+    [ -n "$OAH_PKG_DOWNGRADE" ] && return 0
+    tmp="$INSTALLER_TEMP/nd"; mkdir -p "$tmp"
+    grep -E '\.(framework|bundle|app|component|plugin|kext)/(Versions/[^/]+/Resources|Contents|Resources)/Info\.plist$' "$list" |
+    while IFS= read -r n; do
+        t="$dest/${n#./}"
+        if [ "$dest" = / ]; then case "$n" in ./System/*|./usr/*) case "$n" in ./usr/local/*) ;; *) t="$ROOT/${n#./}";; esac;; esac; fi
+        case "$t" in "$ROOT"/*) ;; *) continue;; esac          # only the 10.6 tree
+        [ -f "$t" ] || continue
+        root=$(printf '%s\n' "$n" | sed -E 's,^(.*\.(framework|bundle|app|component|plugin|kext))/.*$,\1,')
+        rm -rf "$tmp"/*
+        if [ "${arch%.gz}" != "$arch" ]; then ( cd "$tmp" && /usr/bin/gzip -dc "$arch" | /bin/pax -r "$n" ) 2>/dev/null
+        else ( cd "$tmp" && /bin/pax -r -f "$arch" "$n" ) 2>/dev/null; fi
+        pl="$tmp/${n#./}"; [ -f "$pl" ] || continue
+        new=$(bundle_version "$pl"); old=$(bundle_version "$t")
+        [ -n "$new" ] && [ -n "$old" ] || continue
+        # the copy there must run for a PowerPC program: Snow Leopard's ProKit, for one, has no
+        # ppc code, so an older package copy that has some is better than it
+        local exe dir
+        exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$t" 2>/dev/null)
+        dir=$(dirname "$t"); case "$dir" in */Resources) dir=$(dirname "$dir");; */Contents) dir="$dir/MacOS";; esac
+        if [ -n "$exe" ] && [ -f "$dir/$exe" ] && ! /usr/bin/file -b "$dir/$exe" 2>/dev/null | grep -q ppc; then continue; fi
+        if vers_gt "$old" "$new"; then
+            echo "[installer-shim] ${root#./} $new left out: $old is there" >&2
+            # skip the bundle (its name in the archive, with and without the leading ./)
+            printf '%s\n' "$root" | sed -E 's,^\./,,; s,[][\.*^$],\\&,g'
+        fi
+    done
+}
+# pkg_workcopy <pkg>: the package's scripts are run from a copy of its small files in $INSTALLER_TEMP,
+# its large ones (the payload) linked; prints the copy (or the package itself when it cannot be made).
+# - A package on a disc image downloaded with a browser: macOS mounts it "quarantine" and stops every
+#   script on it run directly ("<pkg>" Not Opened, then Killed: 9). run_pkg_script runs the package's
+#   own scripts through their interpreter, but those run others from the package themselves (iWork '09's
+#   preflight runs each file in preflight_actions: each one stopped with a dialog). Files written here
+#   carry no quarantine.
+# - Perl scripts of the 10.4/10.5 era read whole files with "$/ = \0", which perl 5.10 (10.6) took as
+#   undef and today's perl stops at ("Setting $/ to a reference to zero is forbidden": iWork '09's
+#   InstallationCheck, iLife Media Browser's repairLeopardLinks). In the copy it is "$/ = undef".
+# OAH_PKG_NOCOPY=1: the package as it is.
+pkg_workcopy() {
+    local pkg="$1" mp dst q=0 f
+    [ -n "$OAH_PKG_NOCOPY" ] && { echo "$pkg"; return; }
+    # (df -P: the mount point after the capacity; mount's own line says whether it is quarantined)
+    mp=$(/bin/df -P "$pkg" 2>/dev/null | tail -1 | sed -E 's,^.*[0-9]+%[[:space:]]+,,')
+    [ -n "$mp" ] && /sbin/mount | grep -F " on $mp (" | grep -q quarantine && q=1
+    dst="$INSTALLER_TEMP/pkg/$(basename "$pkg")"
+    mkdir -p "$dst" || { echo "$pkg"; return; }
+    ( cd "$pkg" && find . -type d -exec mkdir -p "$dst/{}" \; &&
+      find . \( -type f -o -type l \) -size +4096k -exec ln -s "$pkg/{}" "$dst/{}" \; &&
+      find . \( -type f -o -type l \) ! -size +4096k -exec cp -pPX "{}" "$dst/{}" \; ) 2>/dev/null ||
+        { rm -rf "$dst"; echo "$pkg"; return; }
+    /usr/bin/xattr -rd com.apple.quarantine "$dst" 2>/dev/null   # (cp -X: none copied; to be sure)
+    # osascript as root telling Finder to update windows triggers endless "Finder wants to make changes" prompts on modern macOS (Finder updates via FSEvents)
+    if [ -e "$dst/Contents/Resources/RefreshFinderWindows.scpt" ]; then
+        rm -f "$dst/Contents/Resources/RefreshFinderWindows.scpt"
+        echo "[installer-shim] skipped RefreshFinderWindows.scpt (Finder updates automatically)" >&2
+    fi
+    grep -rlI --include='*' -e '$/ = \\0' -e '$/=\\0' "$dst/Contents/Resources" 2>/dev/null | while IFS= read -r f; do
+        head -c 64 "$f" | head -1 | grep -q perl || continue
+        /usr/bin/sed -i '' -E 's,\$/[[:space:]]*=[[:space:]]*\\0[[:space:]]*;,$/ = undef;,g' "$f" &&
+            printf "[installer-shim] %s: \$/ = \\\\0 read as undef (as perl 5.10 did)\\n" "${f#$dst/Contents/Resources/}" >&2
+    done
+    [ $q = 1 ] && echo "[installer-shim] $(basename "$pkg") is on a quarantined disc image: its scripts run from a copy" >&2
+    echo "$dst"
+}
+emit_pct() {          # emit_pct <0..100>: 10.3/10.4 PowerPC installers (Adobe CS2) expect 0.0..1.0; Behistun Launcher expects 0..100
+    local p="$1"
+    if [ -n "$PPCX_SELF" ]; then
+        if [ "$p" -ge 100 ]; then printf 'installer:%%1.000000\n'
+        else printf 'installer:%%0.%02d0000\n' "$p"; fi
+    else
+        printf 'installer:%%%d.000000\n' "$p"
+    fi
+}
+bundle_install() {    # bundle_install <pkg> <target>
+    local pkg="${1%/}" target="${2:-/}" loc dest name receipt upgrade=0 arch rc orig
+    name=$(basename "$pkg")
+    loc=$(/usr/libexec/PlistBuddy -c "Print :IFPkgFlagDefaultLocation" "$pkg/Contents/Info.plist" 2>/dev/null)
+    [ -n "$loc" ] || loc=/
+    dest="${target%/}/${loc#/}"; dest="/${dest#/}"; [ "$dest" != / ] && dest="${dest%/}"
+    # Snow Leopard's own folders (/System, /usr but /usr/local) are Behistun's 10.6 tree to a
+    # PowerPC program: a package's parts there (iLife's codecs and frameworks) go to $ROOT, as
+    # 10.6's Installer would have put them on a 10.6 Mac; macOS 27 protects its own anyway.
+    case "$dest" in /System|/System/*|/usr|/usr/*) case "$dest" in /usr/local|/usr/local/*) ;; *) dest="$ROOT$dest";; esac;; esac
+    local paxs=()
+    [ "$dest" = / ] && paxs=(-s ',^\./usr/local/,./usr/local/,' -s ',^\./usr/local$,./usr/local,' \
+                             -s ",^\\./System/,$ROOT/System/," -s ",^\\./System\$,$ROOT/System," \
+                             -s ",^\\./usr/,$ROOT/usr/," -s ",^\\./usr\$,$ROOT/usr,")
+    receipt="${target%/}/Library/Receipts/$name"
+    [ -d "$receipt" ] && upgrade=1
+    export INSTALLER_TEMP=$(mktemp -d /tmp/behistun-inst.XXXXXX)
+    orig="$pkg"; pkg=$(pkg_workcopy "$pkg")
+    export PACKAGE_PATH="$pkg" RECEIPT_PATH="$pkg/Contents/Resources" COMMAND_LINE_INSTALL=1
+    echo "[installer-shim] $name: installed here (bundle package), at $dest" >&2
+    echo "installer: Package name is ${name%.pkg}"
+    echo "installer: Installing at base path $target"
+    echo "installer:PHASE:Preparing for installation..."; echo "installer:STATUS:Preparing for installation..."
+    emit_pct 5
+    run_pkg_script "$pkg" InstallationCheck "$dest" "$target"
+    run_pkg_script "$pkg" VolumeCheck "$dest" "$target"
+    run_pkg_script "$pkg" preflight "$dest" "$target"; rc=$?
+    if [ $rc = 0 ]; then
+        if [ $upgrade = 1 ]; then run_pkg_script "$pkg" preupgrade "$dest" "$target"; rc=$?
+        else run_pkg_script "$pkg" preinstall "$dest" "$target"; rc=$?; fi
+    fi
+    if [ $rc != 0 ]; then
+        echo "installer: The install failed (a script of the package stopped it: $rc)"; rm -rf "$INSTALLER_TEMP"; return 1
+    fi
+    emit_pct 15
+    echo "installer:PHASE:Writing files..."; echo "installer:STATUS:Writing files..."
+    arch="$pkg/Contents/Archive.pax.gz"; [ -f "$arch" ] || arch="$pkg/Contents/Archive.pax"
+    if [ -f "$arch" ]; then
+        mkdir -p "$dest"
+        local perr="$INSTALLER_TEMP/pax.err" keep="$INSTALLER_TEMP/dirs" n m u g
+        # Folders that exist already keep their owner and mode: pax -pe gave them the payload's
+        # (Illustrator CS2's help package unpacks at /tmp: /private/tmp lost its sticky bit and
+        # world write; "/Library/Application Support" became root:admin 775)
+        if [ "${arch%.gz}" != "$arch" ]; then /usr/bin/gzip -dc "$arch" | /bin/pax 2>/dev/null; else /bin/pax -f "$arch" 2>/dev/null; fi > "$INSTALLER_TEMP/list"
+        {   local skip
+            # (pax -s takes ed-style regular expressions: no ? or groups)
+            while IFS= read -r skip; do [ -n "$skip" ] && paxs=(-s ",^\\./$skip\$,," -s ",^\\./$skip/.*,," -s ",^$skip\$,," -s ",^$skip/.*,," "${paxs[@]}"); done < <(no_downgrade "$INSTALLER_TEMP/list" "$dest" "$arch")
+        }
+        local total i=0 pc lastpc=15; total=$(wc -l < "$INSTALLER_TEMP/list" | tr -d ' '); [ "$total" -gt 0 ] 2>/dev/null || total=1
+        cat "$INSTALLER_TEMP/list" |
+            while IFS= read -r n; do
+                i=$((i + 1)); pc=$((15 + 10 * i / total)); [ $pc != $lastpc ] && { lastpc=$pc; emit_pct "$pc" >&3; }   # (15-25%: the folders looked at)
+                local t="$dest/$n"
+                if [ "$dest" = / ]; then case "$n" in ./usr/local|./usr/local/*) ;; ./System|./System/*|./usr|./usr/*) t="$ROOT/${n#./}";; esac; fi
+                [ -d "$t" ] && [ ! -L "$t" ] && printf '%s\t%s\n' "$(stat -f '%Mp%Lp %u %g' "$t")" "$t"
+            done 3>&1 > "$keep"
+        # the payload; pax -v names each file as it is written (25-80%: the files written so far), its errors go to $perr
+        emit_pct 25
+        if [ "${arch%.gz}" != "$arch" ]; then ( cd "$dest" && /usr/bin/gzip -dc "$arch" | /bin/pax -r -v -pe "${paxs[@]}" 2>&1 1>/dev/null; echo "PAXRC ${PIPESTATUS[1]}" )
+        else ( cd "$dest" && /bin/pax -r -v -pe "${paxs[@]}" -f "$arch" 2>&1 1>/dev/null; echo "PAXRC $?" ); fi |
+            {   local l j=0 pc lastpc=25
+                while IFS= read -r l; do
+                    case "$l" in
+                    "PAXRC "*) echo "${l#PAXRC }" > "$INSTALLER_TEMP/paxrc";;
+                    pax:*) printf '%s\n' "$l" >> "$perr";;
+                    *) j=$((j + 1)); pc=$((25 + 55 * j / total)); [ $pc != $lastpc ] && { lastpc=$pc; emit_pct "$pc"; };;
+                    esac
+                done; }
+        rc=$(cat "$INSTALLER_TEMP/paxrc" 2>/dev/null); rc=${rc:-1}; touch "$perr"
+        # (pax's notes about folders macOS protects - below - in one line: they filled the Behistun
+        # Installation window's log with "Operation not permitted" and read as a failure)
+        {   local prot; prot=$(grep -c -E '^pax: (Unable to set file uid/gid of|Could not set permissions on|Access/modification time set failed on:) .* <Operation not permitted>$' "$perr")
+            grep -v -E '^pax: (Unable to set file uid/gid of|Could not set permissions on|Access/modification time set failed on:) .* <Operation not permitted>$' "$perr"
+            [ "${prot:-0}" -gt 0 ] && echo "[installer-shim] $prot owner/mode/date change(s) of folders macOS protects left as they are (normal)"; } >&2
+        emit_pct 80
+        {   local kt k=0 pc lastpc=80; kt=$(wc -l < "$keep" | tr -d ' '); [ "$kt" -gt 0 ] 2>/dev/null || kt=1
+            while IFS=$'\t' read -r m n; do
+                k=$((k + 1)); pc=$((80 + 5 * k / kt)); [ $pc != $lastpc ] && { lastpc=$pc; emit_pct "$pc"; }   # (80-85%: the existing folders' owners and modes back)
+                read -r m u g <<< "$m"
+                chown "$u:$g" "$n" 2>/dev/null; chmod "$m" "$n" 2>/dev/null
+            done < "$keep"; }
+        # owner, mode and dates of folders that macOS protects ("." = /Applications or "/",
+        # ./Library ...: Operation not permitted) - the files are written; not a failure, as with
+        # 10.4's Installer. Anything else (a file not created) is.
+        if [ $rc != 0 ] && ! grep -v -E '^pax: (Unable to set file uid/gid of|Could not set permissions on|Access/modification time set failed on:) .* <Operation not permitted>$' "$perr" | grep -q .; then rc=0; fi
+        echo "[installer-shim] payload into $dest -> $rc" >&2
+        if [ $rc != 0 ]; then echo "installer: The install failed (the payload could not be written: $rc)"; rm -rf "$INSTALLER_TEMP"; return 1; fi
+    fi
+    emit_pct 85
+    echo "installer:PHASE:Running package scripts..."; echo "installer:STATUS:Running package scripts..."
+    if [ $upgrade = 1 ]; then run_pkg_script "$pkg" postupgrade "$dest" "$target"
+    else run_pkg_script "$pkg" postinstall "$dest" "$target"; fi
+    run_pkg_script "$pkg" postflight "$dest" "$target"
+    # the receipt, as 10.4 left it (no payload)
+    mkdir -p "$receipt/Contents"
+    ( cd "$orig/Contents" && for f in Info.plist PkgInfo Archive.bom Resources; do [ -e "$f" ] && /usr/bin/ditto "$f" "$receipt/Contents/$f"; done ) 1>&2
+    find "$receipt/Contents/Resources" -name "*.pax*" -delete 2>/dev/null
+    emit_pct 100
+    echo "installer:PHASE:Finishing installation..."; echo "installer:STATUS:Finishing installation..."
+    echo "installer: The install was successful."
+    rm -rf "$INSTALLER_TEMP"
+    return 0
+}
+pkgarg=; tgtarg=/; next=
+for a in "$@"; do
+    case "$next" in pkg) pkgarg="$a";; tgt) tgtarg="$a";; esac; next=
+    case "$a" in -pkg|-package) next=pkg;; -target|-tgt) next=tgt;; esac
+done
+if [ -n "$pkgarg" ] && [ -d "$pkgarg/Contents" ] && bundle_rejected "$pkgarg"; then
+    bundle_install "$pkgarg" "$tgtarg"
+    exit $?
+fi
+
+args=(); next=
+for a in "$@"; do
+    if [ "$next" = pkg ]; then a=$(shadow "$a"); next=; fi
+    [ "$a" = "-pkg" -o "$a" = "-package" ] && next=pkg
+    args+=("$a")
+done
+echo "[installer-shim] /usr/sbin/installer ${args[*]}" >&2
+# macOS's installer -verboseR prints empty "installer:STATUS:" / "installer:PHASE:" lines, which
+# 10.4/10.5 did not. Adobe's parser (NSScanner, newline skipped as whitespace) then took the next
+# line - "installer:%42.0" - as the status text: the progress bar never moved and the status line
+# read "installer:%100.000000". Drop the empty lines, one line at a time.
+OAH_IN_PKGSHIM=1 /usr/sbin/installer "${args[@]}" | while IFS= read -r l; do
+    case "$l" in
+    "installer:STATUS:"|"installer:PHASE:"|"installer:STATUS: "|"installer:PHASE: ") ;;
+    # 10.4 put the step ("Writing files...") in STATUS lines, which Adobe shows under the bar;
+    # macOS only sends it as PHASE: send it as both.
+    "installer:PHASE:"*) printf '%s\ninstaller:STATUS:%s\n' "$l" "${l#installer:PHASE:}";;
+    *) printf '%s\n' "$l";;
+    esac
+done
+rc=${PIPESTATUS[0]}
+rm -rf "$TMPD"
+exit $rc

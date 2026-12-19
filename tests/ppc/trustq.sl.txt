@@ -1,0 +1,7 @@
+common name 'DigiCert Global Root CA'
+data length 947 same 1
+system anchors 0 many
+digicert root: create 0 evaluate 0 result 4 chain 1
+self-signed: create 0 evaluate 0 result 5 chain 1
+self-signed as its own anchor: create 0 anchors set 0 evaluate 0 result 4 chain 1
+digicert with another anchor: create 0 anchors set 0 evaluate 0 result 5 chain 1

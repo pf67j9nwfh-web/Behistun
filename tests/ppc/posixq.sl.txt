@@ -1,0 +1,27 @@
+mkdtemp ok
+poll empty 0 after write 1 revents 1 select 1 read 3
+poll after close 1 hup 1 read 0
+mmap shared->private sees '' msync 0 file 'shared' file@100 '(empty)'
+child wrote via MAP_SHARED: 'child'
+write to read-only page: fault caught (1), value 1
+after mprotect rw: 3
+fcntl F_SETLK 0 child blocked 1 own GETLK type unlck
+flock LOCK_EX -1 child flock blocked 1
+sem_open ok trywait 0 trywait2 -1(EAGAIN) post 0 unlink 0
+semget ok val 1 rm 0 shmget ok shm 'shm-child' msgget ok msgrcv 6 type 7 'hello'
+sendmsg 1 recvmsg 1 fd works 'passed-fd'
+bind 0 listen 0 connect 0 got 'unix!'
+getpwuid(0) root home /var/root shell /bin/sh; getgrgid(0) wheel
+getpwnam(nobody) uid -2
+glob 0 n 2: one.txt two.txt
+fnmatch 0 1 1
+regex 0 [4,7] [8,11]
+scandir 3: one.txt three.c two.txt
+realpath ends /a/one.txt symlink 0 readlink ok 1 link 0 nlink 2
+utimes 0 atime 1000000000 mtime 1100000000
+mkfifo 0 isfifo 1 read 'fifo'
+mkstemp ok statvfs 0 bsize>0 1
+RLIMIT_NOFILE cur>=256 1 stack cur 8388608
+itimer alarms >= 3: 1
+exit status 42 signaled 1 sig 15 stopped 1 then exit 3
+cleanup 0

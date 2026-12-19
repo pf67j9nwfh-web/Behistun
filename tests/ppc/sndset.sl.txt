@@ -1,0 +1,13 @@
+SPBOpenDevice 0
+initial                -> 0: 16 bits 2 ch 44100 Hz twos
+rate 22050             -> -201: 16 bits 2 ch 44100 Hz twos
+rate 11025             -> -201: 16 bits 2 ch 44100 Hz twos
+size 8                 -> -201: 16 bits 2 ch 44100 Hz twos
+channels 1             -> -201: 16 bits 2 ch 44100 Hz twos
+comp raw               -> -201: 16 bits 2 ch 44100 Hz twos
+size 16                -> 0: 16 bits 2 ch 44100 Hz twos
+comp twos              -> 0: 16 bits 2 ch 44100 Hz twos
+rate 44100             -> 0: 16 bits 2 ch 44100 Hz twos
+22050/8/mono           -> -201: 16 bits 2 ch 44100 Hz twos
+SPBRecord 0 error 0 count ok
+SPBCloseDevice 0

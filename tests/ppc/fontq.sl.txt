@@ -1,0 +1,19 @@
+LucidaGrande         ps LucidaGrande             asc 11.60 desc 2.53 width 155.91
+Helvetica            ps Helvetica                asc 9.24 desc 2.76 width 138.54
+Helvetica-Bold       ps Helvetica-Bold           asc 9.24 desc 2.76 width 144.50
+Times-Roman          ps Times-Roman              asc 9.00 desc 3.00 width 128.81
+Courier              ps Courier                  asc 9.05 desc 2.95 width 180.03
+Geneva               ps Geneva                   asc 12.00 desc 3.00 width 157.04
+Monaco               ps Monaco                   asc 12.00 desc 3.00 width 180.03
+Charcoal             ps LucidaGrande             asc 11.60 desc 2.53 width 155.91
+Chicago              ps LucidaGrande             asc 11.60 desc 2.53 width 155.91
+AppleGothic          ps AppleGothic              asc 10.69 desc 3.90 width 153.80
+HiraKakuPro-W3       ps HiraKakuPro-W3           asc 10.56 desc 1.44 width 158.68
+Zapfino              ps Zapfino                  asc 22.50 desc 18.03 width 225.24
+Symbol               ps Symbol                   asc 8.41 desc 3.59 width 141.80
+ZapfDingbatsITC      ps ZapfDingbatsITC          asc 9.77 desc 2.12 width 154.52
+Optima-Regular       ps Optima-Regular           asc 11.03 desc 3.22 width 143.18
+Palatino-Roman       ps Palatino-Roman           asc 9.87 desc 3.33 width 139.87
+AmericanTypewriter   ps AmericanTypewriter       asc 10.85 desc 3.00 width 152.44
+ATSUFindFontFromName Helvetica 0 found
+ATSUI Helvetica 12 width 68.47 asc 9.00 desc 3.00 (0)

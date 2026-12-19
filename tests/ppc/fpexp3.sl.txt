@@ -1,0 +1,15 @@
+after nothing    exp inf
+after %f         exp inf
+after %.2f       exp inf
+after %e         exp inf
+after %g         exp inf
+after %.0f       exp inf
+after %d         exp inf
+after lround     exp inf
+after %f 1e6     exp inf
+after %.6f big   exp inf
+after %f inf     exp inf
+after exp        exp inf
+inf inf
+pair inf 1000
+direct inf 1000.000000

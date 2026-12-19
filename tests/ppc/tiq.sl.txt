@@ -1,0 +1,6 @@
+vt100: setupterm 0 err 1 cols 80 lines 24 colors -1 am 1 cup yes -> 1b 5b 36 3b 31 31 48 24 3c 35 3e smso 8
+xterm: setupterm 0 err 1 cols 80 lines 24 colors 8 am 1 cup yes -> 1b 5b 36 3b 31 31 48 setaf3 len 5 smso 4
+xterm-256color: setupterm 0 err 1 cols 80 lines 24 colors 256 am 1 cup yes -> 1b 5b 36 3b 31 31 48 setaf3 len 5 smso 4
+ansi: setupterm 0 err 1 cols 80 lines 24 colors 8 am 1 cup yes -> 1b 5b 36 3b 31 31 48 setaf3 len 5 smso 4
+dumb: setupterm 0 err 1 cols 80 lines 24 colors -1 am 1 cup no smso -1
+no-such-terminal: setupterm -1 err -1

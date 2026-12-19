@@ -1,0 +1,5 @@
+register: 0 token valid yes
+blocks run 3, with its token yes
+second registration 0, another token yes
+cancel: 0
+after cancel, blocks run 3

@@ -1,0 +1,8 @@
+SecCodeCopySelf 0, validity other error
+  (validity -2147409653)
+CTFramesetter: lines 3, visible 35 of 35
+CTFramesetter: a one-line frame shows 17 characters
+NSPDFImageRep: yes, pages 2, bounds 200 x 100
+drawn into a bitmap: yes, pixel inside the square red 1
+SMLoginItemSetEnabled for a missing helper: 0
+done

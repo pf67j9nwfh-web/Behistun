@@ -1,0 +1,6 @@
+file write fflags write 1 extend 1
+chmod attrib 1
+rename: file rename 1 dir write 1
+unlink delete 1
+pipe read data 2
+proc exit event 1 note_exit 1

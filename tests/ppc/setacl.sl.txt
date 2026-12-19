@@ -1,0 +1,4 @@
+get: 0
+filesec length 0 magic ok 0 acl some
+set: -1 errno 22
+mode 600

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.behistun.launcher</string>
+	</array>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>OAH_AGENT</key>
+		<string>com.behistun.ppc.PubSub.Agent</string>
+	</dict>
+	<key>Label</key>
+	<string>com.behistun.ppc.PubSub.Agent</string>
+	<key>MachServices</key>
+	<dict>
+		<key>com.behistun.ppc.pubsub.ipc</key>
+		<true/>
+		<key>com.behistun.ppc.pubsub.notification</key>
+		<true/>
+	</dict>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__ROOT__/behistun</string>
+		<string>__ROOT__/System/Library/Frameworks/PubSub.framework/Versions/A/Resources/PubSubAgent.app/Contents/MacOS/PubSubAgent</string>
+	</array>
+</dict>
+</plist>

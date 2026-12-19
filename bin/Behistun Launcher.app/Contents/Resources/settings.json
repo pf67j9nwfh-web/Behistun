@@ -1,0 +1,176 @@
+{
+ "comment": "Behistun Launcher > App Settings: the switches it offers. type flag = NAME=1 when on (off: the value written when an app turns off what All Apps turns on; default: the variable is unset); value = NAME=text (placeholder: the default, choices: suggestions). Anything else (OAH_*, PPCX_*, VC_*) goes under Other Variables. See docs/ENVIRONMENT.md.",
+ "categories": [
+  {
+   "title": "Display",
+   "items": [
+    {
+     "name": "OAH_GD_DEPTH",
+     "type": "value",
+     "title": "Report screen depth (bits)",
+     "placeholder": "32",
+     "choices": [
+      "16",
+      "32"
+     ],
+     "desc": "The color depth the app is told the main screen has. For apps that refuse to start without a thousands-of-colors screen."
+    },
+    {
+     "name": "PPCX_NO_DMMODES",
+     "type": "flag",
+     "title": "No display mode list",
+     "desc": "The Display Manager finds no display modes, as the plain 10.6 code does here. By default the app gets this display's modes."
+    },
+    {
+     "name": "PPCX_NO_MODESWITCH",
+     "type": "flag",
+     "title": "Ignore display mode changes",
+     "desc": "A game's request to change the screen resolution is not carried out (it keeps the current one)."
+    },
+    {
+     "name": "PPCX_HIDPI",
+     "type": "flag",
+     "title": "Retina windows (experimental)",
+     "desc": "Text and graphics that apps draw with Quartz (most Cocoa ones) will draw themselves at 2x Retina resolution. Apps that use QuickDraw will stay at their standard resolution. This may cause apps to break and look wrong."
+    }
+   ]
+  },
+  {
+   "title": "Games and OpenGL",
+   "items": [
+    {
+     "name": "PPCX_GL_MAXTEXUNITS",
+     "type": "value",
+     "title": "Texture units reported",
+     "placeholder": "8",
+     "desc": "How many texture units OpenGL reports to the app. 8 by default; 0 reports what the Mac has."
+    },
+    {
+     "name": "PPCX_NO_CDIMAGE",
+     "type": "flag",
+     "title": "No disc images as CD drive",
+     "desc": "Mounted disc images are not offered to the app as a CD/DVD drive. Games that check for discs in this manner will not find them."
+    }
+   ]
+  },
+  {
+   "title": "Mouse and keyboard",
+   "items": [
+    {
+     "name": "PPCX_NO_KEYLATCH",
+     "type": "flag",
+     "title": "Don't keep quick key taps",
+     "desc": "Games that poll the keyboard see only the keys held at that moment. By default a tap counts as held for 150 ms."
+    }
+   ]
+  },
+  {
+   "title": "Speed",
+   "items": [
+    {
+     "name": "PPCX_SND_IDLE_SECS",
+     "type": "value",
+     "title": "Stop sound output after silence (s)",
+     "placeholder": "10",
+     "desc": "Seconds of silence before the Sound Manager output is stopped until the next sound; 0 keeps it running."
+    },
+    {
+     "name": "PPCX_NCPU",
+     "type": "value",
+     "title": "Processors reported",
+     "placeholder": "all",
+     "desc": "How many processors the app is told this Mac has (by default all of them; 1 for programs that misbehave with many cores)."
+    }
+   ]
+  },
+  {
+   "title": "Behaviour",
+   "items": [
+    {
+     "name": "PPCX_NO_REOPENFRONT",
+     "type": "flag",
+     "title": "Don't come forward on reopen",
+     "desc": "Opening the running app again does not bring it to the front."
+    },
+    {
+     "name": "PPCX_NO_CLIPSYNC",
+     "type": "flag",
+     "title": "No clipboard sharing",
+     "desc": "Copy and paste between this app and the rest of the Mac stops working. Potentially useful for security."
+    },
+    {
+     "name": "PPCX_NO_DND",
+     "type": "flag",
+     "title": "No file drops",
+     "desc": "Files dragged onto the app's windows are not accepted."
+    },
+    {
+     "name": "PPCX_ROOT_LOCKED",
+     "type": "flag",
+     "title": "Startup disk read-only",
+     "desc": "The startup disk is reported as locked, as the sealed system volume is. This will break installers."
+    },
+    {
+     "name": "OAH_NO_GTB",
+     "type": "flag",
+     "title": "Bridged frameworks instead of the guest toolbox",
+     "desc": "Runs the older bridged HIToolbox/QuickDraw instead of the default guest-toolbox mode."
+    },
+    {
+     "name": "OAH_RLAUNCH_MULTI",
+     "type": "flag",
+     "title": "Allow a second copy",
+     "desc": "Opening the app while it runs starts another copy instead of bringing the running one forward."
+    }
+   ]
+  },
+  {
+   "title": "Network",
+   "items": [
+    {
+     "name": "PPCX_NO_NETWORK",
+     "type": "flag",
+     "off": "0",
+     "title": "Block network access",
+     "desc": "This blocks network access to anything outside of the Mac to the application. This is potentially useful for security."
+    },
+    {
+     "name": "OAH_NET_DENY",
+     "type": "value",
+     "title": "Block connections to networks",
+     "placeholder": "none",
+     "desc": "IPv4 networks (a.b.c.d/n, comma-separated) the app cannot connect to: the connection fails at once. For apps that retry a dead online service in a loop. iWeb for example, gets 17.253.0.0/16 (configuration.apple.com) by default; a value here replaces that (none: no blocking)."
+    }
+   ]
+  },
+  {
+   "title": "Diagnostics (logs in ~/Library/Logs/Behistun)",
+   "items": [
+    {
+     "name": "PPCX_GLTRACE",
+     "type": "flag",
+     "title": "Log OpenGL calls",
+     "desc": "Every OpenGL call (large logs)."
+    },
+    {
+     "name": "PPCX_EVTRACE",
+     "type": "flag",
+     "title": "Log events",
+     "desc": "Window-server events handed to the app."
+    },
+    {
+     "name": "PPCX_TRACE",
+     "type": "flag",
+     "title": "Log system calls",
+     "desc": "The app's system calls and Mach traps (very large logs)."
+    },
+    {
+     "name": "PPCX_PROF",
+     "type": "flag",
+     "title": "Profile the app",
+     "desc": "Samples where the app's PowerPC code spends its time and writes a profile to the log when it quits."
+    }
+   ]
+  }
+ ]
+}

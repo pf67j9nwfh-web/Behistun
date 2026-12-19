@@ -1,0 +1,27 @@
+script ok type 'long' string 42 int 42 items 0
+script ok type 'utxt' string abcdéf int 0 items 0
+script ok type 'list' string (null) int 0 items 3
+script ok type 'utxt' string two int 0 items 0
+script ok type 'long' string 42 int 42 items 0
+script ok type 'utxt' string bcd int 0 items 0
+script compiled 1 error -2701 Can’t divide 1.0 by zero.
+script compiled 0 error -2741 Expected expression but found end of script.
+script ok type 'long' string 5050 int 5050 items 0
+script ok type 'true' string true int 1 items 0
+script ok type 'utxt' string A int 0 items 0
+script ok type 'long' string 3 int 3 items 0
+AEInstallEventHandler 0
+AESend to self 0 reply 41 note handled
+AEGetEventHandler 0 refcon 1
+AERemoveEventHandler 0
+AESend unhandled -1708 errn 0
+KVO changes 2 last name old Ann new Bea
+KVO after remove 2
+KVC age 30 valueForKey 30
+KVC @sum 40 @max 30
+undefined key NSUnknownKeyException
+NSFileWrapper write 1 dir 1 entries 2 b.txt 'two' serialized 1
+dlopen libz 1 zlibVersion 1.2.3 missing sym 0
+dlopen missing 0 error 1
+dladdr 1
+CFBundle function pointer 1 same 1

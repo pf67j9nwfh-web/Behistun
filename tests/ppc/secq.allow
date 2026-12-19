@@ -1,0 +1,4 @@
+# 10.6 Security cannot set up its CSSM modules with this Mac's securityd (needs_user / NOTES: certificates and
+# trust): a key pair in a keychain answered natively is not made (-4, not a crash)
+^rsa pair
+^rsa key bits

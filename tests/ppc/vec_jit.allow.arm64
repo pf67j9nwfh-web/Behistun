@@ -1,0 +1,5 @@
+# SL Rosetta (SSE) vs a G4 and ppcx: vmaddfp/vnmsubfp unfused there, its NaN results keep vnmsubfp's sign,
+# vrfin rounds a small negative to +0, an infinity minus an infinity is -NaN, vmaxfp/vminfp pick NaNs and
+# zeros otherwise, vrefp is an estimate, and its vector float flags reach the FPSCR (a G4's AltiVec sets none:
+# altivec.c and the JIT follow the G4)
+^(v(addfp|subfp|maddfp|nmsubfp|rfin|maxminfp|refp)|fpscr) 

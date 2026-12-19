@@ -1,0 +1,14 @@
+active tap made, listening tap made
+F16 (changed to F17):
+  seen: F17 down
+  seen: F17 up
+F18 (dropped):
+F19 (an F20 posted before each):
+  seen: F20 down
+  seen: F19 down
+  seen: F20 up
+  seen: F19 up
+F16 by CGPostKeyboardEvent (changed to F17):
+  seen: F17 down
+  seen: F17 up
+8 seen

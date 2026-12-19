@@ -1,0 +1,4 @@
+TickCount changes in 1 s: about 60
+UpTime changes in 1 s: over 900
+CFAbsoluteTimeGetCurrent changes in 1 s: over 900
+GetCurrentEventTime changes in 1 s: over 900

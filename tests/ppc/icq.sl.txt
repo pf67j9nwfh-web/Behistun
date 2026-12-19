@@ -1,0 +1,19 @@
+ICStart 0
+seed ok
+helper http: ok creator set
+helper mailto: ok creator set
+helper ftp: ok creator set
+map a.txt: 0 type TEXT
+map a.jpg: 0 type JPEG
+map a.pdf: 0 type PDF 
+map a.html: 0 type TEXT
+Email pref answered
+DownloadFolder 0 size some
+count prefs 0 some
+CountVoices 0 some
+voice 1 described, name set
+NewSpeechChannel 0
+to file 0
+SpeakText 0
+busy after 0
+aiff file made, with sound

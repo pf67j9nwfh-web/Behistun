@@ -1,0 +1,13 @@
+getsid self 1 same as getsid(getpid) 1
+waitid 0 signo 20 code 0 pid ok 0 status 5
+mlockall -1 munlockall -1
+pthread_cancel 0 joined canceled 1 cleanup ran 1
+deferred cancel at testcancel 1
+proc_pidpath 1 ends sysq2 1
+proc_listpids some 1 has self 1
+proc_pidinfo bsdinfo 1 pid ok 1 ppid ok 1 comm 'sysq2'
+proc_name 1 'sysq2'
+sendfile 0 errno 0 len 6 got 'HDR:45'
+aio_fsync 0 error -1 return 0
+pthread_chdir 0 cwd is sub 1 created 1 pthread_fchdir 0 cwd back 1 reset 0
+catalog search: iterator 0 end -1417 found ours 1

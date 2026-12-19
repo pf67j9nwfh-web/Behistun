@@ -1,0 +1,17 @@
+arrow: picture yes, opaque dark yes
+IBeam: picture yes, opaque dark yes
+pointingHand: picture yes, opaque dark yes
+crosshair: picture yes, opaque dark yes
+closedHand: picture yes, opaque dark yes
+openHand: picture yes, opaque dark yes
+resizeLeft: picture yes, opaque dark yes
+resizeRight: picture yes, opaque dark yes
+resizeLeftRight: picture yes, opaque dark yes
+resizeUp: picture yes, opaque dark yes
+resizeDown: picture yes, opaque dark yes
+resizeUpDown: picture yes, opaque dark yes
+disappearingItem: picture yes, opaque dark yes
+operationNotAllowed: picture yes, opaque dark yes
+dragLink: picture yes, opaque dark yes
+dragCopy: picture yes, opaque dark yes
+contextualMenu: picture yes, opaque dark yes

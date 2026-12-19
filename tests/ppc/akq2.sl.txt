@@ -1,0 +1,22 @@
+arranged Ann,Bea,Cy,Dan
+filtered Ann,Bea,Dan
+bound field 'Bea'
+after selection 'Ann' selected 0
+edited through selection: model has Bob 1
+after add count 5 arranged 5
+tree top children 1 leaf 1
+table rows 4 row 2 y 38 h 19 value 'c'
+table selected 3
+outline rows 2 after expand 4 level of row 1 1
+slider clamped 10.0 tick for 3.4 2.5
+stepper 4 wraps 1
+date picker value before min kept 0
+level 7.0 max 5.0
+token field NSCFArray count 3
+path control cells 4 last 'Frameworks'
+matrix cells 6 selected row 2 col 1
+tabs 3 selected T2
+toolbar items 0 visible 0 display mode 1
+alert buttons 2 message 'Title' info 'info 5' style 0
+animation marks 3 progress 1.0 animating 0
+layer render bottom-left 255 0 0 top-right 0 0 255

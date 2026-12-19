@@ -1,0 +1,33 @@
+fctiwz   2.5                    -> 00000002  fpscr 82004000
+fctiwz   -2.5                   -> fffffffe  fpscr 82004000
+fctiwz   3.0                    -> 00000003  fpscr 00004000
+fctiwz   0.0                    -> 00000000  fpscr 00002000
+fctiwz   -0.0                   -> 00000000  fpscr 00002000
+fctiwz   0.75                   -> 00000000  fpscr 82002000
+fctiwz   -0.75                  -> 00000000  fpscr 82002000
+fctiwz   2147483647.0           -> 7fffffff  fpscr 00004000
+fctiwz   2147483647.5           -> 7fffffff  fpscr 00004000
+fctiwz   2147483648.0           -> 7fffffff  fpscr 00004000
+fctiwz   -2147483648.0          -> 80000000  fpscr 00004000
+fctiwz   -2147483648.5          -> 80000000  fpscr 82004000
+fctiwz   -2147483649.0          -> 80000000  fpscr 00004000
+fctiwz   1e20                   -> 7fffffff  fpscr 00004000
+fctiwz   -1e20                  -> 80000000  fpscr 00004000
+fctiwz   NaN                    -> 80000000  fpscr 00004000
+fctiw    2.5                    -> 00000002  fpscr 82004000
+fctiw    3.5                    -> 00000004  fpscr 82004000
+fctiw    -2.5                   -> fffffffe  fpscr 82004000
+fctiw    2147483647.4           -> 7fffffff  fpscr 00004000
+fctiw    2147483647.5           -> 7fffffff  fpscr 00004000
+fctiw    NaN                    -> 80000000  fpscr 00004000
+overflow then fctiwz 2.5     -> 00000002  fpscr 92004000
+divide by 0 then fctiwz 3.0  -> 00000003  fpscr 84004000
+inexact then fctiwz 3.0      -> 00000003  fpscr 82004000
+inexact then fctiwz NaN      -> 80000000  fpscr 82004000
+fsub (negative) then fctiwz  -> 00000005  fpscr 00004000
+fctiwz then fsub (negative)  -> 00000000  fpscr 82008000
+XX set, fctiwz 1.5           -> 00000001  fpscr 82004000
+fctiwz. 1.5                  -> 00000001  fpscr 82004000  cr1 8
+fctiwz. NaN                  -> 80000000  fpscr 00004000  cr1 0
+loop: sum 03d8c591
+loop: fpscr 82008000

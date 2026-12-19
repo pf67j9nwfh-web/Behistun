@@ -1,0 +1,24 @@
+LucidaGrande   13.0 w200: glyphs 151 lines 6 line height 16.0 used 196.0 x 96.0, glyph at (60, line 2) 34
+LucidaGrande   13.0 w333: glyphs 151 lines 4 line height 16.0 used 333.0 x 64.0, glyph at (60, line 2) 52
+Helvetica      12.0 w200: glyphs 151 lines 5 line height 14.0 used 200.0 x 70.0, glyph at (60, line 2) 41
+Helvetica-Bold 18.0 w250: glyphs 151 lines 7 line height 22.0 used 248.0 x 154.0, glyph at (60, line 2) 32
+Times-Roman    14.0 w200: glyphs 151 lines 5 line height 18.0 used 200.0 x 90.0, glyph at (60, line 2) 41
+Monaco         10.0 w200: glyphs 151 lines 5 line height 14.0 used 196.0 x 70.0, glyph at (60, line 2) 40
+textview string 'Hello world' selection 11,0
+after edits '>> Hello there' selection 3
+replace 'Hello there'
+word at 8: 6,5 'there', next word from 0: 5
+alignment 2, rich 1, editable 1
+rtf made, qc in it 1
+tabs: a at 25.0, b at 105.0, c ends near 249.0; '12.50' starts 105.0; line 1 y 0.0 h 30.0, line 2 y 30.0
+html: <ol> 1, <li> 2, <table> 1, <td> 4
+html read back: ' 1. one  2. two cell0 cell1 cell2 cell3 '
+LucidaGrande       found width 134.5 height 16.0 ascender 11.5 descender -2.5 leading 0.0
+LucidaGrande-Bold  found width 143.0 height 16.0 ascender 11.5 descender -2.5 leading 0.0
+Helvetica          found width 124.0 height 15.0 ascender 9.0 descender -3.0 leading 0.0
+Times-Roman        found width 110.0 height 14.0 ascender 9.0 descender -3.0 leading 0.0
+Courier            found width 140.0 height 15.0 ascender 9.0 descender -3.0 leading 0.0
+Monaco             found width 140.0 height 15.0 ascender 12.0 descender -3.0 leading 1.0
+Geneva             found width 135.0 height 15.0 ascender 12.0 descender -3.0 leading 1.0
+truncating draw done, bounding (wrapped, 120 wide) 115.5 x 17.0
+done

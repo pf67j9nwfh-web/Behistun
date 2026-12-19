@@ -1,0 +1,32 @@
+window 0 visible 0
+title 'hivq'
+content view 1
+push button 0
+check box 0 value 1
+check box set 0 -> 0
+static text 0
+edit text 0
+edit text now 'changed text'
+slider 0 value clamped 100 min 0 max 100
+popup 0 value 2 of 3
+find by id check box
+push button optimal 70x20 baseline set
+subviews: popb sldr eutx stxt cbox push (6)
+static text visible 0, enabled 1
+push button after disable: enabled 0 active 1
+offscreen image 0 made 400x300
+TXNNewObject 0
+set data 0, size 129
+lines 3 or more (wrapped)
+find 'lazy' 0 at 50-54
+bold 0-4 0, style runs 2
+replaced 0, text 'MLTE LINE one.', selection 9-9, can undo 1
+after undo 'MLTE line one.'
+menu items 4
+command 'deep' 0 in submenu item 1
+item 1 mark check key A enabled 1, item 2 enabled 0
+item 2 'Beta...'
+item 3 separator 1
+after delete 3
+first item 'Beta...'
+done

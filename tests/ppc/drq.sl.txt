@@ -1,0 +1,9 @@
+devices array (0)
+notification center made
+run loop source made
+ran the run loop 1 s
+virtual folder made, file made
+children 1
+filesystem track made
+estimated length a few hundred blocks, properties there
+localized string there

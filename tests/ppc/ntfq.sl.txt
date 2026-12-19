@@ -1,0 +1,3 @@
+dead name: request ok, receive ok, id 72, size 36, name matches 0, int_rep 1
+no senders: receive ok, id 70, mscount 16777216, int_rep 1
+send once: receive ok, id 71

@@ -1,0 +1,14 @@
+0/0                          a2201000
+0/0 mtfsfi 7,0               a0201000
+0/0 mtfsb0 3                 a0201000
+0/0 mtfsb0 31                a0201000
+0/0 mtfsb1 31                a0201001
+0/0 mtfsfi 0,0               a0201000
+0/0 fadd                     a0204000
+0/0 fdiv 1/0                 a4204000
+0/0 fmul                     a0204000
+0/0 mtfsfi 7,0 fdiv 1/0      a4204000
+0/0 mtfsfi 7,0 mtfsb0 3 1/0  a4204000
+fdivs 0/0                    a0201000
+fdivs 0/0 fmadd              a0204000
+frsqrte -1                   00001000

@@ -1,0 +1,25 @@
+# Apple's Snow Leopard 10.6.8 updates the install-DVD import applies, in order: name, size in bytes, Apple's URL.
+# Keep in step with the slupdates group of src/launcher/downloads.json (Behistun Setup downloads from there).
+MacOSXUpdCombo10.6.8.Part0.pkg	15181012	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part0.pkg
+MacOSXUpdCombo10.6.8.Part1.pkg	43087965	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part1.pkg
+MacOSXUpdCombo10.6.8.Part2.pkg	12227187	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part2.pkg
+MacOSXUpdCombo10.6.8.Part3.pkg	84741548	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part3.pkg
+MacOSXUpdCombo10.6.8.Part4.pkg	54631334	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part4.pkg
+MacOSXUpdCombo10.6.8.Part5.pkg	85204709	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part5.pkg
+MacOSXUpdCombo10.6.8.Part6.pkg	22449437	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part6.pkg
+MacOSXUpdCombo10.6.8.Part7.pkg	24907192	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part7.pkg
+MacOSXUpdCombo10.6.8.Part8.pkg	951749	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part8.pkg
+MacOSXUpdCombo10.6.8.Part9.pkg	710565	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part9.pkg
+MacOSXUpdCombo10.6.8.Part10.pkg	58699896	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part10.pkg
+MacOSXUpdCombo10.6.8.Part11.pkg	201182363	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part11.pkg
+MacOSXUpdCombo10.6.8.Part12.pkg	124457468	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/MacOSXUpdCombo10.6.8.Part12.pkg
+SUBaseSystemCombo10.6.8.pkg	337054834	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/SUBaseSystemCombo10.6.8.pkg
+X11ForCombo10.6.8.pkg	24623095	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/X11ForCombo10.6.8.pkg
+QuickTimePlayer7ForCombo10.6.8.pkg	1493238	http://swcdn.apple.com/content/downloads/49/43/041-98179-A_LECWR24EMQ/2dml09vesnhzp7lgix8nrewu5moiymbfw8/QuickTimePlayer7ForCombo10.6.8.pkg
+MacOSXUpd10.6.8Supp.pkg	10477018	http://swcdn.apple.com/content/downloads/41/37/041-87964-A_K41KSMBMV5/x4ivczmm3jifqsgo7lokl8ohejfavop537/MacOSXUpd10.6.8Supp.pkg
+SecUpd2013-004.pkg	348940892	http://swcdn.apple.com/content/downloads/59/44/041-91751-A_6E8UPFATJA/pzuccll6v4vpgcdddnpjn9jq5mhkcvt6j6/SecUpd2013-004.pkg
+Safari5.1.10SnowLeopard.pkg	50376463	http://swcdn.apple.com/content/downloads/51/12/041-92704-A_RWSKU2GQP1/trpie0tx0ehtp9sqkai8qus5pr8gg3fofj/Safari5.1.10SnowLeopard.pkg
+JavaForMacOSX10.6.pkg	72179502	http://swcdn.apple.com/content/downloads/22/51/041-90789-A_MN0WY0B55D/neomuall16qnv716zkql9875ttsc7f0ejk/JavaForMacOSX10.6.pkg
+JavaSecurity.pkg	504938	http://swcdn.apple.com/content/downloads/22/51/041-90789-A_MN0WY0B55D/neomuall16qnv716zkql9875ttsc7f0ejk/JavaSecurity.pkg
+MacAppStoreUpdateNB.pkg	3372458	http://swcdn.apple.com/content/downloads/19/42/041-88414-A_NDYPBI6VJ6/zwx67h93ppwrfuxrshb7rsgrcbbafao61d/MacAppStoreUpdateNB.pkg
+MacAppStoreUpdate.pkg	79267	http://swcdn.apple.com/content/downloads/19/42/041-88414-A_NDYPBI6VJ6/zwx67h93ppwrfuxrshb7rsgrcbbafao61d/MacAppStoreUpdate.pkg

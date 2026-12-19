@@ -1,0 +1,6 @@
+popen sw_vers: 10.6.8
+minor (Wireshark's test): 6
+script sw_vers: 10.6.8
+ppc child ran
+script: child exit 3
+script exit 4

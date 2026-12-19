@@ -1,0 +1,3 @@
+# the result line when the host tzdata and ICU are the same release must say 0
+^zones disagreeing: 0$
+^zones disagreeing: \(not compared: 

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.behistun.launcher</string>
+	</array>
+	<key>Label</key>
+	<string>com.behistun.ppc.saverhelper</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<!-- Interactive, not Background: the saver hosts it starts inherit its role, and a background
+	     one ran the PowerPC saver throttled (darwinbg: priority 4, coalesced timers) -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<!-- native (src/savers/agent): Snow Leopard's Python, which ran saverhelper.py, needs Rosetta 2 -->
+		<string>__ROOT__/savers/behistun-saveragent</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+</dict>
+</plist>

@@ -1,0 +1,8 @@
+FSExchangeObjects 0 a now 'B's' b now 'contents of A' ref1 still names a.txt
+lock 0 uchg 1 delete locked -45 move locked -5000 unlock 0 delete 0
+set dates 0 mtime 1217155200 finder info + permissions 0 type TEXT creator R*ch mode 640
+move 0 exists in sub 1 rename unicode 0 name length 17 case-only rename 0 now 'RÉSUMÉ — 日本.TXT'
+FSSpec of long name 0 name len 31 has # 1 FSpOpenDF 0 read 'long' back to FSRef 0 same 1
+bulk end -1417 total 150 first item000 sorted 1
+create file ID -1301 resolve after rename 0 name a-renamed.txt
+volume info 0 free>0 1 total>free 1 locked 0 name len>0 1 volparms 0 version>=3 1 long names 1 unicode 1

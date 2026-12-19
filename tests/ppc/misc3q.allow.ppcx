@@ -1,0 +1,4 @@
+# Under Rosetta on 10.6 SecCodeCopySelf's check failed (-2147409653, sl.txt); ppcx answers csops as 10.6 did for
+# an unsigned native program, so the check says errSecCSUnsigned, as the i386 build on 10.6 does (NOTES, Dec 11).
+^SecCodeCopySelf 
+^  \(validity 

@@ -1,0 +1,24 @@
+new graph 0
+add nodes 0 0
+open 0
+connect 0
+mixer input format 0
+callback 0
+mixer output volume 0: 0
+notify out 0, mixer 0
+initialize 0
+output input format: 0, 44100 Hz, 2 ch
+start 0
+running 1
+1 s: callbacks yes, frames in range (pulled)
+  output notifications pre yes post paired
+  mixer notifications pre yes post paired
+disconnect 0 update 0
+while disconnected: no callbacks
+connect 0 update 0
+connected again: callbacks
+stop 0
+running 0
+after stop: quiet
+render by hand 0: callback called, samples there
+uninitialize 0 close 0 dispose 0

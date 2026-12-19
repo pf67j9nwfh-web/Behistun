@@ -1,0 +1,10 @@
+version 1
+new channel 0
+bufferCmd 0
+busy while playing 1
+callback 77
+busy after 0
+quiet 0 flush 0
+SndPlay 0
+default output volume 1
+dispose 0

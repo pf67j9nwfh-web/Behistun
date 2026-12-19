@@ -1,0 +1,29 @@
+registerName 1
+lookup ok
+proxy class NSDistantObject
+mach add 42
+mach upper HÉLLO
+mach reverse c,b,a
+mach half 2.500
+mach lastNote one-way
+mach out 1234
+mach dict k=v n=7 count 2
+mach exception DOQFail: [NOTE: this exception originated in the server.]
+failed 42
+isProxy 1
+bootstrap portForName ok
+missing name nil
+socket add 42
+socket upper HÉLLO
+socket reverse c,b,a
+socket half 2.500
+socket lastNote one-way
+socket out 1234
+socket dict k=v n=7 count 2
+socket exception DOQFail: [NOTE: this exception originated in the server.]
+failed 42
+distributed count 1: io.github.behistun.doq.note obj me info y
+while suspended count 2
+after resume count 2
+after remove count 2
+invalidated valid 0

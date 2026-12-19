@@ -1,0 +1,11 @@
+mprotect read-only 0
+store to read-only: hits 1 BUS code 2 address off 20000, value still 0
+load from read-only: 7
+mprotect none 0
+load from none: hits 1 BUS code 2 address off 40000
+mprotect read-write 0
+store after read-write: 9, hits 0
+thread: store to read-only: BUS, address off 10
+barrier: store done, value 42, barrier hits 1
+new mapping: store 3 hits 0
+done

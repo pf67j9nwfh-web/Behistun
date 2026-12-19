@@ -1,0 +1,9 @@
+load 1 title Probe Page
+js fib(20) 6765
+js json {"a":[1,2,3],"s":"xé"}
+js li count 3 offsetWidth 137
+js regex a1b2c3 date 2009-08-28T12:00:00.000Z
+bridge fib(10) 55
+dom li now 4 input typed
+alert hi from js
+text has text

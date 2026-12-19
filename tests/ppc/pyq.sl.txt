@@ -1,0 +1,25 @@
+version (2, 6, 1) byteorder big maxint 2147483647
+float 0.30000000000000004 1.41421356237 31415926535.9 inf -3.0 2.68
+int 1267650600228229401496703205376 (-3, 2) -4 -2 255 0x10000000000L
+struct fffffffe02013ff80000000000000000010000000000 (67305985,)
+unicode 8 'h\xc3\xa9llo \xe4\xb8\x96\xe7\x95\x8c' u'H\xc9LLO \u4e16\u754c' 006800e9006c
+re [('a', 'b'), ('c', 'd')] bye bye
+zlib 56 3211310153 513128740
+bz2 85 True
+hash a24b65d7b8bb269ec3ce86691c7b5b6e 663e54232282c7fe 744066360579c9aa
+base64 AP8QYmVoaXN0dW4= 40406
+json {"a": [1, 2.5, null, true], "b": "\u00e9", "c": {"d": "e"}} {u'x': [1, 2, {u'y': None}]}
+pickle True 83
+sqlite 3.6.12 (100, 7425.0, u'x99') (u'x41',)
+decimal 0.142857142857142857142857142857 11/12
+datetime 2009-03-09 03:30:00 (2009, 10, 7) Sunday 067 10 730179
+threads 4000 [0, 1, 2, 3]
+subprocess 'from child\n' 3
+socket ping PING 127.0.0.1 80
+os 9 0600 True
+ctypes 6 5 4 4
+etree ['a', 'b'] 1 <r><i n="1">a</i><i 
+minidom x
+array 0000000001000000 deque([2, 3], maxlen=2) [('a', 'b'), ('a', 'c'), ('b', 'c')]
+random 640 0.025011 [1, 3, 5]
+format 0003.142|ab   |ff|1.234568e+04        r|25.60%

@@ -1,0 +1,12 @@
+libxml 20703
+doc 1 root r
+context 1
+//i            type 1 nodes 3
+/r/i           type 1 nodes 2
+count(//i)     type 3 num 3
+//i[@n='3']    type 1 nodes 1
+string(/r/@a)  type 4 str '1'
+1+2            type 3 num 3
+//@n           type 1 nodes 3
+compiled 1 nodes 3
+relative nodes 1

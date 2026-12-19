@@ -1,0 +1,4 @@
+finder disk kind: err 0 result disk
+finder folder exists: err 0 result true
+system events: err 0 result true
+arith in finder tell: err 0 result 42

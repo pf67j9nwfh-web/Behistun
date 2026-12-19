@@ -1,0 +1,4 @@
+# difftest: Georgia's widMax at 14 and 24 points: the PowerPC font server takes the font's hinted widths (hdmx),
+# Snow Leopard's Intel one the unhinted maximum rounded up (17/29 or 18/30); see docs/NOTES-goldengate.md
+^Georgia +14: ascent 13 descent  3 widMax  1[78] leading  0  width  130$
+^Georgia +24: ascent 22 descent  5 widMax  (29|30) leading  0  width  218$

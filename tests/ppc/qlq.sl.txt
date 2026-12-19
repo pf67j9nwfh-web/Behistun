@@ -1,0 +1,2 @@
+text file: a thumbnail, fits 128x128 yes
+PDF: a thumbnail, fits 128x128 yes

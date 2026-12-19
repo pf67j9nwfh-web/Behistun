@@ -1,0 +1,15 @@
+getaddrinfo(localhost, 80, fam 0, type 1, flags 0) -> 0, 3 entries
+getaddrinfo(localhost, 80, fam 2, type 1, flags 0) -> 0, 1 entries
+getaddrinfo(localhost, NULL, fam 2, type 0, flags 0) -> 0, 2 entries
+getaddrinfo(localhost, NULL, fam 0, type 0, flags 0) -> 0, 6 entries
+getaddrinfo(127.0.0.1, 80, fam 0, type 1, flags 0) -> 0, 1 entries
+getaddrinfo(127.0.0.1, NULL, fam 2, type 0, flags 0x4) -> 0, 2 entries
+getaddrinfo(::1, NULL, fam 30, type 0, flags 0x4) -> 0, 2 entries
+getaddrinfo(NULL, 80, fam 2, type 1, flags 0x1) -> 0, 1 entries
+getaddrinfo(localhost, http, fam 2, type 1, flags 0) -> 0, 1 entries
+gethostbyname(localhost) -> 127.0.0.1
+gethostbyname(127.0.0.1) -> ok
+getnameinfo numeric -> 0 127.0.0.1 80
+getnameinfo name -> 0 localhost http
+getservbyname(http) -> 80
+getprotobyname(tcp) -> 6

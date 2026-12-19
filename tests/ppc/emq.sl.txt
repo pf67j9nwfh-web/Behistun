@@ -1,0 +1,3 @@
+latin A: fallback font some, glyph 1, ink yes
+CJK: fallback font some, glyph 1, ink yes
+emoji: fallback font some, glyph 1, ink yes

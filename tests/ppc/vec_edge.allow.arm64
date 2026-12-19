@@ -1,0 +1,2 @@
+# arm64's reciprocal estimates (vrefp/vrsqrtefp) are more precise than the Intel CPU's SL Rosetta used
+^vr(efp|sqrtefp) 

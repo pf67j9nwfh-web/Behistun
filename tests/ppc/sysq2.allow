@@ -1,0 +1,4 @@
+# reference: the same source built for i386 and run natively on 10.6 (Rosetta has no proc_info and dies at sendfile)
+# 10.6 kernel: waitid left si_code 0 and a wrong si_pid; aio_error of a finished aio_fsync gave -1 (ppcx: 0)
+^waitid 0 signo 20
+^aio_fsync 0 error

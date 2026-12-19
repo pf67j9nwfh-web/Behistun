@@ -1,0 +1,8 @@
+set 3282000000: stat offset 0, read back 3282000000
+set 3300000000: stat offset 0, read back 3300000000
+set 3600000000: stat offset 0, read back 3600000000
+set 3700000000: stat offset 0, read back 3700000000
+utimes 1217155200 -> UTCDateTime 3300000000 (expect 3300000000)
+UCConvert -> 238848000 (expect 238848000)
+GetDateTime local minus UTC equals tm_gmtoff 0
+zone named dst now 0 offset matches 1

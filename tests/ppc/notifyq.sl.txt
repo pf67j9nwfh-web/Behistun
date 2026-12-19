@@ -1,0 +1,14 @@
+register_check 0 first check 1 second 0
+register_fd 0
+register_mach_port 0
+register_signal 0
+post 0
+check after post 1
+fd readable 1 token matches 1
+mach message 0 id matches 1
+signals 1
+state set 0 get 123456789
+suspended check 1 after resume 0
+system name register 0
+cancel 0
+darwin notify center delivered 1

@@ -1,0 +1,5 @@
+blur filters 7 generators several
+extent 0 0 64 64
+software crc 4be8edd8 pixel(32,32) 113 22 59
+default crc 4be8edd8 pixel(32,32) 113 22 59
+managed (display profile) crc eb2aad89 pixel(32,32) 196 70 132

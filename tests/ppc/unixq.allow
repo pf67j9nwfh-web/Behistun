@@ -1,0 +1,2 @@
+# Rosetta: getpeereid gives other ids (the PowerPC kernel: the caller's own)
+^bind 0 connect 0 accept 1 getpeereid 0 mine

@@ -1,0 +1,4 @@
+WAV: importer found (0), movie: duration 1.00 s, tracks 1, sound track yes, rate 22050
+AIFF: importer found (0), movie: duration 1.00 s, tracks 1, sound track yes, rate 22050
+text: importer found (0), movie: duration 4.00 s, tracks 1, sound track no, rate 0
+done

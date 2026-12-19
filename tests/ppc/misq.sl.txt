@@ -1,0 +1,22 @@
+forkpty 1
+pty read 'child isatty 1 echo 1'
+child exit 3
+master tcgetattr 1
+context got 42
+context after resume 1042
+lockf lock 0 test 0 unlock 0
+exchangedata 0
+after exchange sizes 6 4
+chflags hidden 0
+flags hidden 1
+acl set 0 get 1 deny 1 delete 1
+unlink with deny-delete ACL 0
+unlink after clearing 1
+asl_log 0
+uuid round trip 1 length 36 version 4
+uuid time version 1 null 0
+getpwuid 1 name same 1 home 1
+getgrnam staff gid 20
+member of staff 1
+grouplist some 1
+root uid 0 shell 1

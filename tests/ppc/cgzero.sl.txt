@@ -1,0 +1,6 @@
+gray 0x0 alpha none: NULL
+gray 0x0 alpha only: NULL
+rgb 0x0 premult first: NULL
+gray 1x1: context
+gray 0x5: NULL
+glyph in 16x16 gray: drawn

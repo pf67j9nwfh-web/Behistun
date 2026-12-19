@@ -1,0 +1,8 @@
+dns configuration copied, resolvers some
+127.0.0.1                    ok 1 reachable 1 local 1 direct 0 connreq 0
+192.0.2.1 (TEST-NET)         ok 1 reachable 1 local 0 direct 0 connreq 0
+name localhost               ok 1 reachable 1 local 1 direct 0 connreq 0
+name nothing-here.invalid    ok 1 reachable 0 local 0 direct 0 connreq 0
+callback set 1 scheduled 1, called no, reachable 0
+SCNetworkCheckReachabilityByName localhost ok 1 reachable 1
+done

@@ -1,0 +1,10 @@
+mounted 0
+volume info 0 hardware locked 0 software locked 1
+create -61
+file ref 0
+open for writing -61
+open for reading 0 read 'disc'
+delete -61
+rename -61
+set catalog info -61
+posix open for writing -1 errno EROFS

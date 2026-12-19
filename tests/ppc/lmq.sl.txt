@@ -1,0 +1,71 @@
+open 0
+lmob '<top>' refcon 0 opt 0 en 1 rep 0 rej 1 level 70
+  phra 'yes' refcon 1 opt 0 en 1 rep 0 rej 0 level 50
+    word 'yes' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+  phra 'no thanks' refcon 2 opt 0 en 1 rep 0 rej 0 level 50
+    word 'no' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+    word 'thanks' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+  path 'set to <n> please' refcon 4 opt 0 en 1 rep 0 rej 0 level 50
+    phra 'set to' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+      word 'set' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+      word 'to' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+    lmob '<n>' refcon 0 opt 0 en 0 rep 0 rej 0 level 50
+      phra 'one' refcon 11 opt 0 en 1 rep 0 rej 0 level 50
+        word 'one' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+      phra 'two' refcon 12 opt 0 en 1 rep 0 rej 0 level 50
+        word 'two' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+    word 'please' refcon 0 opt 1 en 1 rep 1 rej 0 level 50
+count 3
+index 9: -5106
+count of nothing: -5104
+count of a word: -5122
+spelling into 2 bytes: -5108 len 0
+changed 'thanks'
+set item 0: 0
+remove item 1: 0
+reference same 1
+lmob '<top>' refcon 0 opt 0 en 1 rep 0 rej 1 level 70
+  word 'thanks' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+  path 'set to <n> please' refcon 4 opt 0 en 1 rep 0 rej 0 level 50
+    phra 'set to' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+      word 'set' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+      word 'to' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+    lmob '<n>' refcon 0 opt 0 en 0 rep 0 rej 0 level 50
+      phra 'one' refcon 11 opt 0 en 1 rep 0 rej 0 level 50
+        word 'one' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+      phra 'two' refcon 12 opt 0 en 1 rep 0 rej 0 level 50
+        word 'two' refcon 0 opt 0 en 1 rep 0 rej 0 level 50
+    word 'please' refcon 0 opt 1 en 1 rep 1 rej 0 level 50
+into handle 0, header fllm and more than 200 bytes
+from handle 0
+  lmob '<top>' refcon 0 opt 0 en 1 rep 0 rej 1 level 0
+    word 'thanks' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+    path 'set to <n> please' refcon 4 opt 0 en 1 rep 0 rej 0 level 0
+      phra 'set to' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+        word 'set' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+        word 'to' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+      lmob '<n>' refcon 0 opt 0 en 0 rep 0 rej 0 level 0
+        phra 'one' refcon 11 opt 0 en 1 rep 0 rej 0 level 0
+          word 'one' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+        phra 'two' refcon 12 opt 0 en 1 rep 0 rej 0 level 0
+          word 'two' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+      word 'please' refcon 0 opt 1 en 1 rep 1 rej 0 level 0
+into data file 0
+second into data file 0
+from data file 0
+  lmob '<top>' refcon 0 opt 0 en 1 rep 0 rej 1 level 0
+    word 'thanks' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+    path 'set to <n> please' refcon 4 opt 0 en 1 rep 0 rej 0 level 0
+      phra 'set to' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+        word 'set' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+        word 'to' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+      lmob '<n>' refcon 0 opt 0 en 0 rep 0 rej 0 level 0
+        phra 'one' refcon 11 opt 0 en 1 rep 0 rej 0 level 0
+          word 'one' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+        phra 'two' refcon 12 opt 0 en 1 rep 0 rej 0 level 0
+          word 'two' refcon 0 opt 0 en 1 rep 0 rej 0 level 0
+      word 'please' refcon 0 opt 1 en 1 rep 1 rej 0 level 0
+second from data file -5133
+garbage handle -5133
+emptied 0 count 0
+close 0

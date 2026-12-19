@@ -1,0 +1,2 @@
+RESULT device PASS open 0x0, removal 0x0, report handler 0x0, 41 input elements, 41 values, 41 queued
+RESULT queue PASS source 0x0 yes, callout 0x0 (back 1), has first 1, next 0xe00002e7 (underrun when idle), callouts 0

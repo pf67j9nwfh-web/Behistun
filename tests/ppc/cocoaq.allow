@@ -1,0 +1,2 @@
+# lockFocus images are drawn in the main display profile, which differs per Mac
+^image png ok 8x8 pixel

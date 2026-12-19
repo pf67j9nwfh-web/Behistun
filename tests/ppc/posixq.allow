@@ -1,0 +1,4 @@
+# mprotect is accepted but not enforced (guest 4 KB pages share 16 KB host pages, some of them code ppcx patches)
+^write to read-only page:
+# the guest's stack limit is the host process's (8 MB less a host page)
+stack cur

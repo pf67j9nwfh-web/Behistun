@@ -1,0 +1,15 @@
+text layer: string Hi, font size 20
+background             (100, 79) = 255 255 255 255
+red fill               ( 50,119) = 255   0   0 255
+blue border            ( 11,119) =   0   0 255 255
+half green             (150,119) = 127 255 127 255
+rounded corner         (111,148) = 255 255 255 255
+scaled black, inside   (100, 44) =   0   0   0 255
+scaled black, outside  ( 65, 64) = 255 255 255 255
+animation: keys fade, duration 2.0, model opacity 1.0, key path opacity
+after remove: keys 0
+ease in-out: (0.42,0.00) (0.58,1.00)
+transform: affine 1, a 0.00 b 1.00 c -1.00 d 0.00 tx 10.0 ty 20.0
+convert: {15, 15}
+hit test: green layer
+done

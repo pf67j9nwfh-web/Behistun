@@ -1,0 +1,6 @@
+# 10.6 refused FSExchangeObjects on FAT (msdos had no exchangedata); this Mac swaps the two files there
+# (renamex_np), so the exchange is done and the data and the ._ AppleDouble file move with it. Either is a
+# working safe save. 10.6 also made a ._.Trashes there.
+^exchange objects: 
+^listing 
+^data after rename 

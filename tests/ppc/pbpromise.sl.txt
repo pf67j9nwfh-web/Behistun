@@ -1,0 +1,7 @@
+promise a -> 0
+promise b -> 0
+data a -> 0
+same ref a: flags 0 copy -> 0 len 4
+2nd ref a: flags 0 copy -> 0 len 4
+keeper asked for com.test.b
+2nd ref b: flags 200 copy -> -25133 len -1

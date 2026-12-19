@@ -1,0 +1,28 @@
+device open
+context made, current 1
+AL_VERSION 1.1
+AL_VENDOR Apple Computer Inc.
+AL_RENDERER Software
+ALC extensions present: ALC_EXT_capture 1, AL_EXT_float32 1
+ALC version 1.1
+gen buffers: error 0, valid 1
+buffer data: error 0
+  buffer 0: 22050 Hz, 16 bits, 1 channels, 44100 bytes
+  buffer 1: 11025 Hz, 8 bits, 1 channels, 11025 bytes
+  buffer 2: 44100 Hz, 16 bits, 2 channels, 44100 bytes
+  buffer 3: 22050 Hz, 16 bits, 1 channels, 4410 bytes
+bad format: error 0xa003
+source buffer set 1, state initial
+source position 1.0 2.0 -3.0, pitch 2.0
+distance model 0xd002, error 0
+after play: playing
+at 0.2 s: playing, offset moving
+paused: playing
+ended: stopped after about half a second
+rewound: stopped
+queued 3, error 0
+queue ended: stopped, processed 3, in time
+unqueued: error 0, first 1
+deleted: buffer valid 0
+enum AL_FORMAT_MONO_FLOAT32 0x10010
+close 1

@@ -1,0 +1,10 @@
+png 48x32 depth 24 pixels same
+jpeg 48x32 depth 24
+tiff 48x32 depth 24 pixels same
+bmp 48x32 depth 24 pixels same
+pict 48x32 depth 32 pixels same
+psd 48x32 depth 24 pixels same
+tga 48x32 depth 32 pixels same
+sgi 48x32 depth 24 pixels same
+jp2 48x32 depth 24
+importers many exporters many compressors many

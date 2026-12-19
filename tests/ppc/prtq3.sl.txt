@@ -1,0 +1,6 @@
+paper 612x792 margins 36 36, imageable set
+text view: run 1, pages 3 (3 or more), first line 1, last line 1
+custom pages: run 1, pages 4, drawn 4 or more times, markers 1 1 1 1
+view PDF: made, pages 1, box 200x150
+view EPS: %!PS
+done

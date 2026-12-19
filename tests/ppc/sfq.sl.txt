@@ -1,0 +1,6 @@
+login items: list ok, snapshot empty, resolvable none
+favorites: list ok, snapshot some, resolvable some
+volumes: list ok, snapshot some, resolvable some
+recent apps: list ok, snapshot some, resolvable some
+recent docs: list ok, snapshot some, resolvable some
+recent servers: list ok, snapshot some, resolvable some

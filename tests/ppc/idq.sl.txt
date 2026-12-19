@@ -1,0 +1,16 @@
+getpwuid 1 home matches 1 shell 1
+getpwnam self 1 root 1 nobody 1
+getgrnam staff 1 gid 20
+getgrgid 0 wheel
+getgrouplist 0 some 1
+NSUserName matches 1 full name some
+NSHomeDirectory matches 1
+CSCopyUserName long some short matches 1
+CSCopyMachineName some
+SC computer name some
+SC local host name some
+gethostname 1
+identity query 1 run 0 results 0
+admin group found 0
+NSSound Ping 1 duration 1
+system sound id 0

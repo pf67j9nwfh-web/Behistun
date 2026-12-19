@@ -1,0 +1,24 @@
+AXAPIEnabled 1, AXIsProcessTrusted 1, target found
+application element made; pid right
+role err 0
+  role: AXApplication
+  title: a string (not empty)
+attribute names: err 0, several
+windows: count err 0, some
+windows array: err 0, first an element
+  window role: AXWindow
+  window title: a string (not empty)
+  position a point, size a size
+  position settable: err 0, 1
+  position set to itself: err 0
+  observer: err 0
+  AXMoved added: err 0
+  notifications: some, refcon right
+  AXMoved removed: err 0
+  actions: err 0, some
+  element at the title bar: err 0, found
+  its role: a string
+menu bar: err 0, an element
+  menus: several
+  first menu: a string (not empty)
+system-wide focused application: err 0, an application with a pid

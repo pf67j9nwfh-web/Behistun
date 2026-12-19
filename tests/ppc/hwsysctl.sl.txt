@@ -1,0 +1,20 @@
+hw.cachelinesize       len 8 set
+hw.l1dcachesize        len 8 set
+hw.l1icachesize        len 8 set
+hw.l2cachesize         len 8 set
+hw.l3cachesize         error
+hw.cpusubtype          len 4 set
+hw.cputype             len 4 set
+hw.activecpu           len 4 set
+hw.ncpu                len 4 set
+hw.vectorunit          len 4 set
+hw.optional.altivec    len 4 set
+hw.pagesize            len 8 set
+hw.cpufrequency_max    len 8 set
+hw.busfrequency        len 8 set
+mib HW_CACHELINE       len 4 set
+mib HW_L1DCACHESIZE    len 4 set
+mib HW_L2CACHESIZE     len 4 set
+mib HW_VECTORUNIT      len 4 set
+mib HW_PAGESIZE        len 4 set
+mib HW_NCPU            len 4 set

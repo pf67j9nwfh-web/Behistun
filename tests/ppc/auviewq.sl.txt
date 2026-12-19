@@ -1,0 +1,11 @@
+AUDelay: bundle loaded, factory yes, view yes, size sane
+AUDelay: generic view yes, subviews some, size sane
+AUGraphicEQ: bundle loaded, factory yes, view yes, size sane
+AUGraphicEQ: generic view yes, subviews some, size sane
+AUMatrixReverb: no Cocoa view (-10879)
+AUMatrixReverb: generic view yes, subviews some, size sane
+AUDynamicsProcessor: bundle loaded, factory yes, view yes, size sane
+AUDynamicsProcessor: generic view yes, subviews some, size sane
+AUBandpass: bundle loaded, factory yes, view yes, size sane
+AUBandpass: generic view yes, subviews some, size sane
+done

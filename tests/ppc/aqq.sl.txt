@@ -1,0 +1,14 @@
+AudioQueueNewOutput 0
+SetOfflineRenderFormat 0
+AudioQueueStart 0
+offline render priming 0
+offline render 0 frames 4096 peak near 8000 1
+AUGraphOpen 0 Initialize 0
+generic output render 0 bytes 2048 max below 1 0 above 0.5 1
+graph nodes 2
+sequence tracks 1 length 4.00 beats 4 -> 3.00 s
+events 8
+MIDI data 0 1 starts MThd 1
+MIDI data loaded 0 tracks 1
+encoders some 1 AAC 1 IMA4 1
+AAC format info 0 frames per packet 1024

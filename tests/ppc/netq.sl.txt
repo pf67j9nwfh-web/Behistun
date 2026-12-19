@@ -1,0 +1,13 @@
+getaddrinfo localhost 0 entries some v4 yes
+bind 0 listen 0
+ephemeral port ok
+TCP_NODELAY set
+connect 0
+poll 1 revents in
+tcp echo hELLO
+select 1
+kevent 1 data 5 filter read
+udp dgram
+getifaddrs some lo0 inet yes, if_nametoindex(lo0) ok
+SCDynamicStore ok, global keys some, proxies dict
+reachability 127.0.0.1 ok reachable yes local yes

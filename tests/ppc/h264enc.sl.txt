@@ -1,0 +1,6 @@
+jpeg: compressed yes (jpeg)
+jpeg: round trip error small
+png: compressed yes (png )
+png: round trip error small
+h264: compressed yes (avc1)
+h264: round trip error small

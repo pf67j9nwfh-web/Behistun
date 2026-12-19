@@ -1,0 +1,78 @@
+Helvetica       9: ascent  8 descent  2 widMax   9 leading  1  width  266
+Helvetica      10: ascent  9 descent  2 widMax  10 leading  1  width  276
+Helvetica      12: ascent  9 descent  3 widMax  19 leading  0  width  103
+Helvetica      14: ascent 11 descent  3 widMax  22 leading  0  width  128
+Helvetica      18: ascent 14 descent  4 widMax  28 leading  0  width  165
+Helvetica      24: ascent 18 descent  6 widMax  37 leading  0  width  218
+Times           9: ascent  8 descent  2 widMax   9 leading  1  width  263
+Times          10: ascent  9 descent  2 widMax  10 leading  1  width  362
+Times          12: ascent  9 descent  3 widMax  21 leading  0  width   99
+Times          14: ascent 11 descent  3 widMax  25 leading  0  width  117
+Times          18: ascent 14 descent  4 widMax  31 leading  0  width  152
+Times          24: ascent 18 descent  6 widMax  42 leading  0  width  201
+Geneva          9: ascent 10 descent  2 widMax  12 leading  0  width   91
+Geneva         10: ascent 10 descent  2 widMax  11 leading  1  width   98
+Geneva         12: ascent 12 descent  3 widMax  21 leading  1  width  121
+Geneva         14: ascent 14 descent  3 widMax  25 leading  1  width  142
+Geneva         18: ascent 18 descent  4 widMax  31 leading  2  width  177
+Geneva         24: ascent 24 descent  6 widMax  42 leading  2  width  234
+Lucida Grande   9: ascent  9 descent  2 widMax  15 leading  0  width   95
+Lucida Grande  10: ascent 10 descent  2 widMax  17 leading  0  width   99
+Lucida Grande  12: ascent 12 descent  3 widMax  20 leading  0  width  119
+Lucida Grande  14: ascent 14 descent  3 widMax  23 leading  0  width  142
+Lucida Grande  18: ascent 17 descent  4 widMax  30 leading  0  width  180
+Lucida Grande  24: ascent 23 descent  5 widMax  40 leading  0  width  243
+Courier         9: ascent  8 descent  2 widMax   8 leading  1  width  560
+Courier        10: ascent  9 descent  2 widMax   9 leading  1  width  672
+Courier        12: ascent  9 descent  3 widMax  10 leading  0  width  133
+Courier        14: ascent 11 descent  3 widMax  12 leading  0  width  152
+Courier        18: ascent 14 descent  4 widMax  15 leading  0  width  209
+Courier        24: ascent 18 descent  6 widMax  20 leading  0  width  266
+Arial           9: ascent  8 descent  2 widMax  18 leading  0  width   83
+Arial          10: ascent  9 descent  2 widMax  20 leading  0  width   93
+Arial          12: ascent 11 descent  3 widMax  24 leading  0  width  108
+Arial          14: ascent 13 descent  3 widMax  28 leading  0  width  128
+Arial          18: ascent 16 descent  4 widMax  36 leading  1  width  161
+Arial          24: ascent 22 descent  5 widMax  48 leading  1  width  216
+Monaco          9: ascent  9 descent  2 widMax   6 leading  0  width  114
+Monaco         10: ascent 10 descent  3 widMax   6 leading  0  width  114
+Monaco         12: ascent 12 descent  3 widMax   8 leading  1  width  133
+Monaco         14: ascent 14 descent  3 widMax   9 leading  1  width  152
+Monaco         18: ascent 18 descent  4 widMax  11 leading  2  width  209
+Monaco         24: ascent 24 descent  6 widMax  15 leading  2  width  266
+Times New Roman  9: ascent  8 descent  2 widMax  18 leading  0  width   79
+Times New Roman 10: ascent  9 descent  2 widMax  20 leading  0  width   84
+Times New Roman 12: ascent 11 descent  3 widMax  24 leading  1  width  100
+Times New Roman 14: ascent 12 descent  3 widMax  28 leading  1  width  120
+Times New Roman 18: ascent 16 descent  4 widMax  36 leading  1  width  153
+Times New Roman 24: ascent 21 descent  5 widMax  48 leading  1  width  201
+Georgia         9: ascent  8 descent  2 widMax  11 leading  0  width   94
+Georgia        10: ascent  9 descent  2 widMax  13 leading  0  width   97
+Georgia        12: ascent 11 descent  3 widMax  15 leading  0  width  117
+Georgia        14: ascent 13 descent  3 widMax  18 leading  0  width  130
+Georgia        18: ascent 17 descent  4 widMax  22 leading  0  width  163
+Georgia        24: ascent 22 descent  5 widMax  30 leading  0  width  218
+Verdana         9: ascent  9 descent  2 widMax  14 leading  0  width   99
+Verdana        10: ascent 10 descent  2 widMax  16 leading  0  width  112
+Verdana        12: ascent 12 descent  3 widMax  19 leading  0  width  126
+Verdana        14: ascent 14 descent  3 widMax  22 leading  0  width  144
+Verdana        18: ascent 18 descent  4 widMax  28 leading  0  width  182
+Verdana        24: ascent 24 descent  5 widMax  37 leading  0  width  243
+Courier New     9: ascent  7 descent  3 widMax   6 leading  0  width   95
+Courier New    10: ascent  8 descent  3 widMax   7 leading  0  width  114
+Courier New    12: ascent 10 descent  4 widMax   8 leading  0  width  133
+Courier New    14: ascent 12 descent  4 widMax   9 leading  0  width  152
+Courier New    18: ascent 15 descent  5 widMax  11 leading  0  width  209
+Courier New    24: ascent 20 descent  7 widMax  15 leading  0  width  266
+Marker Felt     9: ascent  8 descent  2 widMax  11 leading  0  width   67
+Marker Felt    10: ascent  9 descent  2 widMax  12 leading  0  width   80
+Marker Felt    12: ascent 10 descent  3 widMax  14 leading  0  width   95
+Marker Felt    14: ascent 12 descent  3 widMax  17 leading  0  width  109
+Marker Felt    18: ascent 16 descent  4 widMax  21 leading  0  width  138
+Marker Felt    24: ascent 21 descent  5 widMax  28 leading  0  width  184
+Trebuchet MS    9: ascent  8 descent  2 widMax  11 leading  0  width   88
+Trebuchet MS   10: ascent  9 descent  2 widMax  12 leading  0  width   91
+Trebuchet MS   12: ascent 11 descent  3 widMax  14 leading  0  width  115
+Trebuchet MS   14: ascent 13 descent  3 widMax  16 leading  0  width  130
+Trebuchet MS   18: ascent 17 descent  4 widMax  21 leading  0  width  164
+Trebuchet MS   24: ascent 23 descent  5 widMax  27 leading  0  width  218

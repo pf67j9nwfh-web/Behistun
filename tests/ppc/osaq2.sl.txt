@@ -1,0 +1,31 @@
+AppleScript component open
+write and read             -> 0 {2, "line two", 17}
+read with delimiter        -> 0 {"line one", "line two"}
+read binary as data        -> 0 "line"
+write list as list         -> 0 {1, "two", 3.5}
+file not found             -> 0 -43
+list folder                -> 0 {"a.txt", "b.txt", "l.dat", "sub", "w.txt"}
+info for                   -> 0 {4, false, "a.txt", "txt"}
+info for folder            -> 0 true
+POSIX path round trip      -> 0 "/private/tmp/osaq2.d/a.txt"
+HFS path ends              -> 0 true
+path to folders            -> 0 {true, true, true, true, true, true}
+path to system             -> 0 {true, true}
+store and load script      -> 0 {42, 43}
+run script text            -> 0 42
+handlers and recursion     -> 0 4.790016E+8
+script object inheritance  -> 0 "BA"
+considering case           -> 0 {false, true}
+date arithmetic            -> 0 {2001, 2, 10, 15, "Saturday", 963}
+numbers                    -> 0 {2, 4, -2, 3.5, "1.0E+20", false}
+coercions                  -> 0 {42, "3", "12", {1}, 3.25, 1}
+lists                      -> 0 {6, 3, {5, 3, 9}, {5, 3, 9, 1, 7}, {7, 1, 9, 3, 5, 0}}
+records                    -> 0 {1, 3, 3}
+text                       -> 0 {"bcd", {"the", "quick", "brown"}, 3, true, true}
+unicode text               -> 0 {4, 233, 8364}
+error numbers              -> 0 -2701
+random in range            -> 0 true
+system attribute           -> 0 true
+do shell script quoting    -> 0 "it's a test"
+time to GMT                -> 0 0
+done

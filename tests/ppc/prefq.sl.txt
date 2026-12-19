@@ -1,0 +1,4 @@
+synchronized: string ok, number 42, array 2, data 3
+not synchronized: string missing, number 0, array -1, data -1
+defaults sees it: 42
+global AppleLocale: present

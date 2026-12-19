@@ -1,0 +1,3 @@
+abort_safely: ok, ok
+semaphore_wait: aborted
+mach_msg receive: interrupted

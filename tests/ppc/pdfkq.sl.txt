@@ -1,0 +1,6 @@
+pages 2
+page 1 text Page 1: The quick brown fox jumps over the lazy dog.
+find haystack 1 on page 2
+page 2 box 612x792
+annotation round trip 2 contents a note
+selection Page 2

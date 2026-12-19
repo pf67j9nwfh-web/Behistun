@@ -1,0 +1,6 @@
+trash folder 0 ends .Trash
+FSMoveObjectToTrashSync 0
+  in trash 1, original gone 1
+  put back 1
+NSWorkspace recycle 1 tag 0, original gone 1
+  found in trash 1

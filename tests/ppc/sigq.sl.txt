@@ -1,0 +1,15 @@
+raise USR1 got 1 onalt 0
+siginfo signo-match 1
+sigaltstack 0
+kill USR1 got 2 onalt 1
+blocked: got 2 pending 1
+unblocked: got 3
+itimer alarms >= 3: 1
+alarm+sigsuspend got 1
+sigwait in thread 31
+child exit 7 SIGCHLD 1
+write to closed pipe -1 EPIPE 1
+SIGPIPE delivered 1
+kevent 1 filter SIGNAL data 1
+kevent 1 filter TIMER
+select timeout 0 waited>=50ms 1

@@ -1,0 +1,9 @@
+A 0
+B 0
+source 0
+rename 0
+dispose 0
+added: child type 2, parent type -1
+setup changed
+property changed: type 2, name
+removed: child type 2, parent type -1

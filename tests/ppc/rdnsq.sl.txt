@@ -1,0 +1,5 @@
+gethostbyaddr 1
+getnameinfo 0 named 1 serv http
+getnameinfo numeric 0 127.0.0.1
+getaddrinfo canonname 0 localhost
+CFHost names 1 resolved 1 some 1

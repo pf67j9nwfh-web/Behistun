@@ -1,0 +1,7 @@
+com.apple.traditional-mac-plain-text: -3030, destinations none
+public.utf16-plain-text: 0, destinations some
+com.apple.pict: 0, destinations some
+public.tiff: 0, destinations some
+public.rtf: -3030, destinations none
+PICT -> TIFF translation: 0
+done

@@ -1,0 +1,2 @@
+# difftest: uname reports this Mac's kernel version, not Darwin 10.8
+^uname 

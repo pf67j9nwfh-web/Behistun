@@ -1,0 +1,8 @@
+file URL into a handle: 0, 25 bytes, same 1
+file URL into a file: 0, 25 bytes, same 1
+missing file: error
+HTTP GET: 0, 25 bytes, same 1
+resource size 25 (0)
+MIME type 
+text/plain (0)
+done

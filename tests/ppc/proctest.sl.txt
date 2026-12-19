@@ -1,0 +1,8 @@
+fork: child exited 3 (pid ok)
+child: argc 3 arg2 via-exec
+fork+exec self: exit 7
+child: argc 3 arg2 via-spawn
+posix_spawn self: err 0 exit 7
+posix_spawn /bin/echo into a pipe: err 0 exit 0 output "spawned-echo"
+system: 5
+popen: popen-ok

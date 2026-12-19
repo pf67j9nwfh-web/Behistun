@@ -1,0 +1,11 @@
+FSNewAlias 0 size 1
+relative alias 0
+resolve 0 changed 0 -> /sub/target.txt
+after rename 0 changed 1 -> /sub/renamed.txt
+after move 0 changed 1 -> /other/moved.txt
+FSCopyAliasInfo 0 target name len 9 has path 1
+alias record type ''? version bytes 0002
+from bytes 0 -> /other/moved.txt
+FSNewAliasFromPath 0 resolve 0 -> /other/moved.txt
+deleted target -43 (fnfErr -43)
+bookmark 1 bytes>100 1 resolve failed name from data 'bm.txt'

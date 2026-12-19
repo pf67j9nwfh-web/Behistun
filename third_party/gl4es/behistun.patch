@@ -1,0 +1,866 @@
+diff --git a/src/gl/apple_shim.c b/src/gl/apple_shim.c
+new file mode 100644
+index 0000000..efb8117
+--- /dev/null
++++ b/src/gl/apple_shim.c
+@@ -0,0 +1,14 @@
++/* apple_shim.c (Behistun): Mach-O has no symbol aliases, so gl4es's public gl* names are not
++   defined on macOS; the few it calls internally by their public name go to its gl4es_ versions.
++   Functions are looked up by name through gl4es_glXGetProcAddress instead. */
++#include "gl4es.h"
++void glGetFloatv(GLenum pname, GLfloat *params) { gl4es_glGetFloatv(pname, params); }
++void glStencilFunc(GLenum func, GLint ref, GLuint mask) { gl4es_glStencilFunc(func, ref, mask); }
++void glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) { gl4es_glStencilOp(fail, zfail, zpass); }
++void gl4es_glXSwapInterval(int interval) { (void)interval; }   /* the swap interval is the host's */
++/* Behistun: the GLES names behind a gl4es texture and framebuffer (ppcx copies a surface texture with GLES) */
++#include "texture.h"
++#include "framebuffers.h"
++glframebuffer_t* find_framebuffer(GLuint framebuffer);
++unsigned behistun_gles_texture(GLenum target, GLuint texture) { gltexture_t *t = gl4es_getTexture(target, texture); return t ? t->glname : 0; }
++unsigned behistun_gles_framebuffer(GLuint framebuffer) { glframebuffer_t *f = find_framebuffer(framebuffer); return f ? f->id : 0; }
+diff --git a/src/gl/arbconverter.c b/src/gl/arbconverter.c
+index c0a7aa5..ec6825d 100644
+--- a/src/gl/arbconverter.c
++++ b/src/gl/arbconverter.c
+@@ -180,7 +180,25 @@ char* gl4es_convertARB(const char* const code, int vertex, char **error_msg, int
+ 			}
+ 		} else {
+ 			// No address
+-			APPEND_OUTPUT("#version 120\n\nvoid main() {\n", 28)
++			APPEND_OUTPUT("#version 120\n\n", 14)
++			// Behistun: RECT samples are 2D samples with their coordinates scaled by gl4es's
++			// per-unit texture adjustment (1/size for a rectangle texture)
++			{
++				int rectDone[32] = {0};
++				for (size_t ri = 0; ri < curStatus.instructions.size; ++ri) {
++					sInstruction *ip = curStatus.instructions.insts[ri];
++					if (ip && ip->vars[3].var == curStatus.texRECT && ip->vars[2].var && ip->vars[2].var->names_count) {
++						int u = atoi(ip->vars[2].var->names[0]);
++						if (u >= 0 && u < 32 && !rectDone[u]) {
++							rectDone[u] = 1;
++							APPEND_OUTPUT("uniform vec2 _gl4es_TexAdjust_", 30)
++							APPEND_OUTPUT2(ip->vars[2].var->names[0])
++							APPEND_OUTPUT(";\n", 2)
++						}
++					}
++				}
++			}
++			APPEND_OUTPUT("void main() {\n", 14)
+ 			if (specialCases.isDepthReplacing) {
+ 				APPEND_OUTPUT("\tvec4 gl4es_FragDepthTemp = vec4(gl_FragDepth);\n", 48)
+ 			}
+diff --git a/src/gl/arbgenerator.c b/src/gl/arbgenerator.c
+index 229bdad..7a9700f 100644
+--- a/src/gl/arbgenerator.c
++++ b/src/gl/arbgenerator.c
+@@ -182,7 +182,7 @@ void generateInstruction(sCurStatus *curStatusPtr, int vertex, char **error_msg,
+ 		}                                                                                                    \
+ 		if ((instPtr->vars[3].var != curStatusPtr->tex1D) && (instPtr->vars[3].var != curStatusPtr->tex2D)   \
+ 		 && (instPtr->vars[3].var != curStatusPtr->tex3D) && (instPtr->vars[3].var != curStatusPtr->texCUBE) \
+-		 /* && (instPtr->vars[3].var != curStatusPtr->texRECT) */) {                                         \
++		 && (instPtr->vars[3].var != curStatusPtr->texRECT) /* Behistun: RECT as 2D, coords scaled */) {    \
+ 			FAIL("Invalid texture sampler target");                                                          \
+ 		}
+ 	
+@@ -311,8 +311,15 @@ void generateInstruction(sCurStatus *curStatusPtr, int vertex, char **error_msg,
+ 	// Textures
+ /* Append a VECTor SaMPler */
+ #define PUSH_VECTSMP(i, j) \
++		if (instPtr->vars[j].var == curStatusPtr->texRECT) {        \
++			APPEND_OUTPUT("(", 1)                                   \
++		}                                                           \
+ 		PUSH_VECTSRC(i)                                             \
+-		if (instPtr->vars[j].var == curStatusPtr->tex1D) {          \
++		if (instPtr->vars[j].var == curStatusPtr->texRECT) {        \
++			APPEND_OUTPUT(".xy * _gl4es_TexAdjust_", 23)            \
++			APPEND_OUTPUT2(instPtr->vars[2].var->names[0])          \
++			APPEND_OUTPUT(")", 1)                                   \
++		} else if (instPtr->vars[j].var == curStatusPtr->tex1D) {   \
+ 			APPEND_OUTPUT(".x", 2)                                  \
+ 		} else if (instPtr->vars[j].var == curStatusPtr->tex2D) {   \
+ 			APPEND_OUTPUT(".xy", 3)                                 \
+@@ -331,7 +338,7 @@ void generateInstruction(sCurStatus *curStatusPtr, int vertex, char **error_msg,
+ 		APPEND_OUTPUT("gl_Sampler", 10)                             \
+ 		if (instPtr->vars[j].var == curStatusPtr->tex1D) {          \
+ 			APPEND_OUTPUT("1D", 2)                                  \
+-		} else if (instPtr->vars[j].var == curStatusPtr->tex2D) {   \
++		} else if ((instPtr->vars[j].var == curStatusPtr->tex2D) || (instPtr->vars[j].var == curStatusPtr->texRECT)) { \
+ 			APPEND_OUTPUT("2D", 2)                                  \
+ 		} else if (instPtr->vars[j].var == curStatusPtr->tex3D) {   \
+ 			APPEND_OUTPUT("3D", 2)                                  \
+@@ -346,7 +353,7 @@ void generateInstruction(sCurStatus *curStatusPtr, int vertex, char **error_msg,
+ #define PUSH_SAMPFCN(i) \
+ 		if (instPtr->vars[i].var == curStatusPtr->tex1D) {          \
+ 			APPEND_OUTPUT("1D", 2)                                  \
+-		} else if (instPtr->vars[i].var == curStatusPtr->tex2D) {   \
++		} else if ((instPtr->vars[i].var == curStatusPtr->tex2D) || (instPtr->vars[i].var == curStatusPtr->texRECT)) { \
+ 			APPEND_OUTPUT("2D", 2)                                  \
+ 		} else if (instPtr->vars[i].var == curStatusPtr->tex3D) {   \
+ 			APPEND_OUTPUT("3D", 2)                                  \
+@@ -978,7 +985,15 @@ void generateInstruction(sCurStatus *curStatusPtr, int vertex, char **error_msg,
+ 		APPEND_OUTPUT("Proj(", 5)
+ 		PUSH_SAMPLER(2, 3)
+ 		APPEND_OUTPUT(", ", 2)
++		if (instPtr->vars[3].var == curStatusPtr->texRECT) {
++			APPEND_OUTPUT("(", 1)
++		}
+ 		PUSH_VECTSRC(1)
++		if (instPtr->vars[3].var == curStatusPtr->texRECT) {
++			APPEND_OUTPUT(" * vec4(_gl4es_TexAdjust_", 25)
++			APPEND_OUTPUT2(instPtr->vars[2].var->names[0])
++			APPEND_OUTPUT(", 1., 1.))", 10)
++		}
+ 		APPEND_OUTPUT(")", 1)
+ 		PUSH_POSTSAT(0)
+ 		FINISH_INST(1)
+diff --git a/src/gl/arbparser.c b/src/gl/arbparser.c
+index d43bc1b..d9a4f73 100644
+--- a/src/gl/arbparser.c
++++ b/src/gl/arbparser.c
+@@ -618,7 +618,7 @@ int resolveOutput(sCurStatus_NewVar *newVar, int vertex, struct sSpecialCases *s
+ 			free(tok);
+ 			specialCases->isDepthReplacing = 1;
+ 			pushArray((sArray*)&newVar->var->init, strdup("gl4es_FragDepthTemp"));
+-			newVar->var->init.strings_total_len = 12;
++			newVar->var->init.strings_total_len = 19;   // Behistun: was 12 ("gl4es_FragDe": Halo's depth-writing programs did not compile)
+ 		} else {
+ 			ARBCONV_DBG_RE("Failed to get output: result.%s\n", tok)
+ 			free(tok);
+@@ -823,6 +823,30 @@ char **resolveParam(sCurStatus_NewVar *newVar, int vertex, int type) {
+ 				ARBCONV_DBG_RE("Failed to get param: state.light(not [)\n")
+ 				return NULL;
+ 			}
++		} else if (!strcmp(tok, "fog")) {
++			// Behistun: state.fog.color / state.fog.params (Halo's vertex programs)
++			free(tok);
++			tok = popFIFO((sArray*)newVar);
++			if (!tok) {
++				ARBCONV_DBG_RE("Failed to get param: state.fog(tok NULL)\n")
++				return NULL;
++			} else if (!strcmp(tok, "color")) {
++				free(tok);
++				char **r = (char**)calloc(2, sizeof(char*));
++				r[0] = strdup("gl_Fog.color");
++				r[1] = NULL;
++				return r;
++			} else if (!strcmp(tok, "params")) {
++				free(tok);
++				char **r = (char**)calloc(2, sizeof(char*));
++				r[0] = strdup("vec4(gl_Fog.density, gl_Fog.start, gl_Fog.end, gl_Fog.scale)");
++				r[1] = NULL;
++				return r;
++			} else {
++				ARBCONV_DBG_RE("Failed to get param: state.fog.%s\n", tok)
++				free(tok);
++				return NULL;
++			}
+ 		} else if (!strcmp(tok, "lightmodel")) {
+ 			free(tok);
+ 			tok = popFIFO((sArray*)newVar);
+diff --git a/src/gl/blit.c b/src/gl/blit.c
+index 5482db5..c832fc6 100644
+--- a/src/gl/blit.c
++++ b/src/gl/blit.c
+@@ -214,6 +214,7 @@ void gl4es_blitTexture_gles2(GLuint texture,
+             SHUT_LOGE("Failed to produce blit fragment shader.\n%s", log);
+             free(glstate->blit);
+             glstate->blit = NULL;
++            return;   // Behistun: it went on with NULL
+         }
+     
+         src[0] = _blit_fsh_alpha;
+@@ -229,6 +230,7 @@ void gl4es_blitTexture_gles2(GLuint texture,
+             SHUT_LOGE("Failed to produce blit with alpha fragment shader.\n%s", log);
+             free(glstate->blit);
+             glstate->blit = NULL;
++            return;   // Behistun: it went on with NULL
+         }
+     
+         src[0] = _blit_vsh;
+@@ -244,6 +246,7 @@ void gl4es_blitTexture_gles2(GLuint texture,
+             SHUT_LOGE("Failed to produce blit vertex shader.\n%s", log);
+             free(glstate->blit);
+             glstate->blit = NULL;
++            return;   // Behistun: it went on with NULL
+         }
+     
+         src[0] = _blit_vsh_alpha;
+@@ -259,6 +262,7 @@ void gl4es_blitTexture_gles2(GLuint texture,
+             SHUT_LOGE("Failed to produce blit with alpha vertex shader.\n%s", log);
+             free(glstate->blit);
+             glstate->blit = NULL;
++            return;   // Behistun: it went on with NULL
+         }
+ 
+         glstate->blit->program = gles_glCreateProgram();
+@@ -270,9 +274,12 @@ void gl4es_blitTexture_gles2(GLuint texture,
+         gles_glGetProgramiv( glstate->blit->program, GL_LINK_STATUS, &success );
+         if( !success )
+         {
+-            SHUT_LOGE("Failed to link blit program.\n");
++            {   LOAD_GLES2(glGetProgramInfoLog); char plog[600] = "";   /* Behistun: why */
++                gles_glGetProgramInfoLog(glstate->blit->program, sizeof plog - 1, NULL, plog);
++                SHUT_LOGE("Failed to link blit program: %s\n", plog); }
+             free(glstate->blit);
+             glstate->blit = NULL;
++            return;   // Behistun: it went on with NULL
+         }
+         GLuint oldprog = glstate->gleshard->program;
+         gles_glUseProgram(glstate->blit->program);
+@@ -290,12 +297,16 @@ void gl4es_blitTexture_gles2(GLuint texture,
+             SHUT_LOGE("Failed to link blit program.\n");
+             free(glstate->blit);
+             glstate->blit = NULL;
++            return;   // Behistun: it went on with NULL
+         }
+         gles_glUseProgram(glstate->blit->program_alpha);
+         gles_glUniform1i( gles_glGetUniformLocation( glstate->blit->program_alpha, "uTex" ), 0 );
+         gles_glUseProgram(oldprog);
+     }
+ 
++    // Behistun: when the blit programs could not be made (an intermittent link failure at Mini vMac's start),
++    // nothing is drawn this time and they are tried again on the next blit - it dereferenced NULL and the app died
++    if (!glstate->blit) return;
+     int customvp = (vpwidth>0.0);
+     GLfloat w2 = 2.0f / (customvp?vpwidth:glstate->raster.viewport.width);
+     GLfloat h2 = 2.0f / (customvp?vpheight:glstate->raster.viewport.height);
+@@ -317,7 +328,10 @@ void gl4es_blitTexture_gles2(GLuint texture,
+     tex[2] = rw;  tex[3] = sh;
+     tex[4] = rw;  tex[5] = rh;
+     tex[6] = sw;  tex[7] = rh;
+-    gl4es_glDisable(GL_BLEND);
++    // Behistun: only a plain copy ignores blending; glDrawPixels / glBitmap fragments are blended
++    // like any others (Build-a-lot 2 draws its text as GL_LUMINANCE_ALPHA glDrawPixels glyphs over
++    // its scene: opaque white boxes without the blend)
++    if (mode == BLIT_OPAQUE) gl4es_glDisable(GL_BLEND);
+     int alpha = 0;
+     switch (mode) {
+         case BLIT_OPAQUE:
+@@ -378,6 +392,12 @@ void gl4es_blitTexture(GLuint texture,
+ 
+     if(glstate->actual_tex2d[0] != texture)
+         gles_glBindTexture(GL_TEXTURE_2D, texture);
++    {   /* Behistun: the blit draws with gles_glDrawArrays, which skips realize_textures(): apply the
++           texture's own sampler state (a fresh raster texture otherwise keeps GLES's default
++           NEAREST_MIPMAP_LINEAR minification with one level - incomplete, and sampled as black) */
++        gltexture_t *bt = gl4es_getTexture(GL_TEXTURE_2D, texture);
++        if (bt) realize_1texture(GL_TEXTURE_2D, 0, bt, &bt->sampler);
++    }
+ 
+     if(hardext.esversion==1) {
+         if(!IS_TEX2D(tmp))
+diff --git a/src/gl/directstate.c b/src/gl/directstate.c
+index a2c7edb..e94fc81 100644
+--- a/src/gl/directstate.c
++++ b/src/gl/directstate.c
+@@ -366,7 +366,11 @@ void APIENTRY_GL4ES gl4es_glEnableClientStateIndexed(GLenum array, GLuint index)
+         errorShim(GL_INVALID_ENUM);
+     }
+ }
++#ifdef __APPLE__
++void APIENTRY_GL4ES gl4es_glEnableClientStatei(GLenum array, GLuint index) { gl4es_glEnableClientStateIndexed(array, index); }
++#else
+ AliasDecl(void,gl4es_glEnableClientStatei,(GLenum array, GLuint index),gl4es_glEnableClientStateIndexed);
++#endif
+ 
+ void APIENTRY_GL4ES gl4es_glDisableClientStateIndexed(GLenum array, GLuint index) {
+     DBG(printf("glDisableClientStateIndexed(%s, %d)\n", PrintEnum(array), index);)
+@@ -380,7 +384,11 @@ void APIENTRY_GL4ES gl4es_glDisableClientStateIndexed(GLenum array, GLuint index
+         errorShim(GL_INVALID_ENUM);
+     }
+ }
++#ifdef __APPLE__
++void APIENTRY_GL4ES gl4es_glDisableClientStatei(GLenum array, GLuint index) { gl4es_glDisableClientStateIndexed(array, index); }
++#else
+ AliasDecl(void,gl4es_glDisableClientStatei,(GLenum array, GLuint index),gl4es_glDisableClientStateIndexed);
++#endif
+ 
+ void APIENTRY_GL4ES gl4es_glEnableVertexArray(GLuint vaobj, GLenum array) {
+     DBG(printf("glEnableVertexArray(%d, %s)\n", vaobj, PrintEnum(array));)
+diff --git a/src/gl/enable.c b/src/gl/enable.c
+index 142223b..e4dc51a 100644
+--- a/src/gl/enable.c
++++ b/src/gl/enable.c
+@@ -435,6 +435,8 @@ GLboolean APIENTRY_GL4ES gl4es_glIsEnabled(GLenum cap) {
+         // ARB_vertex_program
+         isenabled(GL_VERTEX_PROGRAM_ARB, vertex_arb);
+         isenabled(GL_VERTEX_PROGRAM_TWO_SIDE_ARB, vertex_two_side_arb);
++        // ARB_fragment_program (Behistun: it fell through to GLES, which answered false)
++        isenabled(GL_FRAGMENT_PROGRAM_ARB, fragment_arb);
+         default:
+             errorGL();
+             return gles_glIsEnabled(cap);
+diff --git a/src/gl/fpe.c b/src/gl/fpe.c
+index a3d0d27..8fb697d 100644
+--- a/src/gl/fpe.c
++++ b/src/gl/fpe.c
+@@ -359,6 +359,11 @@ void APIENTRY_GL4ES fpe_oldprogram(fpe_state_t* state) {
+     } else {
+         // use vertex need to build default fragment shader
+         gl4es_glShaderSource(glstate->fpe->frag, 1, fpe_FragmentShader(&old_vtx->shader->need, state), NULL);
++        {   // Behistun: GL4ES_DUMPFPE=n logs the first n of these generated fragment shaders (debug)
++            static int nd = -1;
++            if (nd < 0) nd = getenv("GL4ES_DUMPFPE") ? atoi(getenv("GL4ES_DUMPFPE")) : 0;
++            if (nd > 0) { nd--; printf("LIBGL: ARB vertex program %u, fixed-function fragment shader:\n%s\n", state->vertex_prg_id, fpe_FragmentShader(&old_vtx->shader->need, state)[0]); }
++        }
+         gl4es_glCompileShader(glstate->fpe->frag);
+         gl4es_glGetShaderiv(glstate->fpe->frag, GL_COMPILE_STATUS, &status);
+         if(status!=GL_TRUE) {
+@@ -1453,6 +1458,18 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
+                 GoUniformfv(glprogram, glprogram->builtin_texadjust[i], 2, 1, tex->adjustxy);
+         }
+     }
++    for (int k=0; k<glprogram->num_rectadj; k++) {   // Behistun: rectangle samplers
++        int u = GetUniformi(glprogram, glprogram->rectadj_sampler[k]);
++        if(u<0 || u>=hardext.maxtex) continue;
++        gltexture_t* tex = glstate->texture.bound[u][ENABLED_TEXTURE_RECTANGLE];
++        if(!tex || !tex->valid) tex = glstate->texture.bound[u][ENABLED_TEX2D];
++        GLfloat a[2] = {1.f, 1.f};
++        if(tex && tex->valid) {
++            int w = tex->nwidth>0?tex->nwidth:tex->width, h = tex->nheight>0?tex->nheight:tex->height;
++            if(w>0 && h>0) { a[0] = 1.f/w; a[1] = 1.f/h; }
++        }
++        GoUniformfv(glprogram, glprogram->rectadj[k], 2, 1, a);
++    }
+     // oldprograms
+     if(glprogram->last_vert && glprogram->last_vert->old) {
+         if(glprogram->has_vtx_progenv) {
+@@ -1717,6 +1734,7 @@ void builtin_Init(program_t *glprogram) {
+         }
+         glprogram->builtin_texsampler[i] = -1;
+         glprogram->builtin_texadjust[i] = -1;
++    glprogram->num_rectadj = 0;
+     }
+     glprogram->builtin_fog.color = -1;
+     glprogram->builtin_fog.density = -1;
+@@ -2082,6 +2100,15 @@ int builtin_CheckUniform(program_t *glprogram, char* name, GLint id, int size) {
+             return 1;
+         }
+     }
++    if(strncmp(name, "_gl4es_RectAdj_", 15)==0) {   // Behistun: a rectangle sampler's 1/size (shaderconv.c)
++        LOAD_GLES2(glGetUniformLocation);
++        if(glprogram->num_rectadj<MAX_TEX) {
++            glprogram->rectadj[glprogram->num_rectadj] = id;
++            glprogram->rectadj_sampler[glprogram->num_rectadj] = gles_glGetUniformLocation(glprogram->id, name+15);
++            glprogram->num_rectadj++;
++        }
++        return 1;
++    }
+     if(strncmp(name, fpetexAdjust_code, strlen(fpetexAdjust_code))==0) {
+         // it a Texture env color
+         int l = strlen(fpetexAdjust_code);
+diff --git a/src/gl/fpe_shader.c b/src/gl/fpe_shader.c
+index 7b22ef7..e7e68ce 100644
+--- a/src/gl/fpe_shader.c
++++ b/src/gl/fpe_shader.c
+@@ -1374,7 +1374,17 @@ const char* const* fpe_FragmentShader(shaderconv_need_t* need, fpe_state_t *stat
+         ShadAppend("fColor.a *= _gl4es_PointCov;\n");
+ 
+     //*** Add secondary color
+-    if(light_separate || secondary) {
++    // Behistun: with an ARB vertex program and the fixed-function fragment stage, the secondary
++    // colour the program writes is added only with GL_COLOR_SUM on, as on a Mac. gl4es added it
++    // whenever the program wrote one: Halo's sky program leaves fade factors there (meant for its
++    // fragment programs) and its menu background came out white. GL4ES_ARBVP_COLORSUM=1: as before.
++    int addsec = secondary;
++    if(!is_default && !state->colorsum) {
++        static int keep = -1;
++        if (keep < 0) keep = getenv("GL4ES_ARBVP_COLORSUM") ? 1 : 0;
++        if (!keep) addsec = 0;
++    }
++    if(light_separate || addsec) {
+         if(comments) {
+             sprintf(buff, "// Add Secondary color (%s %s)\n", light_separate?"light":"", secondary?"secondary":"");
+             ShadAppend(buff);
+@@ -1675,7 +1685,67 @@ const char* const* fpe_CustomVertexShader(const char* initial, fpe_state_t* stat
+     ShadAppend(initial);
+ 
+     int color = default_fragment?(strstr(initial, "_gl4es_Color")?0:1):0;   // need to add a simple color variant?
+-if(default_fragment) printf("fpe_CustomVertexShader(%p, %p, %d)\n%s\ncolor=%d\n", initial, state, default_fragment, initial, color);
++    // Behistun: an ARB vertex program with the fixed-function fragment stage. The fragment
++    // shader fpe_FragmentShader makes reads Color, SecColor, FogSrc and _gl4es_TexCoord_<n>
++    // (typed by the texture target), but the converted vertex program wrote gl_FrontColor &c.,
++    // which become other varyings: the link failed ("FRAGMENT varying SecColor does not match
++    // any VERTEX varying") and nothing was drawn (Halo: black screen). The program's outputs go
++    // to globals here, and a wrapping main() copies them into the varyings the fragment reads.
++    if(default_fragment && !getenv("GL4ES_NO_ARBVTXFPE")) {
++        int ver = (strncmp(shad, "#version", 8)==0);
++        char* nl = ver?strchr(shad, '\n'):NULL;
++        size_t pre = nl?(size_t)(nl+1-shad):0;
++        char hdr[4096];
++        int fogsrc3 = state->fog && state->fogsource!=FPE_FOG_SRC_COORD && state->fogdist==FPE_FOG_DIST_RADIAL;
++        shad = gl4es_inplace_replace(shad, &shad_cap, "gl_FrontSecondaryColor", "oah_FrontSecColor");
++        shad = gl4es_inplace_replace(shad, &shad_cap, "gl_FrontColor", "oah_FrontColor");
++        shad = gl4es_inplace_replace(shad, &shad_cap, "gl_FogFragCoord", "oah_FogFragCoord");
++        shad = gl4es_inplace_replace(shad, &shad_cap, "gl_TexCoord", "oah_TexCoord");
++        shad = gl4es_inplace_replace(shad, &shad_cap, "main", "_gl4es_main");
++        strcpy(hdr, "vec4 oah_FrontColor = vec4(1.);\nvec4 oah_FrontSecColor = vec4(0.);\nfloat oah_FogFragCoord = 0.;\nvec4 oah_TexCoord[8];\n"
++                    "varying lowp vec4 Color;\nvarying vec4 SecColor;\n");
++        strcat(hdr, fogsrc3?"varying highp vec3 FogSrc;\n":"varying highp float FogSrc;\n");
++        for (int i=0; i<hardext.maxtex && i<8; i++) {
++            int t = state->texture[i].textype;
++            if(t) {
++                sprintf(buff, "varying highp %s _gl4es_TexCoord_%d;\n", texvecsize[t-1], i);
++                strcat(hdr, buff);
++                if(state->texture[i].texadjust) {
++                    sprintf(buff, "uniform vec2 _gl4es_TexAdjust_%d;\n", i);
++                    strcat(hdr, buff);
++                }
++            }
++        }
++        shad = gl4es_inplace_insert(shad+pre, hdr, shad, &shad_cap);
++        ShadAppend("\nvoid main() {\n");
++        ShadAppend("for (int oah_i=0; oah_i<8; ++oah_i) oah_TexCoord[oah_i] = vec4(0., 0., 0., 1.);\n");
++        ShadAppend("_gl4es_main();\n");
++        ShadAppend("Color = oah_FrontColor;\nSecColor = oah_FrontSecColor;\n");
++        ShadAppend(fogsrc3?"FogSrc = vec3(oah_FogFragCoord, 0., 0.);\n":"FogSrc = oah_FogFragCoord;\n");
++        for (int i=0; i<hardext.maxtex && i<8; i++) {
++            int t = state->texture[i].textype;
++            if(t) {
++                sprintf(buff, "_gl4es_TexCoord_%d = oah_TexCoord[%d].%s;\n", i, i, texxyzsize[t-1]);
++                ShadAppend(buff);
++                if(state->texture[i].texadjust) {
++                    sprintf(buff, "_gl4es_TexCoord_%d.xy *= _gl4es_TexAdjust_%d;\n", i, i);
++                    ShadAppend(buff);
++                }
++            }
++        }
++        if(planes) {
++            for (int i=0; i<hardext.maxplanes; i++) {
++                if((planes>>i)&1) {
++                    sprintf(buff, "uniform highp vec4 _gl4es_ClipPlane_%d;\nvarying mediump float clippedvertex_%d;\n", i, i);
++                    shad = gl4es_inplace_insert(shad+pre, buff, shad, &shad_cap);
++                    sprintf(buff, "clippedvertex_%d = dot(%s, _gl4es_ClipPlane_%d);\n", i, strstr(shad, "gl4es_ClipVertex")?"gl4es_ClipVertex":"gl_ModelViewMatrix * gl_Vertex", i);
++                    ShadAppend(buff);
++                }
++            }
++        }
++        ShadAppend("}");
++        return (const char* const*)&shad;
++    }
+     // add some uniform and varying
+     if(planes) {
+         for (int i=0; i<hardext.maxplanes; i++) {
+diff --git a/src/gl/getter.c b/src/gl/getter.c
+index 4f6fb99..0c3fe3d 100644
+--- a/src/gl/getter.c
++++ b/src/gl/getter.c
+@@ -10,6 +10,11 @@
+ #include "matvec.h"
+ #include "line.h"
+ #include "texgen.h"
++#ifndef GL_CURRENT_RASTER_COLOR
++#define GL_CURRENT_RASTER_COLOR 0x0B04
++#define GL_CURRENT_RASTER_POSITION 0x0B07
++#define GL_CURRENT_RASTER_POSITION_VALID 0x0B08
++#endif
+ 
+ #ifndef GL_LINE_WIDTH_GRANULARITY
+ #define GL_LINE_WIDTH_GRANULARITY 0x0B23
+@@ -945,6 +950,7 @@ void APIENTRY_GL4ES gl4es_glGetIntegerv(GLenum pname, GLint *params) {
+             for (dummy=0; dummy<4; dummy++)
+                 params[dummy]=glstate->fog.color[dummy];
+             break;
++        case GL_CURRENT_RASTER_COLOR:   // Behistun: the current color (gl4es keeps no raster color)
+         case GL_CURRENT_COLOR:
+             for (dummy=0; dummy<4; dummy++)
+                 params[dummy]=glstate->color[dummy];
+@@ -1065,9 +1071,16 @@ void APIENTRY_GL4ES gl4es_glGetFloatv(GLenum pname, GLfloat *params) {
+         case GL_FOG_COLOR:
+             memcpy(params, glstate->fog.color, 4*sizeof(GLfloat));
+             break;
++        case GL_CURRENT_RASTER_COLOR:   // Behistun: the current color (gl4es keeps no raster color)
+         case GL_CURRENT_COLOR:
+             memcpy(params, glstate->color, 4*sizeof(GLfloat));
+             break;
++        case GL_CURRENT_RASTER_POSITION:   // Behistun (an unanswered query left the caller's buffer as it was)
++            params[0] = glstate->raster.rPos.x; params[1] = glstate->raster.rPos.y; params[2] = glstate->raster.rPos.z; params[3] = 1.0f;
++            break;
++        case GL_CURRENT_RASTER_POSITION_VALID:
++            params[0] = glstate->raster.rPos_valid ? 1.0f : 0.0f;
++            break;
+         case GL_CURRENT_SECONDARY_COLOR:
+             memcpy(params, glstate->secondary, 4*sizeof(GLfloat));
+             break;
+@@ -1169,6 +1182,7 @@ void APIENTRY_GL4ES gl4es_glGetDoublev(GLenum pname, GLdouble *params) {
+             memcpy(tmp, glstate->fog.color, 4*sizeof(GLfloat));
+             for(int i=0; i<4; i++) params[i] = tmp[i];
+             break;
++        case GL_CURRENT_RASTER_COLOR:   // Behistun: the current color (gl4es keeps no raster color)
+         case GL_CURRENT_COLOR:
+             memcpy(tmp, glstate->color, 4*sizeof(GLfloat));
+             for(int i=0; i<4; i++) params[i] = tmp[i];
+diff --git a/src/gl/glstate.c b/src/gl/glstate.c
+index 5532147..dc6c200 100644
+--- a/src/gl/glstate.c
++++ b/src/gl/glstate.c
+@@ -80,7 +80,8 @@ void* NewGLState(void* shared_glstate, int es2only) {
+             (*copy_state->shared_cnt)++;
+         glstate->shared_cnt = copy_state->shared_cnt;
+         glstate->headlists = copy_state->headlists;
+-        glstate->actual_tex2d = copy_state->actual_tex2d;
++        // (Behistun: actual_tex2d is not shared - it caches what is bound in this context's GLES
++        //  context, and each gl4es state runs on its own EGL context)
+         glstate->texture.list = copy_state->texture.list;
+         glstate->glsl = copy_state->glsl;
+         //glstate->gleshard = copy_state->gleshard; // Not shared (at least not the VA)
+@@ -154,11 +155,8 @@ void* NewGLState(void* shared_glstate, int es2only) {
+ 		k = kh_put(gllisthead, list, 1, &ret);
+ 		kh_del(gllisthead, list, k);
+     }
+-    // actual_tex2d
+-    if(!shared_glstate)
+-    {
+-        glstate->actual_tex2d = (GLuint*)calloc(MAX_TEX, sizeof(GLuint));
+-    }
++    // actual_tex2d: per state (see above)
++    glstate->actual_tex2d = (GLuint*)calloc(MAX_TEX, sizeof(GLuint));
+     // glsl
+     glstate->gleshard = (gleshard_t*)calloc(1, sizeof(gleshard_t)); // Not shared!
+     if(!shared_glstate)
+@@ -490,8 +488,7 @@ void DeleteGLState(void* oldstate) {
+     if(glstate == state)
+         glstate = (oldstate==DEFAULT_STATE)?NULL:&default_glstate;
+ 
+-    if(!state->shared_cnt)
+-        free(state->actual_tex2d);
++    free(state->actual_tex2d);   // (Behistun: never shared)
+     
+     #define free_hashmap(T, N, K, F)        \
+     if(state->N)                            \
+diff --git a/src/gl/program.c b/src/gl/program.c
+index 2eaeb02..a272ea6 100644
+--- a/src/gl/program.c
++++ b/src/gl/program.c
+@@ -597,6 +597,10 @@ static void fill_program(program_t *glprogram)
+         DBG(else printf("LIBGL: Warning, getting Uniform #%d info failed with %s\n", i, PrintEnum(e2));)
+     }
+     free(name);
++    // Behistun: a rectangle sampler (a sampler2D for ES, shaderconv.c) takes the unit's rectangle texture
++    for (int k=0; k<glprogram->num_rectadj; k++)
++        for (int t=0; t<tu_idx; t++)
++            if(glprogram->texunits[t].id==glprogram->rectadj_sampler[k]) glprogram->texunits[t].type = TU_RECTANGLE;
+     // reset uniform cache
+     if(glprogram->cache.cap < uniform_cache) {
+         glprogram->cache.cap=uniform_cache;
+diff --git a/src/gl/program.h b/src/gl/program.h
+index a788da4..ddfa90e 100644
+--- a/src/gl/program.h
++++ b/src/gl/program.h
+@@ -254,6 +254,10 @@ typedef struct {
+     GLint                           builtin_texenvalphascale[MAX_TEX];
+     GLint                           builtin_texadjust[MAX_TEX];
+     int                             has_builtin_texadjust;
++    // Behistun: GLSL rectangle samplers (shaderconv.c): the 1/size uniform and its sampler's location
++    GLint                           rectadj[MAX_TEX];
++    GLint                           rectadj_sampler[MAX_TEX];
++    int                             num_rectadj;
+     texunit_t                       texunits[MAX_TEX];
+     int                             has_builtin_blendcolor;
+     GLint                           builtin_blendcolor;
+diff --git a/src/gl/raster.c b/src/gl/raster.c
+index 42dd49f..ed4c04f 100644
+--- a/src/gl/raster.c
++++ b/src/gl/raster.c
+@@ -438,8 +438,10 @@ void APIENTRY_GL4ES gl4es_glBitmap(GLsizei width, GLsizei height, GLfloat xorig,
+   }
+ 
+ 	// get start/end of drawed pixel
+-	float zoomx = glstate->raster.raster_zoomx;
+-	float zoomy = glstate->raster.raster_zoomy;
++	// Behistun: glPixelZoom does not apply to glBitmap (OpenGL 2.1, 3.7.1). Fractal Explorer draws its
++	// frame with a zoom of (1, -1) and its text with glBitmap: with the zoom, no glyph was drawn.
++	float zoomx = 1.0f;
++	float zoomy = 1.0f;
+ 	int sx, sy, ex, ey;
+ 	sx = 0;
+ 	sy = 0;
+diff --git a/src/gl/shaderconv.c b/src/gl/shaderconv.c
+index 3d0f46b..30dbd99 100644
+--- a/src/gl/shaderconv.c
++++ b/src/gl/shaderconv.c
+@@ -1,6 +1,7 @@
+ #include "shaderconv.h"
+ 
+ #include <stdio.h>
++#include <ctype.h>
+ #include "../glx/hardext.h"
+ #include "debug.h"
+ #include "fpe_shader.h"
+@@ -420,6 +421,15 @@ static const char* gl_ProgramLocal= "gl_ProgramLocal";
+ 
+ static const char* gl_Samplers1D = "gl_Sampler1D_";
+ static const char* gl_Samplers2D = "gl_Sampler2D_";
++// Behistun: GLSL ES 1.00 has no 3D textures (sampler3D becomes sampler2D below): texture3D samples the
++// 2D texture at the coordinate's xy instead of failing the whole program (Halo's fragment programs)
++static const char* texture3DAlt =
++"vec4 _gl4es_texture3D(sampler2D sampler, vec3 coord) {\n"
++" return texture2D(sampler, coord.xy);\n"
++"}\n"
++"vec4 _gl4es_texture3D(sampler2D sampler, vec3 coord, float bias) {\n"
++" return texture2D(sampler, coord.xy, bias);\n"
++"}\n";
+ static const char* gl_Samplers3D = "gl_Sampler3D_";
+ static const char* gl_SamplersCube = "gl_SamplerCube_";
+ static const char* gl4es_Samplers1D = "_gl4es_Sampler1D_";
+@@ -437,6 +447,97 @@ static const char* gl4es_VertexAttrib = "_gl4es_VertexAttrib_";
+ char gl_VA[MAX_VATTRIB][32] = {0};
+ char gl4es_VA[MAX_VATTRIB][32] = {0};
+ 
++/* Behistun: GL_ARB_texture_rectangle in GLSL. ES has no rectangle samplers and takes texel coordinates
++   nowhere: "uniform sampler2DRect s" becomes a sampler2D plus "uniform vec2 _gl4es_RectAdj_s" (1/size of the
++   texture bound to s's unit, set when drawing: fpe.c), texture2DRect(s, c) becomes texture2D(s, (c) * that)
++   and texture2DRectProj scales the coordinates' xy the same way. The #extension line goes. Keynote '09's
++   transitions and builds (Bolt.sfxplugin): every fragment shader failed and the effects did not draw.
++   A rectangle sampler passed as a function parameter is left as it was. GL4ES_NO_RECTGLSL=1: as before. */
++static int rect_isid(char c) { return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'; }
++static char* rect_convert(char* src, int* size, int isVertex)
++{
++  if(getenv("GL4ES_NO_RECTGLSL") || !strstr(src, "sampler2DRect")) return src;
++  char names[16][64]; int nn = 0;
++  // the uniforms that are rectangle samplers
++  for(const char* p = src; (p = strstr(p, "sampler2DRect")); p += 13) {
++    if(rect_isid(p[13]) || (p>src && rect_isid(p[-1]))) continue;
++    const char* q = p; while(q>src && (q[-1]==' '||q[-1]=='\t'||q[-1]=='\n'||q[-1]=='\r')) q--;
++    // a precision qualifier may sit between uniform and the type
++    const char* w = q; while(w>src && rect_isid(w[-1])) w--;
++    if((q-w==5 && !strncmp(w, "lowp", 4)) || (q-w==7 && !strncmp(w, "mediump", 7)) || (q-w==5 && !strncmp(w, "highp", 5))) {
++      q = w; while(q>src && (q[-1]==' '||q[-1]=='\t'||q[-1]=='\n'||q[-1]=='\r')) q--;
++    }
++    if(q-src<7 || strncmp(q-7, "uniform", 7) || (q-7>src && rect_isid(q[-8]))) continue;
++    const char* n = p+13; while(*n==' '||*n=='\t') n++;
++    int l = 0; while(rect_isid(n[l])) l++;
++    if(!l || l>=60 || nn>=16) continue;
++    memcpy(names[nn], n, l); names[nn][l] = 0; nn++;
++  }
++  // a new text: the calls rewritten
++  int cap = strlen(src)*2 + 4096 + nn*256, o = 0; char* out = malloc(cap); int used_proj = 0;
++  const char* p = src;
++  while(*p) {
++    if(o > cap-1024) { cap *= 2; out = realloc(out, cap); }
++    if(!strncmp(p, "#extension", 10)) {
++      const char* e = strchr(p, '\n'); int ll = e ? (int)(e-p) : (int)strlen(p);
++      char line[256]; int cl = ll<255?ll:255; memcpy(line, p, cl); line[cl] = 0;
++      if(strstr(line, "GL_ARB_texture_rectangle")) { p += ll; continue; }
++    }
++    if(!strncmp(p, "texture2DRect", 13) && (p==src || !rect_isid(p[-1]))) {
++      int proj = !strncmp(p+13, "Proj", 4) && !rect_isid(p[17]);
++      if(proj || !rect_isid(p[13])) {
++        const char* a = p + (proj?17:13); while(*a==' '||*a=='\t') a++;
++        if(*a=='(') {
++          const char* n = a+1; while(*n==' '||*n=='\t') n++;
++          int l = 0; while(rect_isid(n[l])) l++;
++          int k, known = -1; for(k=0; k<nn; k++) if((int)strlen(names[k])==l && !strncmp(names[k], n, l)) known = k;
++          const char* c = n+l; while(*c==' '||*c=='\t') c++;
++          if(known>=0 && *c==',') {
++            const char* b = c+1; int depth = 0; const char* e = b;
++            while(*e && !(depth==0 && *e==')')) { if(*e=='('||*e=='[') depth++; else if(*e==')'||*e==']') depth--; e++; }
++            if(*e==')') {
++              int bl = (int)(e-b);
++              while(o + bl + 256 > cap) { cap *= 2; out = realloc(out, cap); }
++              if(proj) { used_proj = 1; o += sprintf(out+o, "texture2DProj(%s, _gl4es_rectproj(", names[known]); }
++              else o += sprintf(out+o, "texture2D(%s, (", names[known]);
++              memcpy(out+o, b, bl); o += bl;
++              o += sprintf(out+o, proj ? "), _gl4es_RectAdj_%s))" : ") * _gl4es_RectAdj_%s)", names[known]);
++              p = e+1; continue;
++            }
++          }
++        }
++      }
++    }
++    if(!strncmp(p, "sampler2DRect", 13) && !rect_isid(p[13]) && (p==src || !rect_isid(p[-1]))) {
++      // only the uniforms' type changes (a parameter's stays, and so does its compile error)
++      const char* n = p+13; while(*n==' '||*n=='\t') n++;
++      int l = 0; while(rect_isid(n[l])) l++;
++      int k, known = 0; for(k=0; k<nn; k++) if((int)strlen(names[k])==l && !strncmp(names[k], n, l)) known = 1;
++      if(known) { memcpy(out+o, "sampler2D", 9); o += 9; p += 13; continue; }
++    }
++    out[o++] = *p++;
++  }
++  out[o] = 0;
++  // the declarations, after the first line that declares one of the samplers' uniforms... simplest: at the top
++  // of the body (after #version / #extension / precision lines)
++  char decl[16*96+512] = ""; int dl = 0;
++  for(int k=0; k<nn; k++) dl += sprintf(decl+dl, "uniform vec2 _gl4es_RectAdj_%s;\n", names[k]);
++  if(used_proj) dl += sprintf(decl+dl, "vec3 _gl4es_rectproj(vec3 c, vec2 a) { return vec3(c.xy * a, c.z); }\nvec4 _gl4es_rectproj(vec4 c, vec2 a) { return vec4(c.xy * a, c.zw); }\n");
++  // after the last line starting with '#' or "precision" at the head
++  char* ins = out;
++  for(;;) {
++    char* q = ins; while(*q==' '||*q=='\t'||*q=='\r'||*q=='\n') q++;
++    if(*q=='#' || !strncmp(q, "precision", 9)) { char* e = strchr(q, '\n'); if(!e) break; ins = e+1; }
++    else break;
++  }
++  int pre = (int)(ins-out), olen = o;
++  char* res = malloc(olen + dl + 1);
++  memcpy(res, out, pre); memcpy(res+pre, decl, dl); memcpy(res+pre+dl, out+pre, olen-pre+1);
++  free(out); free(src);
++  *size = olen + dl + 1;
++  return res;
++}
++
+ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need)
+ {
+   #define ShadAppend(S) Tmp = gl4es_append(Tmp, &tmpsize, S)
+@@ -559,7 +660,22 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need)
+ 
+   Tmp = gl4es_inplace_insert(gl4es_getline(Tmp, headline-1), "#define GL4ES\n", Tmp, &tmpsize);
+ 
+-  int derivatives = (strstr(pBuffer, "dFdx(") || strstr(pBuffer, "dFdy(") || strstr(pBuffer, "fwidth("))?1:0;
++  /* (also "fwidth (uv)": Apple's iWork shaders put a space before the parenthesis, the extension
++     was not enabled and the shader failed: "'GL_OES_standard_derivatives' : extension is disabled") */
++  int derivatives = 0;
++  {
++    static const char* const dn[] = { "dFdx", "dFdy", "fwidth", NULL };
++    for (int di = 0; dn[di] && !derivatives; ++di) {
++      const char* q = pBuffer;
++      size_t dl = strlen(dn[di]);
++      while ((q = strstr(q, dn[di]))) {
++        const char* e = q + dl;
++        while (*e == ' ' || *e == '\t') ++e;
++        if (*e == '(' && (q == pBuffer || !(isalnum((unsigned char)q[-1]) || q[-1] == '_'))) { derivatives = 1; break; }
++        q += dl;
++      }
++    }
++  }
+   const char* GLESUseDerivative = "#extension GL_OES_standard_derivatives : enable\n";
+   // complete fake value... A better thing should be use....
+   const char* GLESFakeDerivative = "float dFdx(float p) {return 0.0001;}\nvec2 dFdx(vec2 p) {return vec2(0.0001);}\nvec3 dFdx(vec3 p) {return vec3(0.0001);}\n"
+@@ -604,6 +720,11 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need)
+       const char* GLESUseShaderLod = "#extension GL_EXT_shader_texture_lod : enable\n";
+       Tmp = gl4es_inplace_insert(gl4es_getline(Tmp, 1), GLESUseShaderLod, Tmp, &tmpsize);
+   }
++  Tmp = rect_convert(Tmp, &tmpsize, isVertex);
++  if(!isVertex && gl4es_find_string(Tmp, "texture3D")) {
++      Tmp = gl4es_inplace_replace(Tmp, &tmpsize, "texture3D", "_gl4es_texture3D");
++      Tmp = gl4es_inplace_insert(gl4es_getline(Tmp, headline), texture3DAlt, Tmp, &tmpsize);
++  }
+   if(!isVertex && (gl4es_find_string(Tmp, "texture2DLod"))) {
+       if(hardext.shaderlod) {
+         Tmp = gl4es_inplace_replace(Tmp, &tmpsize, "texture2DLod", "texture2DLodEXT");
+@@ -745,6 +866,21 @@ char* ConvertShader(const char* pEntry, int isVertex, shaderconv_need_t *need)
+         for (int i=0; i<MAX_VATTRIB; ++i) {
+           char A[100];
+           if(gl4es_find_string(Tmp, gl_VA[i])) {
++            // Behistun: generic attribute i shares location i with a built-in attribute (NV aliasing).
++            // When that built-in is declared too, it is the one bound to location i, and a separate
++            // _gl4es_VertexAttrib_i was left unbound and read nothing (Halo: vertex.attrib[0] next to
++            // gl_Vertex, all of its 3D geometry collapsed), so read the built-in instead.
++            const char* alias = NULL;
++            if(hardext.maxvattrib>8) {
++              int n = sizeof(builtin_attrib)/sizeof(builtin_attrib_t);
++              for (int k=0; k<n && !alias; k++)
++                if(builtin_attrib[k].attrib==i && !strcmp(builtin_attrib[k].type, "vec4") && gl4es_find_string(Tmp, builtin_attrib[k].name))
++                  alias = builtin_attrib[k].name;
++            }
++            if(alias) {
++              Tmp = gl4es_inplace_replace(Tmp, &tmpsize, gl_VA[i], alias);
++              continue;
++            }
+             sprintf(A, "attribute highp vec4 %s%d;\n", gl4es_VertexAttrib, i);
+             Tmp = gl4es_inplace_replace(Tmp, &tmpsize, gl_VA[i], gl4es_VA[i]);
+             Tmp = gl4es_inplace_insert(gl4es_getline(Tmp, headline++), A, Tmp, &tmpsize);
+@@ -1321,12 +1457,13 @@ const char* hasBuiltinAttrib(const char* vertexShader, int Att) {
+               ret = builtin_attrib_compressed[i].name;
+       }
+     }
+-    if (!ret)
+-      return NULL;
+-    if(strstr(vertexShader, ret)) // it's here!
++    // Behistun: indices with no built-in (1 = weight, 6, 7 in the ARB map) can still be generic
++    // attributes of an old program; they were left unbound and read nothing (Halo's skinning weights
++    // in vertex.attrib[6]: the menu's ring came out torn).
++    if (ret && strstr(vertexShader, ret)) // it's here!
+       return ret;
+     // check for old program generic vertex attribs
+-    if(strstr(vertexShader, gl4es_VA[Att]))
++    if(Att < MAX_VATTRIB && gl4es_find_string(vertexShader, gl4es_VA[Att]))
+       return gl4es_VA[Att];
+     // nope
+     return NULL;
+diff --git a/src/gl/texture_params.c b/src/gl/texture_params.c
+index b5763c3..4fe8844 100644
+--- a/src/gl/texture_params.c
++++ b/src/gl/texture_params.c
+@@ -188,6 +188,22 @@ void APIENTRY_GL4ES gl4es_glBindTexture(GLenum target, GLuint texture) {
+         const GLuint itarget = what_target(target);
+ 
+         tex = gl4es_getTexture(target, texture);
++        // Behistun: a texture keeps the target it was first bound to; binding it to another one is
++        // GL_INVALID_OPERATION and changes nothing. gl4es bound it anyway: Halo binds its 8x8 2D
++        // texture 1 to GL_TEXTURE_RECTANGLE on unit 3 (left enabled, GL_REPLACE), which a Mac
++        // refuses, and here that grey texture replaced every fixed-function pixel of the menu.
++        // GL4ES_TEXTARGET_ANY=1: as before.
++        if (texture && !tex->target && target != GL_PROXY_TEXTURE_2D)
++            tex->target = target;   // glGenTextures leaves it unset: the first bind gives it
++        if (texture && tex->target && tex->target != target) {
++            static int any = -1;
++            if (any < 0) any = getenv("GL4ES_TEXTARGET_ANY") ? 1 : 0;
++            if (!any && what_target(tex->target) != itarget
++                && !(target == GL_TEXTURE_CUBE_MAP && tex->target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && tex->target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)) {
++                errorShim(GL_INVALID_OPERATION);
++                return;
++            }
++        }
+         if (glstate->texture.bound[glstate->texture.active][itarget] == tex)
+             return;
+         
+@@ -855,11 +871,24 @@ void realize_textures(int drawing) {
+ #else
+     DBG(printf("realize_textures(%d), glstate->bound_changed=%d, glstate->enable.texture[0]=%X glsate->actual_tex2d[0]=%u\n", drawing, glstate->bound_changed, glstate->enable.texture[0], glstate->actual_tex2d[0]);)
+ #endif
+-    for (int i=0; i<glstate->bound_changed; i++) {
++    // Behistun: with a GLSL program that has rectangle samplers, the program says which of a unit's textures
++    // it samples (a shader needs no glEnable): each unit is looked at, not only the ones whose binding changed
++    program_t *rprog = (glstate->glsl->program && glstate->glsl->glprogram && glstate->glsl->glprogram->num_rectadj) ? glstate->glsl->glprogram : NULL;
++    int nunits = glstate->bound_changed;
++    if(rprog && nunits<hardext.maxtex) nunits = hardext.maxtex;
++    for (int i=0; i<nunits; i++) {
+         // get highest priority texture unit
+         int tmp = glstate->enable.texture[glstate->texture.active];
+         int tgt = ENABLED_TEX2D; // default to TEX2D
+-        if(IS_TEX3D(tmp))
++        int byprog = -1;
++        if(rprog) {
++            for(int t=0; t<MAX_TEX && rprog->texunits[t].type; t++)
++                if(GetUniformi(rprog, rprog->texunits[t].id)==i) { byprog = rprog->texunits[t].type-1; break; }
++            if(byprog<0 && i>=glstate->bound_changed) continue;
++        }
++        if(byprog>=0)
++            tgt = byprog;
++        else if(IS_TEX3D(tmp))
+             tgt = ENABLED_TEX3D;
+         else if(IS_TEXTURE_RECTANGLE(tmp))
+             tgt = ENABLED_TEXTURE_RECTANGLE;
+@@ -930,7 +959,7 @@ void realize_textures(int drawing) {
+             else
+                 tex->mipmap_need = (is_mipmap_needed(&tex->sampler) && (hardext.esversion!=1) && !tex->npot)?1:0;
+             if(tex->mipmap_need && !tex->mipmap_done) {
+-                if(!tex->mipmap_auto) {
++                if(!tex->mipmap_auto && tex->valid) {   // Behistun: not on a texture without an image (GL_INVALID_OPERATION on ANGLE)
+                     // should check if glGenerateMipmap exist, and fall back to no mipmap if not
+                     LOAD_GLES2_OR_OES(glGenerateMipmap);
+                     gles_glGenerateMipmap(GL_TEXTURE_2D);
+diff --git a/src/gl/texture_read.c b/src/gl/texture_read.c
+index 2d70cd9..bf0f01b 100644
+--- a/src/gl/texture_read.c
++++ b/src/gl/texture_read.c
+@@ -64,6 +64,9 @@ void APIENTRY_GL4ES gl4es_glCopyTexImage2D(GLenum target,  GLint level,  GLenum
+     }
+     int copytex = ((bound->format==GL_RGBA && bound->type==GL_UNSIGNED_BYTE) 
+         || (bound->format==glstate->fbo.current_fb->read_format && bound->type==glstate->fbo.current_fb->read_type));
++    // Behistun: the GLES copy takes the target as it is; a rectangle (or other emulated) target is
++    // GL_TEXTURE_2D underneath and its size has to be recorded: go through gl4es_glTexImage2D
++    if (target != GL_TEXTURE_2D) copytex = 0;
+ 
+     if (copytex) {
+         GLenum fmt;
+@@ -150,7 +153,8 @@ void APIENTRY_GL4ES gl4es_glCopyTexSubImage2D(GLenum target, GLint level, GLint
+         copytex = ((bound->format==GL_RGBA && bound->type==GL_UNSIGNED_BYTE) 
+             || (bound->format==glstate->fbo.current_fb->read_format && bound->type==glstate->fbo.current_fb->read_type));
+         if (copytex || !glstate->colormask[0] || !glstate->colormask[1] || !glstate->colormask[2] || !glstate->colormask[3]) {
+-            gles_glCopyTexSubImage2D(target, level, xoffset, yoffset, x, y, width, height);
++            // Behistun: GLES gets the target gl4es keeps the texture at (a rectangle texture is GL_TEXTURE_2D there)
++            gles_glCopyTexSubImage2D(map_tex_target(target), level, xoffset, yoffset, x, y, width, height);
+             if(((((bound->max_level == level) && (level || bound->mipmap_need)) && (globals4es.automipmap!=3) && (bound->mipmap_need!=0))) && !(bound->max_level==bound->base_level && bound->base_level==0)) {
+                 LOAD_GLES2_OR_OES(glGenerateMipmap);
+                 if(gles_glGenerateMipmap)

@@ -1,0 +1,25 @@
+caught Deep: depth 7
+finally 1
+inner finally
+outer caught Deep
+rethrowing First
+rethrown caught First
+range: NSRangeException
+caught a string object: a string
+inv int 42
+inv double 8.7500
+inv float 3.50
+inv long long 700000001
+inv char f
+inv BOOL 1
+inv NSRect {{1.5, 2.5}, {30, 40}}
+inv NSPoint {2.5, 4.5}
+inv struct of 3 doubles 1.50 3.00 4.50
+inv 15 mixed arguments 120.0
+proxy NSRect {{3, 4}, {5, 6}} double 10.000 trip 1.0 2.0 3.0, 3 forwarded
+msgSend_stret {{7, 8}, {9, 10}} double 6.50
+KVC frame {{1, 2}, {3, 4}} scale 2.5
+blocks 3.75
+block sort 2,3,6,7,10
+block enumerate 104
+afterDelay fired with later

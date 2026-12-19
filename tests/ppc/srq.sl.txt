@@ -1,0 +1,9 @@
+gestalt 0 version some
+open system 0
+listening modes 0
+new recognizer 0
+new language model 0
+items 3
+item 2 'close the window' (0)
+set language model 0
+close 0

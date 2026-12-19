@@ -1,0 +1,9 @@
+udp sendto 12 peek 12 'datagram one' recvfrom 12 'datagram one' from loopback 1 port matches 1
+connected udp send 3 'two' short read 4 '0123' rest dropped 1
+SO_REUSEADDR set 0 get 1 len 4 nodelay 1 rcvbuf>=65536 1 linger set 0 get 1/5 rcvtimeo set 0 get 2.500000 type 1 nosigpipe 0
+nb connect -1 einprogress 1 select 1 so_error 0 peer port matches 1 waitall 8 'abcdefgh' after shutdown read 0 half-open write 4 read 4 'back'
+refused so_error ECONNREFUSED 1
+ipv6 bind 0 connect 0 read 'v6' peer ::1
+getaddrinfo numeric 0 results 1 family 2 port 8080 getnameinfo 0 127.0.0.1:8080 v6 8 localhost 0 pton 1 0a010203 pton6 1 ntop6 fe80::1:2 aton c0a80114
+services ftp 21 udp 17
+CFSocket setaddress 0 accepted 1

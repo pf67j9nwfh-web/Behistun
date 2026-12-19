@@ -1,0 +1,59 @@
+InMemory store: open
+  inserted 15, has changes 1
+  save 1
+  by name (localized): adam, Bea, carl, Émile, Zoë
+  age > 30, by age desc: Émile, adam, Zoë
+  name BEGINSWITH[cd] 'e': Émile
+  books.@count >= 3: Émile, carl
+  books of owners under 40: Bea book 0, Bea book 1, carl book 0, carl book 1, carl book 2, carl book 3
+  sum of ages 182, avg score 5.200000
+  Émile book 2: blob <0302ff00 01020304>, owner born 94608000
+  carl book 2: blob <0402ff00 01020304>, owner born 126144000
+  save without a name: 0 (error 1570)
+  after deleting carl: save 1, people 4, books 6
+SQLite store: open
+  inserted 15, has changes 1
+  save 1
+  by name (localized): adam, Bea, carl, Émile, Zoë
+  age > 30, by age desc: Émile, adam, Zoë
+  name BEGINSWITH[cd] 'e': Émile
+  books.@count >= 3: carl, Émile
+  books of owners under 40: Bea book 0, Bea book 1, carl book 0, carl book 1, carl book 2, carl book 3
+  sum of ages 182, avg score 5.200000
+  carl book 2: blob <0402ff00 01020304>, owner born 126144000
+  Émile book 2: blob <0302ff00 01020304>, owner born 94608000
+  save without a name: 0 (error 1570)
+  after deleting carl: save 1, people 4, books 6
+  reopened: yes, people 4, books 6
+  reopened, by name: adam, Bea, Émile, Zoë
+XML store: open
+  inserted 15, has changes 1
+  save 1
+  by name (localized): adam, Bea, carl, Émile, Zoë
+  age > 30, by age desc: Émile, adam, Zoë
+  name BEGINSWITH[cd] 'e': Émile
+  books.@count >= 3: Émile, carl
+  books of owners under 40: Bea book 0, Bea book 1, carl book 0, carl book 1, carl book 2, carl book 3
+  sum of ages 182, avg score 5.200000
+  Émile book 2: blob <0302ff00 01020304>, owner born 94608000
+  carl book 2: blob <0402ff00 01020304>, owner born 126144000
+  save without a name: 0 (error 1570)
+  after deleting carl: save 1, people 4, books 6
+  reopened: yes, people 4, books 6
+  reopened, by name: adam, Bea, Émile, Zoë
+Binary store: open
+  inserted 15, has changes 1
+  save 1
+  by name (localized): adam, Bea, carl, Émile, Zoë
+  age > 30, by age desc: Émile, adam, Zoë
+  name BEGINSWITH[cd] 'e': Émile
+  books.@count >= 3: Émile, carl
+  books of owners under 40: Bea book 0, Bea book 1, carl book 0, carl book 1, carl book 2, carl book 3
+  sum of ages 182, avg score 5.200000
+  Émile book 2: blob <0302ff00 01020304>, owner born 94608000
+  carl book 2: blob <0402ff00 01020304>, owner born 126144000
+  save without a name: 0 (error 1570)
+  after deleting carl: save 1, people 4, books 6
+  reopened: yes, people 4, books 6
+  reopened, by name: adam, Bea, Émile, Zoë
+undo: second -> (null) -> second

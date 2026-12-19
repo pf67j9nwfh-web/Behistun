@@ -1,0 +1,8 @@
+rgb 1.00 0.00 0.00 -> cmyk 0 205 240 1
+rgb 0.00 1.00 0.00 -> cmyk 112 0 160 0
+rgb 0.00 0.00 1.00 -> cmyk 222 156 0 0
+rgb 0.50 0.50 0.50 -> cmyk 109 89 81 2
+rgb 1.00 1.00 1.00 -> cmyk 0 0 0 0
+rgb 0.2 0.6 0.9 -> gray 143
+generic CMYK ICC bytes 54588
+description 'Generic CMYK Profile'

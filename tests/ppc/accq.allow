@@ -1,0 +1,7 @@
+# Rosetta rounds the product in vmaddfp (and in double fmadd: see fmaq); a PowerPC fuses it, and so does ppcx.
+# vDSP_conv and the FFT add up AltiVec multiply-adds, so their last digit can differ from this Rosetta reference.
+^vDSP_conv 
+^fft re sum 
+^fft \|X5\| 
+^vDSP_dotpr 
+^sdot 

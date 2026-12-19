@@ -1,0 +1,36 @@
+MIT License with modifications
+
+Copyright (c) 2026 Behistun contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+Any third parties that use Behistun must mention the fact they are in a readily accessible
+location to all end users in their documentation and the application itself in a place
+that is not intentionally hidden or otherwise placed in a deceptive manner.
+A link to this repository must also be included.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---------------------------------------------------------------------------
+Exceptions
+
+bin/gl/arm64 holds third-party libraries, each under its own license: gl4es (MIT)
+and ANGLE (BSD 3-clause, with the notices of the components it is built with).
+See third_party/README.md and bin/gl/NOTICES.txt.
+
+This repository contains no other Apple software. Rosetta, Mac OS X (macOS), and its
+frameworks are Apple's intellectual property.

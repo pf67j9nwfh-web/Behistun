@@ -1,0 +1,6 @@
+1: 1024x768 RGBA texture -> centre ff0000ff, err 0
+2: 640x480 RGBA texture -> centre ff0000ff, err 0
+3: 640x480 RGBA texture -> centre 00ffffff, err 0
+4: 1024x768 YCbCr texture -> centre ffffffff, err 0
+5: 640x480 YCbCr texture -> centre ffffffff, err 0
+6: 640x480 YCbCr texture -> centre ffffffff, err 0

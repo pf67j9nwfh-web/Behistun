@@ -1,0 +1,28 @@
+MPLibraryIsLoaded 1 processors some 1
+semaphore wait 0
+semaphore wait 0
+semaphore wait 0
+queue sum 6609
+event 0 flags e
+event again -29296
+termination sum 3030 count 3000
+semaphore timeout -29296
+MPAllocateAligned 1 aligned 1 clear 1
+MPDelayUntil 50 ms ok 1
+MPCurrentTaskID 1
+TempNewHandle 0 1 size 1000
+MaxBlock some 1 FreeMem some 1
+HGetState locked bit 1 restored 1
+HandToHand 0 copy 1 same 1
+Munger 5 size 9 text 012ab6789
+PtrAndHand 0 size 11 end XY
+RecoverHandle same 1
+GetSharedLibrary CarbonLib 0 conn 1
+FindSymbol TickCount 0 found 1 class 2
+FindSymbol missing -2802
+CountSymbols some 1
+GetSharedLibrary missing -2804
+PBGetCatInfo /tmp 0 dir 1 same id 1
+PBDirCreate 0 new id 1
+PBHDelete 0 again -43
+PBHGetVolParms 0 version some 1

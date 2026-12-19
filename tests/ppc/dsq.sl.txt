@@ -1,0 +1,7 @@
+mach receive sources: 150, cancel handlers missing 0
+dead-name sources: 150, cancel handlers missing 0
+data/timer/read sources: 150, cancel handlers missing 0
+mach receive sources on a global queue: 100, cancel handlers missing 0
+8 threads at once, 320 sources: cancel handlers missing 0
+cancel handlers run 870 of 870
+events seen: yes
