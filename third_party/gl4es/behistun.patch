@@ -1,3 +1,16 @@
+diff --git a/src/config.h b/src/config.h
+index 2243472..a9f86f3 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -17,7 +17,7 @@
+ #define MAX_VTX_PROG_ENV_PARAMS 96
+ #define MAX_VTX_PROG_LOC_PARAMS 96
+ #define MAX_FRG_PROG_ENV_PARAMS 24
+-#define MAX_FRG_PROG_LOC_PARAMS 24
++#define MAX_FRG_PROG_LOC_PARAMS 64
+ #define MAX_DRAW_BUFFERS    16
+ 
+ #endif // _GL4ES_MAIN_CONFIG_H
 diff --git a/src/gl/apple_shim.c b/src/gl/apple_shim.c
 new file mode 100644
 index 0000000..efb8117
@@ -277,6 +290,33 @@ index a2c7edb..e94fc81 100644
  
  void APIENTRY_GL4ES gl4es_glEnableVertexArray(GLuint vaobj, GLenum array) {
      DBG(printf("glEnableVertexArray(%d, %s)\n", vaobj, PrintEnum(array));)
+diff --git a/src/gl/drawing.c b/src/gl/drawing.c
+index b3de0a9..82c92f6 100644
+--- a/src/gl/drawing.c
++++ b/src/gl/drawing.c
+@@ -441,12 +441,17 @@ if(count>500000) return;
+             }
+         }
+ 
+-        for (int aa=0; aa<hardext.maxtex; aa++) {
+-            if (!IS_TEX2D(glstate->enable.texture[aa]) && (IS_ANYTEX(glstate->enable.texture[aa]))) {
+-                gl4es_glActiveTexture(GL_TEXTURE0+aa);
+-                realize_active();
+-                gles_glDisable(GL_TEXTURE_2D);
++        if (hardext.esversion==1) {
++            GLuint old_act = glstate->texture.active;
++            for (int aa=0; aa<hardext.maxtex; aa++) {
++                if (!IS_TEX2D(glstate->enable.texture[aa]) && (IS_ANYTEX(glstate->enable.texture[aa]))) {
++                    gl4es_glActiveTexture(GL_TEXTURE0+aa);
++                    realize_active();
++                    gles_glDisable(GL_TEXTURE_2D);
++                }
+             }
++            if (glstate->texture.active!=old_act)
++                gl4es_glActiveTexture(GL_TEXTURE0+old_act);
+         }
+         if (glstate->texture.client!=old_tex)
+             TEXTURE(old_tex);
 diff --git a/src/gl/enable.c b/src/gl/enable.c
 index 142223b..e4dc51a 100644
 --- a/src/gl/enable.c
@@ -291,7 +331,7 @@ index 142223b..e4dc51a 100644
              errorGL();
              return gles_glIsEnabled(cap);
 diff --git a/src/gl/fpe.c b/src/gl/fpe.c
-index a3d0d27..8fb697d 100644
+index a3d0d27..8f2d262 100644
 --- a/src/gl/fpe.c
 +++ b/src/gl/fpe.c
 @@ -359,6 +359,11 @@ void APIENTRY_GL4ES fpe_oldprogram(fpe_state_t* state) {
@@ -306,7 +346,35 @@ index a3d0d27..8fb697d 100644
          gl4es_glCompileShader(glstate->fpe->frag);
          gl4es_glGetShaderiv(glstate->fpe->frag, GL_COMPILE_STATUS, &status);
          if(status!=GL_TRUE) {
-@@ -1453,6 +1458,18 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
+@@ -1185,6 +1190,7 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
+         }
+     }
+     program_t *glprogram = glstate->gleshard->glprogram;
++    if(glprogram && glprogram->last_frag && glprogram->last_frag->old) realize_textures(1);
+     // Texture Unit managements
+     int need_hackfbo = 0;
+     int tu_idx = 0;
+@@ -1446,13 +1452,37 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
+     }
+     if(glprogram->has_builtin_texadjust)
+     {
++        int arbfp = (glprogram->last_frag && glprogram->last_frag->old);
+         for (int i=0; i<hardext.maxtex; i++) {
++            if(glprogram->builtin_texadjust[i]==-1) continue;
++            gltexture_t* tex = NULL;
++            if(arbfp) {
++                tex = glstate->texture.bound[i][ENABLED_TEXTURE_RECTANGLE];
++                if(tex && tex->valid) {
++                    int w = tex->nwidth>0?tex->nwidth:tex->width, h = tex->nheight>0?tex->nheight:tex->height;
++                    GLfloat a[2] = { w>0?1.f/w:1.f, h>0?1.f/h:1.f };
++                    GoUniformfv(glprogram, glprogram->builtin_texadjust[i], 2, 1, a);
++                    continue;
++                }
++            }
+             int tt = fpe_gettexture(i);
+-            gltexture_t* tex = (tt==-1)?NULL:glstate->texture.bound[i][tt];
++            tex = (tt==-1)?NULL:glstate->texture.bound[i][tt];
+             if(tex && tex->valid)
                  GoUniformfv(glprogram, glprogram->builtin_texadjust[i], 2, 1, tex->adjustxy);
          }
      }
@@ -325,7 +393,7 @@ index a3d0d27..8fb697d 100644
      // oldprograms
      if(glprogram->last_vert && glprogram->last_vert->old) {
          if(glprogram->has_vtx_progenv) {
-@@ -1717,6 +1734,7 @@ void builtin_Init(program_t *glprogram) {
+@@ -1717,6 +1747,7 @@ void builtin_Init(program_t *glprogram) {
          }
          glprogram->builtin_texsampler[i] = -1;
          glprogram->builtin_texadjust[i] = -1;
@@ -333,7 +401,7 @@ index a3d0d27..8fb697d 100644
      }
      glprogram->builtin_fog.color = -1;
      glprogram->builtin_fog.density = -1;
-@@ -2082,6 +2100,15 @@ int builtin_CheckUniform(program_t *glprogram, char* name, GLint id, int size) {
+@@ -2082,6 +2113,15 @@ int builtin_CheckUniform(program_t *glprogram, char* name, GLint id, int size) {
              return 1;
          }
      }
@@ -442,7 +510,7 @@ index 7b22ef7..e7e68ce 100644
      if(planes) {
          for (int i=0; i<hardext.maxplanes; i++) {
 diff --git a/src/gl/getter.c b/src/gl/getter.c
-index 4f6fb99..0c3fe3d 100644
+index 4f6fb99..3e84b57 100644
 --- a/src/gl/getter.c
 +++ b/src/gl/getter.c
 @@ -10,6 +10,11 @@
@@ -457,6 +525,15 @@ index 4f6fb99..0c3fe3d 100644
  
  #ifndef GL_LINE_WIDTH_GRANULARITY
  #define GL_LINE_WIDTH_GRANULARITY 0x0B23
+@@ -140,7 +145,7 @@ void BuildExtensionsList() {
+ //                "GL_EXT_blend_logic_op "
+ 				);
+         if(!globals4es.notexrect)
+-            strcat(extensions, "GL_ARB_texture_rectangle ");
++            strcat(extensions, "GL_ARB_texture_rectangle GL_EXT_texture_rectangle ");
+         if(globals4es.vabgra)
+             strcat(extensions, "GL_ARB_vertex_array_bgra ");
+ 		if(globals4es.npot>=1)
 @@ -945,6 +950,7 @@ void APIENTRY_GL4ES gl4es_glGetIntegerv(GLenum pname, GLint *params) {
              for (dummy=0; dummy<4; dummy++)
                  params[dummy]=glstate->fog.color[dummy];
@@ -777,8 +854,32 @@ index 3d0f46b..30dbd99 100644
        return gl4es_VA[Att];
      // nope
      return NULL;
+diff --git a/src/gl/texture_compressed.c b/src/gl/texture_compressed.c
+index 25d2d74..8cafb16 100644
+--- a/src/gl/texture_compressed.c
++++ b/src/gl/texture_compressed.c
+@@ -206,6 +206,7 @@ void APIENTRY_GL4ES gl4es_glCompressedTexImage2D(GLenum target, GLint level, GLe
+     GLenum type = GL_UNSIGNED_BYTE;
+         
+     if (isDXTc(internalformat)) {
++        if(!level) { bound->mipmap_auto = 0; bound->mipmap_done = 0; }
+         if(level && bound->mipmap_auto==1)
+             return; // nothing to do
+         GLvoid *pixels, *half;
+@@ -366,10 +367,7 @@ void APIENTRY_GL4ES gl4es_glCompressedTexSubImage2D(GLenum target, GLint level,
+     int complexAlpha = 0;
+     int transparent0 = (format==GL_COMPRESSED_RGBA_S3TC_DXT1_EXT || format==GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT)?1:0;
+     if (isDXTc(format)) {
+-        if(level) {
+-            noerrorShim();
+-            return;
+-        }
++        if(!level) { bound->mipmap_auto = 0; bound->mipmap_done = 0; }
+         int srgb = isDXTcSRGB(format);
+         GLvoid *pixels;
+         if ((width&3) || (height&3)) {	// can happens :(
 diff --git a/src/gl/texture_params.c b/src/gl/texture_params.c
-index b5763c3..4fe8844 100644
+index b5763c3..fd213ec 100644
 --- a/src/gl/texture_params.c
 +++ b/src/gl/texture_params.c
 @@ -188,6 +188,22 @@ void APIENTRY_GL4ES gl4es_glBindTexture(GLenum target, GLuint texture) {
@@ -804,25 +905,47 @@ index b5763c3..4fe8844 100644
          if (glstate->texture.bound[glstate->texture.active][itarget] == tex)
              return;
          
-@@ -855,11 +871,24 @@ void realize_textures(int drawing) {
+@@ -205,6 +221,7 @@ void APIENTRY_GL4ES gl4es_glBindTexture(GLenum target, GLuint texture) {
+             case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y:
+             case GL_TEXTURE_CUBE_MAP_POSITIVE_Z:
+             case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z:
++                realize_active();
+                 gles_glBindTexture(target, tex?tex->glname:0);
+                 break;
+             case GL_TEXTURE_1D:
+@@ -855,11 +872,37 @@ void realize_textures(int drawing) {
  #else
      DBG(printf("realize_textures(%d), glstate->bound_changed=%d, glstate->enable.texture[0]=%X glsate->actual_tex2d[0]=%u\n", drawing, glstate->bound_changed, glstate->enable.texture[0], glstate->actual_tex2d[0]);)
  #endif
 -    for (int i=0; i<glstate->bound_changed; i++) {
 +    // Behistun: with a GLSL program that has rectangle samplers, the program says which of a unit's textures
 +    // it samples (a shader needs no glEnable): each unit is looked at, not only the ones whose binding changed
-+    program_t *rprog = (glstate->glsl->program && glstate->glsl->glprogram && glstate->glsl->glprogram->num_rectadj) ? glstate->glsl->glprogram : NULL;
++    program_t *rprog = (glstate->glsl->program && glstate->glsl->glprogram && glstate->glsl->glprogram->num_rectadj) ? glstate->glsl->glprogram : (glstate->fpe && glstate->fpe->glprogram && glstate->fpe->glprogram->num_rectadj) ? glstate->fpe->glprogram : NULL;
++    program_t *arbfp = (!rprog && glstate->gleshard && glstate->gleshard->glprogram && glstate->gleshard->glprogram->last_frag && glstate->gleshard->glprogram->last_frag->old) ? glstate->gleshard->glprogram : NULL;
 +    int nunits = glstate->bound_changed;
-+    if(rprog && nunits<hardext.maxtex) nunits = hardext.maxtex;
++    if((rprog || arbfp) && nunits<hardext.maxtex) nunits = hardext.maxtex;
 +    for (int i=0; i<nunits; i++) {
          // get highest priority texture unit
-         int tmp = glstate->enable.texture[glstate->texture.active];
+-        int tmp = glstate->enable.texture[glstate->texture.active];
++        int tmp = glstate->enable.texture[i];
          int tgt = ENABLED_TEX2D; // default to TEX2D
 -        if(IS_TEX3D(tmp))
 +        int byprog = -1;
 +        if(rprog) {
 +            for(int t=0; t<MAX_TEX && rprog->texunits[t].type; t++)
 +                if(GetUniformi(rprog, rprog->texunits[t].id)==i) { byprog = rprog->texunits[t].type-1; break; }
++            if(byprog<0 && i>=glstate->bound_changed) continue;
++        } else if(arbfp) {
++            if(arbfp->has_builtin_texadjust && arbfp->builtin_texadjust[i]!=-1)
++                byprog = ENABLED_TEXTURE_RECTANGLE;
++            else if(arbfp->has_samplers2d && arbfp->samplers2d[i]!=-1)
++                byprog = ENABLED_TEX2D;
++            else if(arbfp->has_samplers1d && arbfp->samplers1d[i]!=-1)
++                byprog = ENABLED_TEX1D;
++            else if(arbfp->has_samplers3d && arbfp->samplers3d[i]!=-1)
++                byprog = ENABLED_TEX3D;
++            else if(arbfp->has_samplersCube && arbfp->samplersCube[i]!=-1)
++                byprog = ENABLED_CUBE_MAP;
 +            if(byprog<0 && i>=glstate->bound_changed) continue;
 +        }
 +        if(byprog>=0)
@@ -831,7 +954,7 @@ index b5763c3..4fe8844 100644
              tgt = ENABLED_TEX3D;
          else if(IS_TEXTURE_RECTANGLE(tmp))
              tgt = ENABLED_TEXTURE_RECTANGLE;
-@@ -930,7 +959,7 @@ void realize_textures(int drawing) {
+@@ -930,7 +973,7 @@ void realize_textures(int drawing) {
              else
                  tex->mipmap_need = (is_mipmap_needed(&tex->sampler) && (hardext.esversion!=1) && !tex->npot)?1:0;
              if(tex->mipmap_need && !tex->mipmap_done) {

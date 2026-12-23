@@ -136,11 +136,16 @@ typedef struct glctx {
     int hadsurf;                                   /* given a window drawable once (its first sets the viewport: first_viewport) */
     u32 pb;                                        /* the pbuffer it draws into (CGLSetPBuffer): ow x oh, nothing read back */
     unsigned pbseq; u32 lmcc;   /* lmcc: GL_LIGHT_MODEL_COLOR_CONTROL as set */
+    u32 rect_en, rect_stk[32], rect_mask[32]; int rect_sp, active_tu;   /* Metal: per-unit GL_TEXTURE_RECTANGLE_ARB state */
+    GLint pack_rb, unpack_rb, prb_stk[32], urb_stk[32]; u32 ca_mask[32]; int ca_sp;   /* Metal: GL_PACK/UNPACK_ROW_BYTES_APPLE + ClientAttrib stack */
+    u32 cur_draw_fb, cur_read_fb;   /* Metal: currently bound guest FBO IDs (shared FBO mirror) */
+    int in_begin; struct glctx *gli_prev;   /* gl_gli: keep context bound across glBegin..glEnd (switching flushes gl4es list!) */
     double rb_last, rb_prev; int rb_pend, rb_skips;
     int cgl_held; pthread_t cgl_owner;   /* the last read-back into its window, the last frame offered; one held back (off_readback) */
                               /* GL calls made while drawing into it (a texture taken from it is stale when this moved) */
+    u32 dev;                                       /* AGL GDHandle from aglChoosePixelFormat (multi-display share) */
 } glctx_t;
-typedef struct { u32 g; CGLPixelFormatObj n; int offscreen; } glpf_t;
+typedef struct { u32 g; CGLPixelFormatObj n; int offscreen; u32 dev; } glpf_t;
 #define NCTX 64
 static glctx_t g_contexts[NCTX]; static glpf_t g_pixel_formats[NCTX];
 static pthread_mutex_t g_glmu = PTHREAD_MUTEX_INITIALIZER;
@@ -510,7 +515,7 @@ static void arr_set(int k, int size, int type, int stride, u32 ptr) {
     if (a->vbo) arr_native_ptr(k, size, type, stride, (const void *)(uintptr_t)ptr);   /* an offset: the buffer is the host's */
 }
 /* the enabled client arrays' vertices lo..hi, byte-swapped into scratch */
-static void arrays_setup(int lo, int hi) {
+static void arrays_setup_ex(int lo, int hi, int rebase) {
     int k, n = hi - lo + 1;
     if (n <= 0) return;
     for (k = 0; k < NARR; k++) {
@@ -527,9 +532,10 @@ static void arrays_setup(int lo, int hi) {
             if (ts == 1) memcpy(d, s, (size_t)esz);
             else for (j = 0; j < esz / ts; j++) swap_elements(d + j * ts, s + j * ts, 1, ts);
         }
-        arr_native_ptr(k, k == A_NRM ? 3 : k == A_FOG ? 1 : a->size, a->type, 0, buf - (size_t)lo * esz);
+        arr_native_ptr(k, k == A_NRM ? 3 : k == A_FOG ? 1 : a->size, a->type, 0, rebase ? buf : buf - (size_t)lo * esz);
     }
 }
+static void arrays_setup(int lo, int hi) { arrays_setup_ex(lo, hi, 0); }
 static int arr_index(GLenum cap) {
     switch (cap) { case GL_VERTEX_ARRAY: return A_VTX; case GL_COLOR_ARRAY: return A_COL; case GL_NORMAL_ARRAY: return A_NRM;
                    case GL_SECONDARY_COLOR_ARRAY: return A_SCOL; case GL_FOG_COORD_ARRAY: return A_FOG;
@@ -662,7 +668,8 @@ static void px_swap(int pack, int w, int h, int d, u32 fmt, u32 ty, u8 *data) {
     glGetIntegerv(pack ? GL_PACK_SKIP_ROWS : GL_UNPACK_SKIP_ROWS, &sr); glGetIntegerv(pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS, &sp);
     if (d > 1 && !pack) { glGetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &ih); glGetIntegerv(GL_UNPACK_SKIP_IMAGES, &si); }
     if (al <= 0) al = 4;
-    rs = ((size_t)(rl > 0 ? rl : w) * bpp + (size_t)al - 1) / (size_t)al * (size_t)al;
+    {   GLint rb = METAL && t_cur ? (pack ? t_cur->pack_rb : t_cur->unpack_rb) : 0;
+        rs = rb > 0 ? (size_t)rb : ((size_t)(rl > 0 ? rl : w) * bpp + (size_t)al - 1) / (size_t)al * (size_t)al; }
     is = rs * (size_t)(ih > 0 ? ih : h);
     for (z = 0; z < (d > 0 ? d : 1); z++)
         for (y = 0; y < h; y++) {
@@ -685,7 +692,7 @@ static size_t px_span(int w, int h, int d, u32 fmt, u32 ty) {   /* how many byte
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &al); glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rl); glGetIntegerv(GL_UNPACK_SKIP_ROWS, &sr); glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &sp);
     if (d > 1) { glGetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &ih); glGetIntegerv(GL_UNPACK_SKIP_IMAGES, &si); }
     if (al <= 0) al = 4;
-    rs = ((size_t)(rl > 0 ? rl : w) * bpp + (size_t)al - 1) / (size_t)al * (size_t)al;
+    rs = (METAL && t_cur && t_cur->unpack_rb > 0) ? (size_t)t_cur->unpack_rb : ((size_t)(rl > 0 ? rl : w) * bpp + (size_t)al - 1) / (size_t)al * (size_t)al;
     return rs * (size_t)(ih > 0 ? ih : h) * (size_t)(si + (d > 0 ? d : 1)) + rs * (size_t)sr + (size_t)sp * bpp + rs;
 }
 #define NCTX_DP 16
@@ -1006,9 +1013,27 @@ static void gl_generic(cpu_t *c, u32 idx) {
         u32 cap = R(3);
         if ((!strcmp(e->name, "glEnable") || !strcmp(e->name, "glDisable")) && cap == 0xB42) return;   /* GL_POLYGON_STIPPLE */
         if (!strcmp(e->name, "glIsEnabled") && cap == 0xB42) { R(3) = 0; return; }
+        /* gl4es accepts glEnable/glDisable(GL_TEXTURE_RECTANGLE_ARB) but raises GL_INVALID_ENUM on glIsEnabled(0x84F5);
+           Quartz Composer (iDVD) queries it to save/restore state and aborts the patch on 0x0500. Track it per-unit. */
+        if (t_cur) {
+            if (!strcmp(e->name, "glActiveTexture") || !strcmp(e->name, "glActiveTextureARB")) {
+                int u = (int)cap - GL_TEXTURE0; if (u >= 0 && u < 32) t_cur->active_tu = u;
+            } else if (cap == 0x84F5 && !strcmp(e->name, "glEnable")) t_cur->rect_en |= 1u << t_cur->active_tu;
+            else if (cap == 0x84F5 && !strcmp(e->name, "glDisable")) t_cur->rect_en &= ~(1u << t_cur->active_tu);
+            else if (cap == 0x84F5 && !strcmp(e->name, "glIsEnabled")) { R(3) = (t_cur->rect_en >> t_cur->active_tu) & 1u; return; }
+            else if (cap == 0x84F5 && !strcmp(e->name, "glGetBooleanv") && R(4) && mem_mapped(R(4), 1)) { st8(R(4), (u8)((t_cur->rect_en >> t_cur->active_tu) & 1u)); return; }
+            else if (!strcmp(e->name, "glPushAttrib") && t_cur->rect_sp < 32) { t_cur->rect_stk[t_cur->rect_sp] = t_cur->rect_en; t_cur->rect_mask[t_cur->rect_sp] = cap; t_cur->rect_sp++; }
+            else if (!strcmp(e->name, "glPopAttrib") && t_cur->rect_sp > 0) { t_cur->rect_sp--; if (t_cur->rect_mask[t_cur->rect_sp] & (GL_ENABLE_BIT | GL_TEXTURE_BIT)) t_cur->rect_en = t_cur->rect_stk[t_cur->rect_sp]; }
+            else if (!strcmp(e->name, "glPushClientAttrib") && t_cur->ca_sp < 32) { t_cur->prb_stk[t_cur->ca_sp] = t_cur->pack_rb; t_cur->urb_stk[t_cur->ca_sp] = t_cur->unpack_rb; t_cur->ca_mask[t_cur->ca_sp] = cap; t_cur->ca_sp++; }
+            else if (!strcmp(e->name, "glPopClientAttrib") && t_cur->ca_sp > 0) { t_cur->ca_sp--; if (t_cur->ca_mask[t_cur->ca_sp] & GL_CLIENT_PIXEL_STORE_BIT) { t_cur->pack_rb = t_cur->prb_stk[t_cur->ca_sp]; t_cur->unpack_rb = t_cur->urb_stk[t_cur->ca_sp]; } }
+        }
         if (!strcmp(e->name, "glHint") && cap == 0x8534) return;                                       /* GL_MULTISAMPLE_FILTER_HINT_NV */
-        if ((cap == 0x85B2 || cap == 0x81F8) && R(4) && mem_mapped(R(4), 8) && !strncmp(e->name, "glGet", 5)) {
-            u32 v = cap == 0x81F8 ? (t_cur ? (t_cur->lmcc ? t_cur->lmcc : 0x81F9) : 0x81F9) : 0;          /* GL_SINGLE_COLOR */
+        if ((cap == 0x85B2 || cap == 0x81F8 || cap == 0x8A15 || cap == 0x8A16 || ((cap == 0x8CA6 || cap == 0x8CAA) && !ENV_ONCE("PPCX_NO_SHAREDFBO"))) && R(4) && mem_mapped(R(4), 8) && !strncmp(e->name, "glGet", 5)) {
+            u32 v = cap == 0x81F8 ? (t_cur ? (t_cur->lmcc ? t_cur->lmcc : 0x81F9) : 0x81F9)
+                  : cap == 0x8A15 ? (u32)(t_cur ? t_cur->pack_rb : 0)
+                  : cap == 0x8A16 ? (u32)(t_cur ? t_cur->unpack_rb : 0)
+                  : cap == 0x8CA6 ? (t_cur ? t_cur->cur_draw_fb : 0)
+                  : cap == 0x8CAA ? (t_cur ? t_cur->cur_read_fb : 0) : 0;          /* GL_SINGLE_COLOR / APPLE_row_bytes / shared FBO */
             if (!strcmp(e->name, "glGetIntegerv")) { st32(R(4), v); return; }
             if (!strcmp(e->name, "glGetBooleanv")) { st8(R(4), (u8)(v != 0)); return; }
             if (!strcmp(e->name, "glGetFloatv")) { float f = (float)v; u32 b; memcpy(&b, &f, 4); st32(R(4), b); return; }
@@ -1070,10 +1095,38 @@ static void gl_generic(cpu_t *c, u32 idx) {
         } else if (fm == 0x85B9 && !strcmp(e->name, "glTexImage2D") && !getenv("PPCX_NO_YCBCR")) {   /* (storage only, filled later) */
             v[g->ifm].i = GL_RGBA; v[g->tyarg].i = GL_UNSIGNED_BYTE; v[2].i = GL_RGBA;
         }
+        else if (t_cur->unpack_rb > 0 && w > 0 && h > 0 && dd == 1) {
+            int esz = px_esz(ty), bpp = px_packed(ty) ? esz : px_comps(fm) * esz;
+            GLint sr = 0, sp = 0; size_t rs = (size_t)t_cur->unpack_rb, rbytes = (size_t)w * (size_t)bpp;
+            glGetIntegerv(GL_UNPACK_SKIP_ROWS, &sr); glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &sp);
+            if (bpp > 0 && (pxcopy = calloc((size_t)h, rbytes))) {
+                int y; u8 *dst = (u8 *)pxcopy;
+                for (y = 0; y < h; y++) {
+                    u32 src = val[g->ipx] + (u32)((size_t)(sr + y) * rs + (size_t)sp * (size_t)bpp);
+                    size_t avm = mapped_prefix(src, rbytes);
+                    if (avm) memcpy(dst + (size_t)y * rbytes, GPTR(src), avm);
+                    if (!t_cur->gswap_unpack && esz > 1) swap_elements(dst + (size_t)y * rbytes, dst + (size_t)y * rbytes, w * bpp / esz, esz);
+                }
+                v[g->ipx].p = pxcopy;
+                glGetIntegerv(GL_UNPACK_ALIGNMENT, &ycsave[0]); glGetIntegerv(GL_UNPACK_ROW_LENGTH, &ycsave[1]);
+                glGetIntegerv(GL_UNPACK_SKIP_ROWS, &ycsave[2]); glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &ycsave[3]);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0); glPixelStorei(GL_UNPACK_SKIP_ROWS, 0); glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+                ycbcr = 1;
+            }
+        }
         else if (!t_cur->gswap_unpack && px_esz(ty) > 1 && w > 0 && h > 0) {
             size_t n = px_span(w, h, dd, fm, ty), m = n;
             m = mapped_prefix(val[g->ipx], n);           /* (only what is mapped) */
             if (m && (pxcopy = calloc(1, n))) { memcpy(pxcopy, GPTR(val[g->ipx]), m); px_swap(0, w, h, dd, fm, ty, pxcopy); v[g->ipx].p = pxcopy; }
+        }
+    }
+    if (METAL && !ycbcr && !strncmp(e->name, "glCompressedTex", 15)) {
+        /* gl4es decompresses DXT into a tight buffer and calls glTexImage2D without resetting UNPACK_ROW_LENGTH/SKIP */
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &ycsave[0]); glGetIntegerv(GL_UNPACK_ROW_LENGTH, &ycsave[1]);
+        glGetIntegerv(GL_UNPACK_SKIP_ROWS, &ycsave[2]); glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &ycsave[3]);
+        if (ycsave[1] || ycsave[2] || ycsave[3]) {
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0); glPixelStorei(GL_UNPACK_SKIP_ROWS, 0); glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+            ycbcr = 1;
         }
     }
     char *arbx = 0;
@@ -1090,7 +1143,7 @@ static void gl_generic(cpu_t *c, u32 idx) {
         GLint pbo = 0;
         glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pbo);
         glGetIntegerv(GL_PACK_ROW_LENGTH, &rprl); glGetIntegerv(GL_PACK_SKIP_ROWS, &rpsr); glGetIntegerv(GL_PACK_SKIP_PIXELS, &rpsp); glGetIntegerv(GL_PACK_ALIGNMENT, &rpal);
-        if (!pbo && ((rprl > 0 && rprl != (GLint)val[2]) || rpsr > 0 || rpsp > 0)) {
+        if (!pbo && ((t_cur && t_cur->pack_rb > 0) || (rprl > 0 && rprl != (GLint)val[2]) || rpsr > 0 || rpsp > 0)) {
             int bpp = px_packed(val[5]) ? px_esz(val[5]) : px_comps(val[4]) * px_esz(val[5]);
             if (bpp > 0 && (rptight = malloc((size_t)val[2] * val[3] * (size_t)bpp))) {
                 glPixelStorei(GL_PACK_ROW_LENGTH, 0); glPixelStorei(GL_PACK_SKIP_ROWS, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0); glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1128,7 +1181,7 @@ static void gl_generic(cpu_t *c, u32 idx) {
     if (dpwide) glViewport(dpvp[0], dpvp[1], dpvp[2], dpvp[3]);
     if (rptight) {
         int w = (int)val[2], h = (int)val[3], y, bpp = px_packed(val[5]) ? px_esz(val[5]) : px_comps(val[4]) * px_esz(val[5]);
-        size_t al = rpal > 0 ? (size_t)rpal : 4, rs = ((size_t)(rprl > 0 ? rprl : w) * bpp + al - 1) / al * al;
+        size_t al = rpal > 0 ? (size_t)rpal : 4, rs = (t_cur && t_cur->pack_rb > 0) ? (size_t)t_cur->pack_rb : ((size_t)(rprl > 0 ? rprl : w) * bpp + al - 1) / al * al;
         u32 base = val[6] + (u32)(rpsr * rs) + (u32)(rpsp * bpp);
         for (y = 0; y < h; y++) if (mem_mapped(base + (u32)(y * rs), (u32)(w * bpp))) memcpy(GPTR(base + (u32)(y * rs)), rptight + (size_t)y * w * bpp, (size_t)w * bpp);
         glPixelStorei(GL_PACK_ROW_LENGTH, rprl); glPixelStorei(GL_PACK_SKIP_ROWS, rpsr); glPixelStorei(GL_PACK_SKIP_PIXELS, rpsp); glPixelStorei(GL_PACK_ALIGNMENT, rpal);
@@ -1153,6 +1206,15 @@ static void gl_generic(cpu_t *c, u32 idx) {
     {   static int el = -1; if (el < 0) el = getenv("PPCX_GLERRLOG") ? 1 : 0;   /* (diagnostic: which call raises an error; it is consumed) */
         if (el && strcmp(e->name, "glGetError")) { GLenum er = glGetError(); if (er) fprintf(stderr, "[glerr] %s(%x, %x, %x, %x, %x) -> %#x [ctx %08x]\n", e->name, val[0], val[1], val[2], val[3], val[4], er, t_cur ? t_cur->g : 0); } }
     if (pxcopy) free(pxcopy);
+    if (METAL && !strcmp(e->name, "glTexImage2D") && val[0] == 0x84F5) {
+        GLint mf = 0, ws = 0, wt = 0;
+        glGetTexParameteriv(0x84F5, GL_TEXTURE_MIN_FILTER, &mf);
+        if (mf >= 0x2700 && mf <= 0x2703) glTexParameteri(0x84F5, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glGetTexParameteriv(0x84F5, GL_TEXTURE_WRAP_S, &ws);
+        if (ws == GL_REPEAT) glTexParameteri(0x84F5, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glGetTexParameteriv(0x84F5, GL_TEXTURE_WRAP_T, &wt);
+        if (wt == GL_REPEAT) glTexParameteri(0x84F5, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
     if (g_gltrace > 0 && val[1] && !strcmp(e->name, "glBindTexture")) {   /* (diagnostic: a surface texture bound) */
         static int n; int q;
         for (q = 0; q < NCTX; q++) if (g_contexts[q].g && g_contexts[q].stex == val[1] && n < 60) { n++; fprintf(stderr, "[gl] glBindTexture(%#x, %u): surface texture of context %08x (its target %#x) [ctx %08x]\n", val[0], val[1], g_contexts[q].g, g_contexts[q].starget, t_cur ? t_cur->g : 0); break; }
@@ -1320,7 +1382,7 @@ static u32 rect_pre(GLint *act) {
         if (!tex) continue;
         glGetTexLevelParameteriv(GL_TEXTURE_RECTANGLE_ARB, 0, GL_TEXTURE_WIDTH, &w); glGetTexLevelParameteriv(GL_TEXTURE_RECTANGLE_ARB, 0, GL_TEXTURE_HEIGHT, &h);
         glUniform2f(g_rprog[idx].rsloc[i], w > 0 ? 1.0f / (float)w : 1.0f, h > 0 ? 1.0f / (float)h : 1.0f);
-        if (!glIsEnabled(GL_TEXTURE_RECTANGLE_ARB)) { glEnable(GL_TEXTURE_RECTANGLE_ARB); off |= 1u << unit; }
+        if (!(METAL ? (t_cur && ((t_cur->rect_en >> unit) & 1u)) : glIsEnabled(GL_TEXTURE_RECTANGLE_ARB))) { glEnable(GL_TEXTURE_RECTANGLE_ARB); off |= 1u << unit; }
     }
     return off | 0x80000000u;
 }
@@ -1416,7 +1478,7 @@ static void h_glGetString(cpu_t *c) {             /* a host string, copied into 
         if (!ext && (ext = malloc(strlen((const char *)s) + 200))) {
             static const char *add[] = { "GL_APPLE_pixel_buffer", "GL_APPLE_fence", "GL_APPLE_vertex_array_range", "GL_APPLE_vertex_array_object", "GL_EXT_texture_rectangle", 0 };
             int k; strcpy(ext, (const char *)s);
-            for (k = 0; add[k] && (METAL || k == 0); k++) if (!strstr(ext, add[k]) && (k || !getenv("PPCX_NO_PBUFFER"))) { strcat(ext, " "); strcat(ext, add[k]); }
+            for (k = 0; add[k]; k++) if ((METAL || k == 0 || k == 2) && !strstr(ext, add[k]) && (k || !getenv("PPCX_NO_PBUFFER"))) { strcat(ext, " "); strcat(ext, add[k]); }
         }
         if (ext) s = (const GLubyte *)ext;
     }
@@ -1434,6 +1496,8 @@ static void h_glPixelStorei(cpu_t *c) {           /* the guest's swap setting is
     if (R(3) == GL_UNPACK_SWAP_BYTES) { if (x) x->gswap_unpack = R(4) != 0; if (!METAL) glPixelStorei(GL_UNPACK_SWAP_BYTES, R(4) ? 0 : 1); }
     else if (R(3) == GL_PACK_SWAP_BYTES) { if (x) x->gswap_pack = R(4) != 0; if (!METAL) glPixelStorei(GL_PACK_SWAP_BYTES, R(4) ? 0 : 1); }
     else if (R(3) == 0x85B2) { if (x) x->gcs = R(4) != 0; if (!METAL) glPixelStorei(R(3), 0); }   /* GL_UNPACK_CLIENT_STORAGE_APPLE: the texture would be read straight from guest memory, big-endian (swap ignored) */
+    else if (METAL && R(3) == 0x8A15) { if (x) x->pack_rb = (GLint)R(4); }   /* GL_PACK_ROW_BYTES_APPLE */
+    else if (METAL && R(3) == 0x8A16) { if (x) x->unpack_rb = (GLint)R(4); }   /* GL_UNPACK_ROW_BYTES_APPLE */
     else glPixelStorei(R(3), (GLint)R(4));
 }
 /* a single-buffered window context presents at glFlush; one that swaps buffers is double-buffered whatever its
@@ -1513,10 +1577,141 @@ static void finish_present(cpu_t *c, int var) {
 }
 static void h_glFinishObjectAPPLE(cpu_t *c) { finish_present(c, R(3) == 0x8074); }   /* (GL_VERTEX_ARRAY) */
 static void h_glFinishFenceAPPLE(cpu_t *c) { finish_present(c, 0); }
+/* Metal: Mac OS X 10.6 EXT_framebuffer_object shares FBOs across shared CGL contexts (Quartz Composer / iDVD creates
+   an FBO in one shared context and binds it in another), whereas ANGLE/GLES3 FBOs are per-context container objects
+   and gl4es shares one FBO table across contexts. Mirror each guest FBO to a local FBO in every context that binds it,
+   re-attaching the shared textures/renderbuffers whenever attachments change. PPCX_NO_SHAREDFBO=1: off. */
+#define MAXGFBO 256
+typedef struct { u32 att; int is_rb; u32 target, obj, level; } gfbo_att_t;
+typedef struct { u32 gid, ver; int used, natts; gfbo_att_t atts[8]; GLuint loc[NCTX]; u32 loc_ver[NCTX]; } gfbo_t;
+static gfbo_t g_gfbo[MAXGFBO];
+static u32 g_gfbo_next = 1;
+static int sfbo_on(void) { return METAL && !ENV_ONCE("PPCX_NO_SHAREDFBO"); }
+static gfbo_t *gfbo_find(u32 gid, int create) {
+    int i, fr = -1;
+    if (!gid) return 0;
+    for (i = 0; i < MAXGFBO; i++) {
+        if (g_gfbo[i].used && g_gfbo[i].gid == gid) return &g_gfbo[i];
+        if (!g_gfbo[i].used && fr < 0) fr = i;
+    }
+    if (create && fr >= 0) {
+        memset(&g_gfbo[fr], 0, sizeof g_gfbo[fr]);
+        g_gfbo[fr].used = 1; g_gfbo[fr].gid = gid; g_gfbo[fr].ver = 1;
+        return &g_gfbo[fr];
+    }
+    return 0;
+}
+static void gfbo_forget_ctx(glctx_t *x) {
+    int i, ci;
+    if (!x) return;
+    ci = (int)(x - g_contexts);
+    if (ci < 0 || ci >= NCTX) return;
+    pthread_mutex_lock(&g_glmu);
+    for (i = 0; i < MAXGFBO; i++) { g_gfbo[i].loc[ci] = 0; g_gfbo[i].loc_ver[ci] = 0; }
+    pthread_mutex_unlock(&g_glmu);
+}
+static void h_glGenFramebuffersEXT(cpu_t *c) {
+    int n = (int)R(3), i; u32 ptr = R(4);
+    if (n <= 0 || !ptr || !mem_mapped(ptr, (u32)n * 4)) return;
+    if (!sfbo_on()) {
+        GLuint *tmp = calloc((size_t)n, sizeof *tmp);
+        if (!tmp) return;
+        glGenFramebuffersEXT((GLsizei)n, tmp);
+        for (i = 0; i < n; i++) st32(ptr + 4 * (u32)i, tmp[i]);
+        free(tmp); return;
+    }
+    pthread_mutex_lock(&g_glmu);
+    for (i = 0; i < n; i++) {
+        u32 gid = g_gfbo_next++;
+        gfbo_find(gid, 1);
+        st32(ptr + 4 * (u32)i, gid);
+    }
+    pthread_mutex_unlock(&g_glmu);
+}
+static void h_glDeleteFramebuffersEXT(cpu_t *c) {
+    int n = (int)R(3), i, ci; u32 ptr = R(4); glctx_t *x = t_cur;
+    if (n <= 0 || !ptr || !mem_mapped(ptr, (u32)n * 4)) return;
+    if (!sfbo_on()) {
+        GLuint *tmp = calloc((size_t)n, sizeof *tmp);
+        if (!tmp) return;
+        for (i = 0; i < n; i++) tmp[i] = ld32(ptr + 4 * (u32)i);
+        glDeleteFramebuffersEXT((GLsizei)n, tmp);
+        free(tmp); return;
+    }
+    ci = x ? (int)(x - g_contexts) : -1;
+    for (i = 0; i < n; i++) {
+        u32 gid = ld32(ptr + 4 * (u32)i); GLuint loc = 0;
+        pthread_mutex_lock(&g_glmu);
+        gfbo_t *f = gfbo_find(gid, 0);
+        if (f) {
+            if (ci >= 0 && ci < NCTX) { loc = f->loc[ci]; f->loc[ci] = 0; }
+            f->used = 0;
+        }
+        pthread_mutex_unlock(&g_glmu);
+        if (loc) glDeleteFramebuffersEXT(1, &loc);
+        if (x) { if (x->cur_draw_fb == gid) x->cur_draw_fb = 0; if (x->cur_read_fb == gid) x->cur_read_fb = 0; }
+    }
+}
 static void h_glBindFramebufferEXT(cpu_t *c) {    /* framebuffer 0 of an off-screen context is ours */
-    if (gltr_draws()) GLTR("[gl] bind framebuffer %u (ours %u)\n", R(4), t_cur ? t_cur->fbo : 0);
-    glctx_t *x = t_cur;
-    glBindFramebufferEXT(R(3), !R(4) && x && x->fbo ? x->fbo : R(4));
+    u32 target = R(3), gid = R(4); glctx_t *x = t_cur;
+    if (gltr_draws()) GLTR("[gl] bind framebuffer %u (ours %u)\n", gid, x ? x->fbo : 0);
+    if (!sfbo_on() || !x) { glBindFramebufferEXT(target, !gid && x && x->fbo ? x->fbo : gid); return; }
+    if (target == 0x8D40 || target == 0x8CA9) x->cur_draw_fb = gid;
+    if (target == 0x8D40 || target == 0x8CA8) x->cur_read_fb = gid;
+    if (!gid) { glBindFramebufferEXT(target, 0); return; }
+    {   int ci = (int)(x - g_contexts), need = 0, k, natts = 0; GLuint loc = 0; gfbo_att_t snap[8];
+        pthread_mutex_lock(&g_glmu);
+        gfbo_t *f = gfbo_find(gid, 1);
+        if (f && ci >= 0 && ci < NCTX) {
+            loc = f->loc[ci];
+            if (!loc || f->loc_ver[ci] != f->ver) { need = 1; natts = f->natts; memcpy(snap, f->atts, sizeof snap); }
+        }
+        pthread_mutex_unlock(&g_glmu);
+        if (!f) { glBindFramebufferEXT(target, gid); return; }
+        if (!loc) {
+            glGenFramebuffersEXT(1, &loc);
+            pthread_mutex_lock(&g_glmu);
+            if (f->used && f->gid == gid) f->loc[ci] = loc;
+            pthread_mutex_unlock(&g_glmu);
+        }
+        glBindFramebufferEXT(target, loc);
+        if (need) {
+            for (k = 0; k < natts; k++) {
+                if (snap[k].is_rb) glFramebufferRenderbufferEXT(target, snap[k].att, snap[k].target, snap[k].obj);
+                else glFramebufferTexture2DEXT(target, snap[k].att, snap[k].target, snap[k].obj, (GLint)snap[k].level);
+            }
+            pthread_mutex_lock(&g_glmu);
+            if (f->used && f->gid == gid) f->loc_ver[ci] = f->ver;
+            pthread_mutex_unlock(&g_glmu);
+        }
+    }
+}
+static void gfbo_record(glctx_t *x, u32 target, u32 att, int is_rb, u32 objtarget, u32 obj, u32 level) {
+    u32 gid; int ci, k;
+    if (!x) return;
+    gid = (target == 0x8CA8) ? x->cur_read_fb : x->cur_draw_fb;
+    if (!gid) return;
+    ci = (int)(x - g_contexts);
+    pthread_mutex_lock(&g_glmu);
+    gfbo_t *f = gfbo_find(gid, 1);
+    if (f) {
+        for (k = 0; k < f->natts; k++) if (f->atts[k].att == att) break;
+        if (k == f->natts && f->natts < 8) f->natts++;
+        if (k < 8) { f->atts[k].att = att; f->atts[k].is_rb = is_rb; f->atts[k].target = objtarget; f->atts[k].obj = obj; f->atts[k].level = level; }
+        f->ver++;
+        if (ci >= 0 && ci < NCTX) f->loc_ver[ci] = f->ver;
+    }
+    pthread_mutex_unlock(&g_glmu);
+}
+static void h_glFramebufferTexture2DEXT(cpu_t *c) {
+    u32 target = R(3), att = R(4), textarget = R(5), tex = R(6), level = R(7);
+    if (sfbo_on() && t_cur) gfbo_record(t_cur, target, att, 0, textarget, tex, level);
+    glFramebufferTexture2DEXT(target, att, textarget, tex, (GLint)level);
+}
+static void h_glFramebufferRenderbufferEXT(cpu_t *c) {
+    u32 target = R(3), att = R(4), rbtarget = R(5), rb = R(6);
+    if (sfbo_on() && t_cur) gfbo_record(t_cur, target, att, 1, rbtarget, rb, 0);
+    glFramebufferRenderbufferEXT(target, att, rbtarget, rb);
 }
 /* AUX buffers (GL_AUX0..3): the guest's pixel format asked for them and 10.6's renderers had them; ours (a
    framebuffer object, or a Metal pbuffer) do not. Each is a framebuffer object of its own here (a colour
@@ -1556,9 +1751,13 @@ static int aux_make(glctx_t *x, int i) {
     x->auxw[i] = x->fw; x->auxh[i] = x->fh;
     return 1;
 }
+static GLenum fbo_buf(glctx_t *x, GLenum b) {
+    if (METAL || !x || !x->fbo || b == GL_NONE || (b >= GL_COLOR_ATTACHMENT0_EXT && b <= GL_COLOR_ATTACHMENT15_EXT)) return b;
+    return GL_COLOR_ATTACHMENT0_EXT;
+}
 static void h_glDrawBuffer(cpu_t *c) {
     glctx_t *x = t_cur; int i = aux_idx(R(3));
-    if (!aux_on() || !x || !HASDRAW(x) || (i < 0 && !x->drawaux)) { glDrawBuffer(R(3)); return; }
+    if (!aux_on() || !x || !HASDRAW(x) || (i < 0 && !x->drawaux)) { glDrawBuffer(fbo_buf(x, R(3))); return; }
     if (i >= 0) {
         if (!aux_make(x, i)) return;
         x->drawaux = i + 1;
@@ -1567,12 +1766,12 @@ static void h_glDrawBuffer(cpu_t *c) {
     } else {
         x->drawaux = 0;
         glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, main_fb(x));
-        glDrawBuffer(METAL || !x->fbo ? R(3) : GL_COLOR_ATTACHMENT0_EXT);
+        glDrawBuffer(fbo_buf(x, R(3)));
     }
 }
 static void h_glReadBuffer(cpu_t *c) {
     glctx_t *x = t_cur; int i = aux_idx(R(3));
-    if (!aux_on() || !x || !HASDRAW(x) || (i < 0 && !x->readaux)) { glReadBuffer(R(3)); return; }
+    if (!aux_on() || !x || !HASDRAW(x) || (i < 0 && !x->readaux)) { glReadBuffer(fbo_buf(x, R(3))); return; }
     if (i >= 0) {
         if (!aux_make(x, i)) return;
         x->readaux = i + 1;
@@ -1581,7 +1780,7 @@ static void h_glReadBuffer(cpu_t *c) {
     } else {
         x->readaux = 0;
         glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, main_fb(x));
-        glReadBuffer(METAL || !x->fbo ? R(3) : GL_COLOR_ATTACHMENT0_EXT);
+        glReadBuffer(fbo_buf(x, R(3)));
     }
 }
 static void h_glCopyPixels(cpu_t *c) {           /* (x, y, width, height, type) */
@@ -1663,8 +1862,9 @@ static void h_glDeleteVertexArraysAPPLE(cpu_t *c) {
     glDeleteVertexArraysAPPLE(n, ids);
     free(ids);
 }
-static void h_glEnableClientState(cpu_t *c) { int k = arr_index(R(3)); if (k >= 0) t_arr[k].en = 1; if (R(3) == 0x851D && METAL) return; glEnableClientState(R(3)); }
-static void h_glDisableClientState(cpu_t *c) { int k = arr_index(R(3)); if (k >= 0) t_arr[k].en = 0; if (R(3) == 0x851D && METAL) return; glDisableClientState(R(3)); }
+static void h_glEnableClientState(cpu_t *c) { int k = arr_index(R(3)); if (k >= 0) t_arr[k].en = 1; if (R(3) == 0x851D || R(3) == 0x8533) return; glEnableClientState(R(3)); }
+static void h_glDisableClientState(cpu_t *c) { int k = arr_index(R(3)); if (k >= 0) t_arr[k].en = 0; if (R(3) == 0x851D || R(3) == 0x8533) return; glDisableClientState(R(3)); }
+static void h_gl_nop(cpu_t *c) { (void)c; }
 static u32 rect_pre(GLint *act); static void rect_post(u32 off, GLint act);
 static void h_glCallLists(cpu_t *c) {
     GLsizei n = (GLsizei)R(3); GLenum ty = R(4); u32 gp = R(5);
@@ -1724,8 +1924,18 @@ static void draw_elements_impl(GLenum mode, int cnt, GLenum type, u32 ind, int r
         if ((int)v2 < lo) lo = (int)v2;
         if ((int)v2 > hi) hi = (int)v2;
     }
-    arrays_setup(lo, hi);
-    if (range) glDrawRangeElements(mode, start, end, cnt, type, ib); else glDrawElements(mode, cnt, type, ib);
+    {   int k, any_vbo = 0, reb = 0;
+        for (k = 0; k < NARR; k++) if (t_arr[k].en && t_arr[k].vbo) { any_vbo = 1; break; }
+        if (!any_vbo && lo > 0 && hi >= lo) {
+            reb = 1;
+            if (isz == 1) for (i = 0; i < cnt; i++) ib[i] = (u8)(ib[i] - lo);
+            else if (isz == 2) for (i = 0; i < cnt; i++) ((u16 *)ib)[i] = (u16)(((u16 *)ib)[i] - lo);
+            else for (i = 0; i < cnt; i++) ((u32 *)ib)[i] -= (u32)lo;
+        }
+        arrays_setup_ex(lo, hi, reb);
+        if (range) glDrawRangeElements(mode, reb ? 0 : (u32)lo, reb ? (u32)(hi - lo) : (u32)hi, cnt, type, ib);
+        else glDrawElements(mode, cnt, type, ib);
+    }
 }
 static void h_glDrawElements(cpu_t *c) { draw_elements(R(3), (int)R(4), R(5), R(6), 0, 0, 0); }
 static void h_glDrawRangeElements(cpu_t *c) { draw_elements(R(3), (int)R(6), R(7), R(8), 1, R(4), R(5)); }
@@ -1851,6 +2061,7 @@ static void gl_gli(cpu_t *c) {                    /* a dispatch entry: r11 = ind
     }
     if (idx[i] < 0) { GLTR("[gli] %s: no handler\n", nm); c->gpr[3] = 0; return; }
     if (x && x != t_cur) ctx_current(x); else prev = 0;
+    if (x && !strcmp(nm, "glBegin")) { x->in_begin = 1; if (prev) x->gli_prev = prev; }
     /* drop rend: arguments shift down one register, and the parameter area is seen 4 bytes on */
     for (k = 0; k < 8; k++) save[k] = c->gpr[3 + k];
     for (k = 3; k < 10; k++) c->gpr[k] = save[k - 2];
@@ -1858,7 +2069,11 @@ static void gl_gli(cpu_t *c) {                    /* a dispatch entry: r11 = ind
     c->gpr[1] = sp + 4;
     if (isspec[i]) gl_spec_run(c, (u32)idx[i] - 1); else gl_generic(c, (u32)idx[i] - 1);
     c->gpr[1] = sp;
-    if (prev) ctx_current(prev);
+    if (x && !strcmp(nm, "glEnd")) {
+        glctx_t *gp = x->gli_prev ? x->gli_prev : prev;
+        x->in_begin = 0; x->gli_prev = 0;
+        if (gp && gp != t_cur) ctx_current(gp);
+    } else if (prev && (!x || !x->in_begin)) ctx_current(prev);
 }
 static u32 ctx_new(glpf_t *p, glctx_t *share, int cgl) {
     CGLContextObj n = 0; int i; u32 g;
@@ -1868,7 +2083,7 @@ static u32 ctx_new(glpf_t *p, glctx_t *share, int cgl) {
     pthread_mutex_unlock(&g_glmu);
     if (i == NCTX || !(g = cgl && !getenv("PPCX_NO_GLISHADOW") ? shadow_new() : handle_new())) { CGLDestroyContext(n); return 0; }
     memset(&g_contexts[i], 0, sizeof g_contexts[i]);
-    g_contexts[i].n = n; g_contexts[i].pf = p->n; g_contexts[i].g = g; g_contexts[i].gen = __sync_add_and_fetch(&g_ctxgen, 1);
+    g_contexts[i].n = n; g_contexts[i].pf = p->n; g_contexts[i].g = g; g_contexts[i].dev = p->dev; g_contexts[i].gen = __sync_add_and_fetch(&g_ctxgen, 1);
     if (METAL && !(g_contexts[i].gm = gm_ctx_new(share ? share->gm : 0))) { CGLDestroyContext(n); memset(&g_contexts[i], 0, sizeof g_contexts[i]); return 0; }
     return g;
 }
@@ -1896,6 +2111,7 @@ static void ctx_destroy(glctx_t *x) {
     { void pb_unlink_ctx(glctx_t *); pb_unlink_ctx(x); }
     CGLDestroyContext(x->n);
     { void dp_forget(const glctx_t *); dp_forget(x); }
+    gfbo_forget_ctx(x);
     free(x->acc); free(x->under); free(x->shown);
     memset(x, 0, sizeof *x);
 }
@@ -2405,6 +2621,8 @@ static void h_aglChoosePixelFormat(cpu_t *c) {    /* (gdevs, ndev, const GLint *
     }
     at[n] = 0;
     {   CGLPixelFormatObj pf = choose_pf(at, n); u32 g = pf ? pf_new(pf, off) : 0;
+        glpf_t *gp = g ? pixel_format_of(g) : 0;
+        if (gp && R(3) && (int)R(4) > 0 && mem_mapped(R(3), 4)) gp->dev = ld32(R(3));
         t_aglerr = g ? 0 : 10002;                  /* AGL_BAD_PIXELFMT */
         GLTR("[agl] ChoosePixelFormat (off screen %d) -> %08x\n", off, g);
         R(3) = g; }
@@ -2413,7 +2631,18 @@ static void h_aglDestroyPixelFormat(cpu_t *c) { h_CGLDestroyPixelFormat(c); }
 /* an AGL context is a shadow CGL context too: the app may take CGLGetCurrentContext after aglSetCurrentContext
    and call through its dispatch table with CGLMacro.h (Halo's glGetString(GL_EXTENSIONS): a NULL entry, and
    the main thread spun at address 0 behind its loading screen). PPCX_AGL_NOSHADOW=1: a plain handle. */
-static void h_aglCreateContext(cpu_t *c) { u32 g = ctx_new(pixel_format_of(R(3)), ctx_of(R(4)), !getenv("PPCX_AGL_NOSHADOW")); t_aglerr = g ? 0 : 10004; R(3) = g; }
+static void h_aglCreateContext(cpu_t *c) {
+    glpf_t *pf = pixel_format_of(R(3)); glctx_t *sh = ctx_of(R(4)); u32 g = 0;
+    /* Multi-display AGL apps (IndirectX / CMR) key share-root contexts by GDHandle, putting the main window
+       and offscreen render targets in separate share groups when they land on different displays. On a unified
+       GPU, share a new display-specific root with an existing context from another display (fallback: unshared). */
+    if (pf && !sh && pf->dev && !getenv("PPCX_AGL_NO_MULTIDISP_SHARE")) {
+        int q; for (q = 0; q < NCTX; q++) if (g_contexts[q].g && g_contexts[q].dev && g_contexts[q].dev != pf->dev) { sh = &g_contexts[q]; break; }
+        if (sh) g = ctx_new(pf, sh, !getenv("PPCX_AGL_NOSHADOW"));
+    }
+    if (!g) g = ctx_new(pf, ctx_of(R(4)), !getenv("PPCX_AGL_NOSHADOW"));
+    t_aglerr = g ? 0 : 10004; R(3) = g;
+}
 static void h_aglDestroyContext(cpu_t *c) { glctx_t *x = ctx_of(R(3)); if (x) { fs_dispose(c, x); ctx_destroy(x); } R(3) = x ? 1 : 0; }
 /* (already current here: nothing to do - Build-a-lot 2 sets its context some 1600 times a second, and each
    set rebound the GLES context, its framebuffer and the guest's current-context record: a quarter of its frame
@@ -2477,21 +2706,23 @@ static void h_aglSetDrawable(cpu_t *c) {          /* (ctx, AGLDrawable = CGrafPt
 /* a full-screen drawable: a plain guest window of w x h at the top left of the main display, drawn into
    through the aglSetDrawable path; above the shield when a display is captured. 0 or an AGL error. */
 static int fs_window(cpu_t *c, glctx_t *x, u32 w, u32 h) {
-    static u32 fnew, fshow, fport, fsel;
-    u32 m, rp, wp, a[4], win, port;
+    static u32 fnew, fshow, fport, fsel, ffront;
+    u32 m, rp, wp, a[4], win, port, prev = 0;
     if (!fnew) { fnew = guest_sym("HIToolbox", "_CreateNewWindow"); fshow = guest_sym("HIToolbox", "_ShowWindow");
-                 fport = guest_sym("HIToolbox", "_GetWindowPort"); fsel = guest_sym("HIToolbox", "_SelectWindow"); }
+                 fport = guest_sym("HIToolbox", "_GetWindowPort"); fsel = guest_sym("HIToolbox", "_SelectWindow");
+                 ffront = guest_sym("HIToolbox", "_FrontWindow"); }
     if (!fnew || !fshow || !fport) return 10006;
-    if (!w || !h) { w = 1024; h = 768; }
+    if (!w || !h) { extern void cgs_fs_size(u32 *, u32 *); cgs_fs_size(&w, &h); }
     if (getenv("PPCX_GLTRACE_FS")) { g_gltrace = 1; g_gltrace_draws = 1; memset(g_trseen, 0, sizeof g_trseen); }
     fs_dispose(c, x);
+    if (ffront) prev = guest_call(c, ffront, 0, a);
     m = guest_scratch_mark(); rp = guest_scratch(8); wp = guest_scratch(4);
     st16(rp, 0); st16(rp + 2, 0); st16(rp + 4, (u16)h); st16(rp + 6, (u16)w); st32(wp, 0);
-    a[0] = 13; a[1] = 0; a[2] = rp; a[3] = wp;      /* kPlainWindowClass, no attributes */
+    a[0] = 13; a[1] = prev ? 0x20000000u : 0; a[2] = rp; a[3] = wp;  /* kPlainWindowClass; kWindowNoActivatesAttribute if app has a window */
     if ((guest_call(c, fnew, 4, a) & 0xffff) || !(win = ld32(wp))) { guest_scratch_release(m); return 10006; }
     guest_scratch_release(m);
     a[0] = win; guest_call(c, fshow, 1, a);
-    if (fsel) { a[0] = win; guest_call(c, fsel, 1, a); }
+    if (fsel) { a[0] = prev ? prev : win; guest_call(c, fsel, 1, a); }
     a[0] = win; port = guest_call(c, fport, 1, a);
     GLTR("[agl] full screen %ux%u: window %08x port %08x\n", w, h, win, port);
     x->dport = port; x->dwid = 0; x->pb = 0; x->fswin = win;
@@ -2827,6 +3058,10 @@ static struct { const char *lib, *name; glh_t fn; } g_spec[] = {
     { "libGL", "glFinish", h_glFinish }, { "libGL", "glFlush", h_glFlush }, { "libGL", "glFlushRenderAPPLE", h_glFlushRenderAPPLE }, { "libGL", "glFinishObjectAPPLE", h_glFinishObjectAPPLE }, { "libGL", "glFinishFenceAPPLE", h_glFinishFenceAPPLE },
     { "libGL", "glDrawBuffer", h_glDrawBuffer }, { "libGL", "glReadBuffer", h_glReadBuffer }, { "libGL", "glCopyPixels", h_glCopyPixels },
     { "libGL", "glBindFramebufferEXT", h_glBindFramebufferEXT }, { "libGL", "glBindFramebuffer", h_glBindFramebufferEXT },
+    { "libGL", "glGenFramebuffersEXT", h_glGenFramebuffersEXT }, { "libGL", "glGenFramebuffers", h_glGenFramebuffersEXT },
+    { "libGL", "glDeleteFramebuffersEXT", h_glDeleteFramebuffersEXT }, { "libGL", "glDeleteFramebuffers", h_glDeleteFramebuffersEXT },
+    { "libGL", "glFramebufferTexture2DEXT", h_glFramebufferTexture2DEXT }, { "libGL", "glFramebufferTexture2D", h_glFramebufferTexture2DEXT },
+    { "libGL", "glFramebufferRenderbufferEXT", h_glFramebufferRenderbufferEXT }, { "libGL", "glFramebufferRenderbuffer", h_glFramebufferRenderbufferEXT },
     { "libGL", "glVertexPointer", h_glVertexPointer }, { "libGL", "glColorPointer", h_glColorPointer },
     { "libGL", "glTexCoordPointer", h_glTexCoordPointer }, { "libGL", "glNormalPointer", h_glNormalPointer },
     { "libGL", "glSecondaryColorPointer", h_glSecondaryColorPointer }, { "libGL", "glSecondaryColorPointerEXT", h_glSecondaryColorPointer },
@@ -2837,6 +3072,7 @@ static struct { const char *lib, *name; glh_t fn; } g_spec[] = {
     { "libGL", "glDisableVertexAttribArray", h_glDisableVertexAttribArray }, { "libGL", "glDisableVertexAttribArrayARB", h_glDisableVertexAttribArray },
     { "libGL", "glBindVertexArrayAPPLE", h_glBindVertexArrayAPPLE }, { "libGL", "glDeleteVertexArraysAPPLE", h_glDeleteVertexArraysAPPLE },
     { "libGL", "glEnableClientState", h_glEnableClientState }, { "libGL", "glDisableClientState", h_glDisableClientState },
+    { "libGL", "glVertexArrayRangeAPPLE", h_gl_nop }, { "libGL", "glFlushVertexArrayRangeAPPLE", h_gl_nop }, { "libGL", "glVertexArrayParameteriAPPLE", h_gl_nop },
     { "libGL", "glDrawArrays", h_glDrawArrays }, { "libGL", "glCallLists", h_glCallLists }, { "libGL", "glGetUniformLocation", h_glGetUniformLocation }, { "libGL", "glGetTexImage", h_glGetTexImage }, { "libGL", "glArrayElement", h_glArrayElement },
     { "libGL", "glBindBuffer", h_glBindBuffer }, { "libGL", "glBindBufferARB", h_glBindBuffer },
     { "libGL", "glBufferData", h_glBufferData }, { "libGL", "glBufferDataARB", h_glBufferData },

@@ -382,9 +382,11 @@ static int uuid_is(cpu_t *c, u32 gu, CFUUIDRef want) {
     CFRelease(s); CFRelease(w);
     return r;
 }
+int scsi_try_createplugin(cpu_t *c); int scsi_try_destroyplugin(cpu_t *c);
 void hidold_fix_createplugin(cpu_t *c) {
     io_service_t s = c->gpr[3]; u32 out = c->gpr[6], score = c->gpr[7], g;
     IOCFPlugInInterface **p = NULL; SInt32 sc = 0; IOReturn r;
+    if (scsi_try_createplugin(c)) return;
     if (!uuid_is(c, c->gpr[4], kIOHIDDeviceUserClientTypeID)) return;   /* other plug-ins: the guest's IOKit */
     if (!uuid_is(c, c->gpr[5], kIOCFPlugInInterfaceID)) { hook_skip(kIOReturnUnsupported); return; }
     r = IOCreatePlugInInterfaceForService(s, kIOHIDDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &p, &sc);
@@ -397,6 +399,7 @@ void hidold_fix_createplugin(cpu_t *c) {
 }
 /* IODestroyPlugInInterface(IOCFPlugInInterface **): ours are released here */
 void hidold_fix_destroyplugin(cpu_t *c) {
+    if (scsi_try_destroyplugin(c)) return;
     int i = slot_of(c->gpr[3], K_PLUG);
     if (!i) return;
     f_release(c);

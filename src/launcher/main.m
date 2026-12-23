@@ -2024,6 +2024,7 @@ static NSString *rlHFSPlusCopy(NSString *root, NSString *path, NSString **err) {
                 return;
             }
             self.info.stringValue = [NSString stringWithFormat:@"%@ is mounted (read-only) at %@.", p.lastPathComponent, mp];
+            for (NSString *v in [mp componentsSeparatedByString:@", "]) if (v.length) [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:v]];
             // "Name 1": a volume of the same name was mounted already - programs look for "Name"
             NSString *first = [mp componentsSeparatedByString:@", "].firstObject, *nm = first.lastPathComponent;
             NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^(.*) [0-9]+$" options:0 error:NULL];

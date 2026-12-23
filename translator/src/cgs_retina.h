@@ -135,10 +135,27 @@ static void retina_scale_ctm(cpu_t *c, u32 ctx, int scale) {
     a[0] = ctx; a[1] = sbits; a[2] = 0; a[3] = 0; a[4] = sbits; a[5] = 0; a[6] = 0;
     guest_call(c, f_concat, 7, a);
 }
-/* hook (guest.c): CGContextResetCTM returned - put the 2x transform back on a context over a 2x store */
+/* hook (guest.c): CGContextResetCTM returned - put the 2x transform back on a context over a 2x store.
+   CGContextResetCTM resets to the context's base CTM; if HIToolbox/AppKit saved our 2x scale into the base
+   CTM (CGContextSetBaseCTM), the CTM is already 2x on return - concatenating 2x again blew menu drawers up
+   to 4x (contents too large and cut off until mouseover redrew them). Check the CTM first. */
 void retina_reset_ctm_ret(cpu_t *c, u32 ctx) {
+    static u32 f_getctm;
     win_t *w = retina_window_of_ctx(c, ctx);
-    if (w) retina_scale_ctm(c, ctx, WIN_SCALE(w));
+    if (!w) return;
+    if (!f_getctm) f_getctm = guest_sym("CoreGraphics", "_CGContextGetCTM");
+    if (f_getctm) {
+        u32 m = guest_scratch_mark(), buf = guest_scratch(24), a[2];
+        if (buf) {
+            float t[6]; int k;
+            a[0] = buf; a[1] = ctx;
+            guest_call(c, f_getctm, 2, a);
+            for (k = 0; k < 6; k++) { u32 v = ld32(buf + 4u * (u32)k); memcpy(&t[k], &v, 4); }
+            guest_scratch_release(m);
+            if (t[0] * t[0] + t[1] * t[1] >= 2.25f || t[2] * t[2] + t[3] * t[3] >= 2.25f) return;
+        } else guest_scratch_release(m);
+    }
+    retina_scale_ctm(c, ctx, WIN_SCALE(w));
 }
 int retina_on(void) { return retina_scale() > 1; }
 

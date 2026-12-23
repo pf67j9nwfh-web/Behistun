@@ -82,7 +82,7 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
 
 - (NSString *)currentVersion {
     NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    return version.length ? version : @"1.0";
+    return version.length ? version : @"1.0.1";
 }
 
 - (NSString *)repositorySlug {

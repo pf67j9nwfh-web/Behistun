@@ -17,8 +17,12 @@ static char *oah_arb_unalias(const char *src, unsigned int len) {
     const char *p, *e, *line, *nl;
     if (!src || !len || len > 0x40000) return NULL;
     e = src + len;
-    for (p = src; p + 5 <= e; p++) if (!memcmp(p, "ALIAS", 5) && (p == src || !oah_arb_idch(p[-1])) && (p + 5 == e || !oah_arb_idch(p[5]))) break;
-    if (p + 5 > e) return NULL;
+    int has_kw = 0;
+    for (p = src; p + 5 <= e; p++) {
+        if (!memcmp(p, "ALIAS", 5) && (p == src || !oah_arb_idch(p[-1])) && (p + 5 == e || !oah_arb_idch(p[5]))) { has_kw = 1; break; }
+        if (p + 6 <= e && !memcmp(p, "OUTPUT", 6) && (p == src || !oah_arb_idch(p[-1])) && (p + 6 == e || !oah_arb_idch(p[6]))) { has_kw = 1; break; }
+    }
+    if (!has_kw) return NULL;
     cap = (int)len * 4 + 64;
     if (!(out = (char *)malloc(cap))) return NULL;
     o = out;
@@ -26,10 +30,12 @@ static char *oah_arb_unalias(const char *src, unsigned int len) {
         const char *q = line, *cm;
         nl = memchr(line, '\n', e - line); nl = nl ? nl + 1 : e;
         while (q < nl && (*q == ' ' || *q == '\t')) q++;
-        if (nl - q > 6 && !memcmp(q, "ALIAS", 5) && (q[5] == ' ' || q[5] == '\t') && na < NA) {
-            /* ALIAS name = binding ; */
+        int kwlen = (nl - q > 6 && !memcmp(q, "ALIAS", 5) && (q[5] == ' ' || q[5] == '\t')) ? 5
+                  : (nl - q > 7 && !memcmp(q, "OUTPUT", 6) && (q[6] == ' ' || q[6] == '\t')) ? 6 : 0;
+        if (kwlen && na < NA) {
+            /* ALIAS/OUTPUT name = binding ; (gl4es VARTYPE_OUTPUT rejects result.texcoord[N]) */
             const char *n0, *n1, *v0, *v1;
-            q += 5; while (q < nl && (*q == ' ' || *q == '\t')) q++;
+            q += kwlen; while (q < nl && (*q == ' ' || *q == '\t')) q++;
             n0 = q; while (q < nl && oah_arb_idch(*q)) q++; n1 = q;
             while (q < nl && (*q == ' ' || *q == '\t')) q++;
             if (q < nl && *q == '=' && n1 > n0 && n1 - n0 < 47) {

@@ -8,6 +8,7 @@ if [ -z "$1" ]; then
   exit 64
 fi
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+[ -z "$LANG" ] && [ -z "$LC_ALL" ] && export LANG=en_US.UTF-8
 F=$ROOT/System/Library/Frameworks
 # Settings chosen in Behistun Launcher (App Settings): ~/Library/Application Support/Behistun/Settings,
 # global.env for every app and apps/<key>.env for one (key: the bundle's CFBundleIdentifier, else

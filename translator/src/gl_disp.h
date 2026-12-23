@@ -94,4 +94,5 @@ void *gl_fn(int i, const char *n);
 #define glDepthFunc (*(__typeof__(&glDepthFunc))gl_fn(89, "glDepthFunc"))
 #define glDepthMask (*(__typeof__(&glDepthMask))gl_fn(90, "glDepthMask"))
 #define glCallLists (*(__typeof__(&glCallLists))gl_fn(91, "glCallLists"))
-#define GL_NDISP 92
+#define glGetTexParameteriv (*(__typeof__(&glGetTexParameteriv))gl_fn(92, "glGetTexParameteriv"))
+#define GL_NDISP 93

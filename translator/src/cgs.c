@@ -431,7 +431,7 @@ H(CGSGetKeys) {                                    /* (KeyMap *): keys held now,
     memset(b, 0, 16);
     if (latch < 0) { pthread_t th; latch = !getenv("PPCX_NO_KEYLATCH") && !pthread_create(&th, 0, kl_thread, 0); if (latch) pthread_detach(th); }
     if (latch) t = kl_now();
-    for (k = 0; k < 128; k++) if (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, (CGKeyCode)k) || (latch && t - g_kdown[k] < 0.15)) b[k >> 3] |= (u8)(1 << (k & 7));
+    for (k = 0; k < 128; k++) { int dn = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, (CGKeyCode)k); if (dn || (latch && t - g_kdown[k] < 0.15)) { b[k >> 3] |= (u8)(1 << (k & 7)); if (!dn) g_kdown[k] = 0; } }
     if (R(3)) for (k = 0; k < 4; k++) st32(R(3) + 4 * (u32)k, (u32)b[4 * k] << 24 | (u32)b[4 * k + 1] << 16 | (u32)b[4 * k + 2] << 8 | b[4 * k + 3]);
     R(3) = 0;
 }

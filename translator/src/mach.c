@@ -1335,6 +1335,7 @@ static int bootstrap_msg(cpu_t *c, u32 msg, u32 id, u32 size) {
         mem_copyin(name, msg + 32, 128); name[128] = 0;
         bs_map(name, mapped, sizeof mapped);
         if (id == 404 && (!strcmp(name, "com.apple.audio.coreaudiod") || !strcmp(name, "com.apple.pbs.fetch_services") ||
+                          !strcmp(name, "com.apple.tsm.uiserver") || !strcmp(name, "com.apple.tsm.portname") ||
                           (!strcmp(name, "com.apple.UNCUserNotification") && !getenv("PPCX_NO_UNOTE")))) lk = BOOTSTRAP_UNKNOWN_SERVICE;   /* (unote.c) */
         else if (id == 404 && size >= 172 && (ld32(msg + 168) & 1) && !getenv("PPCX_NO_NAMEBROKER")) {   /* look_up2(name, pid, BOOTSTRAP_PER_PID_SERVICE) */
             lk = nb_request(0, mapped, (int)ld32(msg + 160), 0, &sp);
@@ -1561,6 +1562,10 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
         else if (kr >= MACH_RCV_IN_PROGRESS && kr <= MACH_RCV_INVALID_REPLY) {   /* sent, no reply taken: a late one must not reach the next call */
             mach_port_mod_refs(mach_task_self(), t_kreply, MACH_PORT_RIGHT_RECEIVE, -1); t_kreply = 0;
         } else ((mach_msg_header_t *)h)->msgh_local_port = rcv_name;
+    } else if (({ extern int g_in_layout_sync; g_in_layout_sync; }) && (option & MACH_SEND_MSG) && !(option & MACH_RCV_MSG) &&
+               MACH_MSGH_BITS_LOCAL(((mach_msg_header_t *)h)->msgh_bits) == MACH_MSG_TYPE_MAKE_SEND_ONCE &&
+               MACH_PORT_VALID(((mach_msg_header_t *)h)->msgh_remote_port) && !own_receive(((mach_msg_header_t *)h)->msgh_remote_port)) {
+        kr = MACH_SEND_INVALID_DEST;
     } else
     kr = mach_msg((mach_msg_header_t *)h, option | intr, hsize, (option & MACH_RCV_MSG) ? hroom : 0, rcv_name, timeout, notify);
     if (kr && (option & MACH_SEND_MSG)) TR(1, "[mach] send -> %#x\n", kr);

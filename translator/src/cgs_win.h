@@ -388,8 +388,9 @@ static void store_arm(win_t *w) {                  /* read-only until written: j
    (CG's vm_copy of a big image into a window: Keynote's slide canvas stayed as it was), read / pread / readv /
    recv into a store: before such a call, a store in that range is opened and kept untracked from then on */
 void cgs_store_untrack(u32 a, u32 len) {
+    extern int g_in_child;
     int i;
-    if (!track_on() || !len) return;
+    if (g_in_child || !track_on() || !len) return;
     pthread_mutex_lock(&g_blit_mu);
     for (i = 0; i < MAXWIN; i++) {
         win_t *w = &g_windows[i];
@@ -765,6 +766,7 @@ H(CGSReleaseWindow) {
         memset(w, 0, sizeof *w);
     }
     pthread_mutex_unlock(&g_blit_mu);
+    { void dnd_win_released(u32); dnd_win_released(R(4)); }
     R(3) = p_CGSReleaseWindow ? (u32)p_CGSReleaseWindow(cgs_cid(), R(4)) : 0;
 }
 
@@ -1499,6 +1501,12 @@ H(CGSSetWindowLevel) {
 /* a GL full-screen window (aglSetFullScreen, CGLSetFullScreen): above the shield when a display is captured (the
    app captured it natively: only shield-level windows are seen), else above the menu bar and Dock */
 void cgs_main_display_size(u32 *w, u32 *h) { CGRect r = CGDisplayBounds(CGMainDisplayID()); *w = (u32)r.size.width; *h = (u32)r.size.height; }   /* (points: CGDisplayPixelsWide is pixels on a Retina display) */
+void cgs_fs_size(u32 *w, u32 *h) {
+    if (g_req_w > 0 && g_req_h > 0) { *w = (u32)g_req_w; *h = (u32)g_req_h; return; }
+    CGRect d = CGDisplayBounds(CGMainDisplayID());
+    *w = d.size.width > 0 ? (u32)d.size.width : 1024;
+    *h = d.size.height > 0 ? (u32)d.size.height : 768;
+}
 void cgs_fullscreen_window(u32 wid) {
     NSKY(int, CGSSetWindowLevel, (u32, u32, int));
     int cap0 = main_captured() != 0, cap, l;
@@ -1506,12 +1514,13 @@ void cgs_fullscreen_window(u32 wid) {
        menu bar and Dock showed beside its scaled window). PPCX_FS_NOCAPTURE=1: not. */
     if (!cap0 && !g_fs_captured && !capture_off() && !getenv("PPCX_FS_NOCAPTURE") && !CGDisplayCapture(CGMainDisplayID())) { g_fs_captured = 1; CGSLOG("[cgs] display captured for the full-screen window\n"); }
     cap = main_captured() != 0;
-    l = cap ? (int)CGShieldingWindowLevel() + 1 : (int)CGWindowLevelForKey(kCGPopUpMenuWindowLevelKey) - 1;
+    l = cap ? (int)CGShieldingWindowLevel() + 2 : (int)CGWindowLevelForKey(kCGPopUpMenuWindowLevelKey) - 1;
     if (getenv("PPCX_NO_FSLEVEL") || !p_CGSSetWindowLevel) return;
     {   win_t *w = win_find(wid); if (w && w->nswin) { void appkit_win_setlevel(void *, int); appkit_win_setlevel(w->nswin, l); } }
     p_CGSSetWindowLevel(cgs_cid(), wid, l);
     CGSLOG("[cgs] full-screen window %u at level %d%s\n", wid, l, cap ? " (display captured)" : "");
     {   win_t *w = win_find(wid); if (w) fs_mark(w, w->w, w->h); }
+    {   extern void appkit_refront(void); appkit_refront(); }
 }
 H(CGSSetWindowLevelsForActivation) {               /* (cid, wid, active, inactive): the active one (the guest sets the inactive one itself on suspend) */
     win_t *w = win_find(R(4)); u32 r6 = R(6); (void)r6;
@@ -2558,6 +2567,16 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
                 clip_ring_note(9, (int)st, (int)g_app_active);
                 if ((st == 1) == (long long)g_app_active) { CFRelease(e); return 0; }
                 g_app_active = st == 1;
+                if (st == 1 && !g_app_hidden && !getenv("PPCX_NO_ACTFRONT")) {
+                    void appkit_win_order(void *, int, u32);
+                    win_t *ord[MAXWIN]; int no = 0, a, b;
+                    pthread_mutex_lock(&g_blit_mu);
+                    for (a = 0; a < MAXWIN; a++) { win_t *u = &g_windows[a];
+                        if (u->wid && u->wid != g_menubar_wid && !u->sitem && u->nswin && u->ordered && !u->app_hidden && !u->deact_hidden) ord[no++] = u; }
+                    for (a = 0; a < no; a++) for (b = a + 1; b < no; b++) if (ord[b]->seq < ord[a]->seq) { win_t *t = ord[a]; ord[a] = ord[b]; ord[b] = t; }
+                    for (a = 0; a < no; a++) appkit_win_order(ord[a]->nswin, 1, 0);
+                    pthread_mutex_unlock(&g_blit_mu);
+                }
             }
         }
         fl = akd_f; break;

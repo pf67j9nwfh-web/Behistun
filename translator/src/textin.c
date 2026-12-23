@@ -140,6 +140,7 @@ void textin_activate(int on) {
 }
 /* an input method (not a keyboard layout) selected now */
 static int ime_selected(void) {
+    if (pthread_main_np()) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
     TISInputSourceRef s = TISCopyCurrentKeyboardInputSource(); int r = 0;
     if (s) {
         CFStringRef t = TISGetInputSourceProperty(s, kTISPropertyInputSourceType);
@@ -148,6 +149,9 @@ static int ime_selected(void) {
     }
     return r;
 }
+static volatile int g_layout_synced;
+int g_in_layout_sync;
+static volatile UniChar g_kc0_ch = 'a';             /* unmodified UniChar for keyCode 0 on the host's current layout */
 /* a key event from AppKit's queue (appkit.c, main thread): 1 when the input method took it, 2 when it goes on
    to the guest's queue as text (textin_cgkey) */
 static unsigned char g_taken[128];
@@ -157,17 +161,40 @@ int textin_key(id ev, long type) {
     kc = MSG(unsigned short)(ev, S("keyCode"));
     if (type == 11) { if (kc < 128 && g_taken[kc]) { g_taken[kc] = 0; return 1; } return 0; }
     if (MSG(unsigned long)(ev, S("modifierFlags")) & (1UL << 20)) return 0;   /* (Command: a shortcut, the app's) */
-    if (kc == 0 && !(MSG(unsigned long)(ev, S("modifierFlags")) & (1UL << 18)) && !getenv("PPCX_NO_UNIKEY")) {
-        /* Text sent as Unicode on key code 0 (typing tools, Keyboard Viewer clicks of keys with no code): a
-           10.6 app reads the key code ("a"). The real A key ignores its modifiers to "a"/"A"; anything else
-           goes to the guest as committed text, like an input method's. */
+    if (!(MSG(unsigned long)(ev, S("modifierFlags")) & (1UL << 18)) && !getenv("PPCX_NO_UNIKEY")) {
+        /* Text sent as Unicode on key code 0 (typing tools, Keyboard Viewer clicks of keys with no code):
+           compare against the host layout's real keyCode 0 character (e.g. "a" on US, "ש" on Hebrew) so
+           the real physical A key passes through to 10.6's synced keyboard layout. If 10.6 does not have
+           the host's layout (g_layout_synced == 0), also pass non-ASCII layout keys as text. */
         id u = MSG(id)(ev, S("charactersIgnoringModifiers")), c = MSG(id)(ev, S("characters"));
         CFStringRef us = (CFStringRef)u, cs = (CFStringRef)c;
-        if (us && cs && CFStringGetLength(cs) > 0 && CFStringCompare(us, CFSTR("a"), kCFCompareCaseInsensitive) != kCFCompareEqualTo) {
-            /* (marked here, sent as text where the guest takes it from its event queue - in order with the keys
-               around it: sent at once, ahead of keys still queued, Pages got "Üïöé€日本ncd  abc") */
-            if (tinlog()) fprintf(stderr, "[textin] key code 0 with text: passed as text\n");
-            g_taken[0] = 1; return 2;
+        if (us && cs && CFStringGetLength(cs) > 0) {
+            UniChar u0 = CFStringGetLength(us) > 0 ? CFStringGetCharacterAtIndex(us, 0) : 0;
+            UniChar c0 = CFStringGetCharacterAtIndex(cs, 0);
+            if (kc == 0 && pthread_main_np()) {
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
+                TISInputSourceRef ts = TISCopyCurrentKeyboardLayoutInputSource();
+                if (ts) {
+                    CFDataRef uc = (CFDataRef)TISGetInputSourceProperty(ts, kTISPropertyUnicodeKeyLayoutData);
+                    if (uc && CFDataGetLength(uc) > 0) {
+                        UInt32 dead = 0; UniChar uu[4] = { 0 }; UniCharCount nn = 0;
+                        if (!UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(uc), 0, kUCKeyActionDown, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &nn, uu) && nn > 0)
+                            g_kc0_ch = uu[0];
+                    }
+                    CFRelease(ts);
+                }
+            }
+            UniChar k0 = g_kc0_ch;
+            int is_real_kc0 = (u0 == k0) || (k0 >= 'a' && k0 <= 'z' && (u0 == k0 || u0 == (UniChar)(k0 - 32))) || (k0 >= 'A' && k0 <= 'Z' && (u0 == k0 || u0 == (UniChar)(k0 + 32)));
+            int kc0_uni = kc == 0 && !is_real_kc0;
+            int non_ascii_fallback = !g_layout_synced && u0 >= 0x80 && u0 < 0xf700 && c0 < 0xf700;
+            if (kc0_uni || non_ascii_fallback) {
+                /* (marked here, sent as text where the guest takes it from its event queue - in order with the keys
+                   around it: sent at once, ahead of keys still queued, Pages got "Üïöé€日本ncd  abc") */
+                if (tinlog()) fprintf(stderr, "[textin] key %u (U+%04X): passed as text\n", kc, c0);
+                if (kc < 128) g_taken[kc] = 1;
+                return 2;
+            }
         }
     }
     if (!ime_selected() || !(x = ctx())) return 0;
@@ -199,7 +226,19 @@ static void send_as_key(cpu_t *c, UniChar u) {
     static u32 f_create, f_setp, f_send, f_rel, f_post, f_q;
     u32 m, a[6], ev, kd, evp, err, ke; unsigned char mac = 0; CFIndex used = 0;
     CFStringRef s = CFStringCreateWithCharacters(0, &u, 1);
-    if (s) { CFStringGetBytes(s, CFRangeMake(0, 1), kCFStringEncodingMacRoman, 0, false, &mac, 1, &used); CFRelease(s); }
+    if (s) {
+        static const CFStringEncoding encs[] = {
+            kCFStringEncodingMacRoman, kCFStringEncodingMacHebrew, kCFStringEncodingMacArabic,
+            kCFStringEncodingMacFarsi, kCFStringEncodingMacCyrillic, kCFStringEncodingMacGreek,
+            kCFStringEncodingMacCentralEurRoman, kCFStringEncodingMacTurkish, kCFStringEncodingMacThai,
+            kCFStringEncodingMacDevanagari, kCFStringEncodingMacArmenian, kCFStringEncodingMacGeorgian,
+            kCFStringEncodingMacTibetan, kCFStringEncodingMacVietnamese,
+        };
+        size_t i;
+        for (i = 0; i < sizeof encs / sizeof encs[0]; i++)
+            if (CFStringGetBytes(s, CFRangeMake(0, 1), encs[i], 0, false, &mac, 1, &used) == 1 && used == 1) break;
+        CFRelease(s);
+    }
     if (!f_create) { f_create = sym("_CreateEvent"); f_setp = sym("_SetEventParameter"); f_send = sym("_SendTextInputEvent"); f_rel = sym("_ReleaseEvent");
                      f_post = sym("_PostEventToQueue"); f_q = sym("_GetMainEventQueue"); }
     if (!f_create || !f_setp || !f_send || !f_rel || !f_post || !f_q) { if (tinlog()) fprintf(stderr, "[textin] key event: no HIToolbox\n"); return; }
@@ -256,8 +295,114 @@ static void send_text(cpu_t *c, const UniChar *u, int n, int fixed) {
     } else if (tinlog()) fprintf(stderr, "[textin] CreateEvent -> %d\n", (int)err);
     guest_scratch_release(m);
 }
+/* Sync the guest's 10.6 HIToolbox keyboard layout to this Mac's current keyboard layout (TISSelectInputSource),
+   so non-US / non-Latin layouts (Hebrew, Arabic, Russian, Greek, German, French, ...) work natively in both
+   Unicode Carbon/Cocoa apps and legacy WaitNextEvent/MacScript apps like FreeHand MX. PPCX_NO_LAYOUTSYNC=1: off. */
+static int try_guest_layout(cpu_t *c, const char *lid) {
+    static u32 f_list, f_en, f_sel, p_kid, f_cstr, f_dict, f_cnt, f_idx, f_rel, p_kcb, p_vcb;
+    static int init;
+    u32 gkey, gstr, gdict, garr, gsrc, m, kp, vp, a[6]; int ok = 0;
+    if (!init) {
+        init = 1;
+        f_list = sym("_TISCreateInputSourceList");
+        f_en = sym("_TISEnableInputSource");
+        f_sel = sym("_TISSelectInputSource");
+        p_kid = sym("_kTISPropertyInputSourceID");
+        f_cstr = guest_sym("CoreFoundation", "_CFStringCreateWithCString");
+        f_dict = guest_sym("CoreFoundation", "_CFDictionaryCreate");
+        f_cnt = guest_sym("CoreFoundation", "_CFArrayGetCount");
+        f_idx = guest_sym("CoreFoundation", "_CFArrayGetValueAtIndex");
+        f_rel = guest_sym("CoreFoundation", "_CFRelease");
+        p_kcb = guest_sym("CoreFoundation", "_kCFTypeDictionaryKeyCallBacks");
+        p_vcb = guest_sym("CoreFoundation", "_kCFTypeDictionaryValueCallBacks");
+    }
+    if (!f_list || !f_en || !f_sel || !p_kid || !f_cstr || !f_dict || !f_cnt || !f_idx || !f_rel) return 0;
+    gkey = ld32(p_kid);
+    if (!gkey) return 0;
+    m = guest_scratch_mark();
+    kp = guest_scratch(4); vp = guest_scratch(4);
+    {   u32 gl = guest_scratch((u32)strlen(lid) + 1);
+        if (!kp || !vp || !gl) { guest_scratch_release(m); return 0; }
+        mem_copyout(gl, lid, strlen(lid) + 1);
+        a[0] = 0; a[1] = gl; a[2] = 0x08000100u /* kCFStringEncodingUTF8 */;
+        gstr = guest_call(c, f_cstr, 3, a); }
+    if (gstr) {
+        st32(kp, gkey); st32(vp, gstr);
+        a[0] = 0; a[1] = kp; a[2] = vp; a[3] = 1; a[4] = p_kcb; a[5] = p_vcb;
+        gdict = guest_call(c, f_dict, 6, a);
+        if (gdict) {
+            a[0] = gdict; a[1] = 1 /* includeAllInstalled */;
+            garr = guest_call(c, f_list, 2, a);
+            if (garr) {
+                a[0] = garr;
+                if (guest_call(c, f_cnt, 1, a) > 0) {
+                    a[0] = garr; a[1] = 0; gsrc = guest_call(c, f_idx, 2, a);
+                    if (gsrc) {
+                        /* Suppress host CFMessagePortSendRequest IPC in mach.c so TIS stays process-local (avoids EXC_GUARD) */
+                        g_in_layout_sync = 1;
+                        a[0] = gsrc; guest_call(c, f_en, 1, a);
+                        a[0] = gsrc; ok = (guest_call(c, f_sel, 1, a) == 0);
+                        g_in_layout_sync = 0;
+                    }
+                }
+                a[0] = garr; guest_call(c, f_rel, 1, a);
+            }
+            a[0] = gdict; guest_call(c, f_rel, 1, a);
+        }
+        a[0] = gstr; guest_call(c, f_rel, 1, a);
+    }
+    guest_scratch_release(m);
+    return ok;
+}
+static void textin_sync_layout(cpu_t *c) {
+    static char last_id[128]; static uint64_t last_t;
+    uint64_t now; TISInputSourceRef src; CFStringRef sid; CFDataRef uchr; char hid[128] = "";
+    if (getenv("PPCX_NO_LAYOUTSYNC") || !pthread_main_np()) return;
+    now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (last_t && now - last_t < 500000000ull) return;
+    last_t = now;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
+    if (!(src = TISCopyCurrentKeyboardLayoutInputSource())) return;
+    sid = (CFStringRef)TISGetInputSourceProperty(src, kTISPropertyInputSourceID);
+    if (sid) CFStringGetCString(sid, hid, sizeof hid, kCFStringEncodingUTF8);
+    if (hid[0] && strcmp(hid, last_id)) {
+        /* Update host keyCode 0 unmodified character for textin_key */
+        uchr = (CFDataRef)TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData);
+        if (uchr && CFDataGetLength(uchr) > 0) {
+            UInt32 dead = 0; UniChar u[4] = { 0 }; UniCharCount n = 0;
+            if (!UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(uchr), 0, kUCKeyActionDown, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, u) && n > 0)
+                g_kc0_ch = u[0];
+        }
+        static const char *const aliases[][2] = {
+            { "com.apple.keylayout.ABC",            "com.apple.keylayout.US" },
+            { "com.apple.keylayout.ABC-India",      "com.apple.keylayout.US" },
+            { "com.apple.keylayout.ABC-AZERTY",     "com.apple.keylayout.French" },
+            { "com.apple.keylayout.ABC-QWERTZ",     "com.apple.keylayout.German" },
+            { "com.apple.keylayout.Hebrew-QWERTY",  "com.apple.keylayout.Hebrew-Qwerty" },
+            { "com.apple.keylayout.ArabicPC",       "com.apple.keylayout.Arabic-PC" },
+            { "com.apple.keylayout.ArabicPC",       "com.apple.keylayout.Arabic" },
+            { "com.apple.keylayout.GreekPolytonic", "com.apple.keylayout.Greek" },
+            { "com.apple.keylayout.LatinAmerican",  "com.apple.keylayout.Spanish-ISO" },
+            { "com.apple.keylayout.LatinAmerican",  "com.apple.keylayout.Spanish" },
+            { "com.apple.keylayout.CanadianFrench-PC", "com.apple.keylayout.French" },
+            { 0, 0 }
+        };
+        int ok = try_guest_layout(c, hid);
+        for (int ai = 0; !ok && aliases[ai][0]; ai++)
+            if (!strcmp(hid, aliases[ai][0])) ok = try_guest_layout(c, aliases[ai][1]);
+        if (!ok) {
+            const char *dash = strchr(hid + (strncmp(hid, "com.apple.keylayout.", 20) ? 0 : 20), '-');
+            if (dash) { char base[128]; size_t bl = (size_t)(dash - hid); if (bl < sizeof base) { memcpy(base, hid, bl); base[bl] = 0; ok = try_guest_layout(c, base); } }
+        }
+        g_layout_synced = ok;
+        snprintf(last_id, sizeof last_id, "%s", hid);
+        if (tinlog()) fprintf(stderr, "[textin] layout sync %s -> %s (kc0=U+%04X)\n", hid, ok ? "ok" : "not in 10.6", g_kc0_ch);
+    }
+    CFRelease(src);
+}
 void textin_dispatch(cpu_t *c) {
     tin_t *t;
+    textin_sync_layout(c);
     if (!g_head) return;
     for (;;) {
         pthread_mutex_lock(&g_mx); t = g_head; if (t) { g_head = t->next; if (!g_head) g_tail = &g_head; } pthread_mutex_unlock(&g_mx);

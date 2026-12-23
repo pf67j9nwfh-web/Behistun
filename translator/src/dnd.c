@@ -242,6 +242,13 @@ void dnd_fix_remove(cpu_t *c) {                   /* CoreDragRemove{Tracking,Rec
     for (k = 0; k < GDH_MAX; k++) if (g_guest_drag_handlers[k].fn && g_guest_drag_handlers[k].ref && g_guest_drag_handlers[k].ref == c->gpr[4]) memset(&g_guest_drag_handlers[k], 0, sizeof g_guest_drag_handlers[0]);
     pthread_mutex_unlock(&g_gdh_mu);
 }
+void dnd_win_released(u32 wid) {
+    int k;
+    if (!wid) return;
+    pthread_mutex_lock(&g_gdh_mu);
+    for (k = 0; k < GDH_MAX; k++) if (g_guest_drag_handlers[k].fn && g_guest_drag_handlers[k].wid == wid) memset(&g_guest_drag_handlers[k], 0, sizeof g_guest_drag_handlers[0]);
+    pthread_mutex_unlock(&g_gdh_mu);
+}
 /* 10.6's CoreDragSetMouseLocation sets only the pinned location; the mouse location came from the drag
    server, so it stayed 0,0 (Keynote found no view under the drop). While a drop is delivered,
    CoreDragGetMouseLocation answers both points for its drag. A drag made inside the app counts as a

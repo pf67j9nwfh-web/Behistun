@@ -40,13 +40,14 @@ def slices(data):
         return out
     if m == 0xfeedface: ct, cs = struct.unpack('>II', data[4:12]); return [(ct, cs, data, 12)]
     if m == 0xfeedfacf: ct, cs = struct.unpack('>II', data[4:12]); return [(ct, cs, data, 12)]
-    if m in (0xcefaedfe, 0xcffaedfe): ct, cs = struct.unpack('<II', data[4:12]); return [(ct, cs, data, 12)]
+    if m in (0xcefaedfe, 0xcffaedfe): ct, cs = struct.unpack('<II', data[4:12]); return [(ct, cs, data, 14 if ct == CPU_ARM64 else 12)]
     return None
 
 def fat(sl):
     hdr = struct.pack('>II', 0xcafebabe, len(sl))
     off = 4096; body = []; arch = b''
     for ct, cs, d, al in sl:
+        if ct == CPU_ARM64 and al < 14: al = 14
         a = 1 << al
         off = (off + a - 1) & ~(a - 1)
         arch += struct.pack('>5I', ct, cs, off, len(d), al)
@@ -118,6 +119,11 @@ def patch_cfm(app, exe):
     rs = os.path.join(app, 'Contents', 'Resources', os.path.basename(exe) + '.rsrc')
     ln = os.path.join(app, 'Contents', 'Resources', CFM_STUB + '.rsrc')
     if os.path.exists(rs) and not os.path.lexists(ln): os.symlink(os.path.basename(rs), ln)
+    csig = os.path.join(app, 'Contents', '_CodeSignature')
+    csig_bak = os.path.join(app, 'Contents', 'Resources', 'behistun-original-CodeSignature')
+    if os.path.isdir(csig):
+        if not os.path.exists(csig_bak): shutil.copytree(csig, csig_bak)
+        shutil.rmtree(csig)
     env = os.path.join(app, 'Contents', 'Resources', 'behistun.env')
     if not os.path.exists(env): open(env, 'w').write('export OAH_GTB=1\n')
     refresh(app)
@@ -142,7 +148,7 @@ def update_stub(app):
         exe = info(app)
         sl = slices(open(exe, 'rb').read())
         cur = [x for x in (sl or []) if x[0] in NATIVE]
-        if not sl or (cur and [(x[0], x[2]) for x in cur] == [(x[0], x[2]) for x in stub]): print('%s: already patched' % app); return 0
+        if not sl or (cur and [(x[0], x[2]) for x in cur] == [(x[0], x[2]) for x in stub] and all(x[3] >= 14 for x in cur if x[0] == CPU_ARM64)): print('%s: already patched' % app); return 0
         new = fat([x for x in sl if x[0] in (CPU_PPC, CPU_PPC64)] + stub)
         tmp = exe + '.behistun-new'
         open(tmp, 'wb').write(new); os.chmod(tmp, 0o755); os.rename(tmp, exe)
@@ -201,6 +207,10 @@ def unpatch(app):
     shutil.copy2(b, exe); os.remove(b)
     try: os.remove(os.path.join(app, 'Contents/Resources/behistun.env'))
     except OSError: pass
+    csig_bak = os.path.join(app, 'Contents', 'Resources', 'behistun-original-CodeSignature')
+    csig = os.path.join(app, 'Contents', '_CodeSignature')
+    if os.path.isdir(csig_bak) and not os.path.exists(csig):
+        shutil.move(csig_bak, csig)
     refresh(app)
     print('%s: restored' % app)
     return 0

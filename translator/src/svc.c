@@ -3888,6 +3888,88 @@ static CGRect cgwl_rect(cpu_t *c, int r0) {
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+/* Snow Leopard's CoreFP.framework has no PPC slice, so QuickTime's AMF DRM helper fails to
+   initialize FairPlay (-42404, truncated to +23132 / 0x5a5c) even on unencrypted movies when
+   callers query ('drm ', 'chlg'), breaking iDVD movie import & slideshow encoding.
+   Return an empty CFArray (0 DRM challenges). PPCX_NO_QTDRM=1 disables. */
+/* CoreDock window minimize / restore and Hide Others / Show All (Issue #3):
+   10.6 HIServices sends obsolete 10.6 Mach messages (e.g. 96507) to com.apple.dock.server
+   which modern macOS Dock ignores, leaving minimized windows visible and unresponsive.
+   Bridge CoreDockMinimize/Restore and _HideOtherApplications/_ShowAllApplications directly
+   to host HIServices. PPCX_NO_COREDOCK=1 disables. */
+int svc_coredock_on(void) { return !getenv("PPCX_NO_COREDOCK"); }
+static void *cd_hiserv(const char *sym) {
+    static void *h;
+    if (!h) h = dlopen("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices", RTLD_LAZY);
+    return h ? dlsym(h, sym) : NULL;
+}
+void svc_cd_min_title(cpu_t *c) {
+    int (*fn)(u32, CFStringRef) = cd_hiserv("CoreDockMinimizeItemWithTitle");
+    u32 wid = c->gpr[3];
+    CFStringRef title = c->gpr[4] ? native_cfstring(c, c->gpr[4]) : NULL;
+    int r = fn ? fn(wid, title) : -50;
+    if (title) CFRelease(title);
+    hook_skip((u32)r);
+}
+void svc_cd_min_title_async(cpu_t *c) {
+    int (*fn)(u32, CFStringRef) = cd_hiserv("CoreDockMinimizeItemWithTitleAsync");
+    u32 wid = c->gpr[3];
+    CFStringRef title = c->gpr[4] ? native_cfstring(c, c->gpr[4]) : NULL;
+    int r = fn ? fn(wid, title) : -50;
+    if (title) CFRelease(title);
+    hook_skip((u32)r);
+}
+void svc_cd_restore(cpu_t *c) {
+    int (*fn)(u32) = cd_hiserv("CoreDockRestoreItem");
+    hook_skip((u32)(fn ? fn(c->gpr[3]) : -50));
+}
+void svc_cd_restore_async(cpu_t *c) {
+    int (*fn)(u32) = cd_hiserv("CoreDockRestoreItemAsync");
+    hook_skip((u32)(fn ? fn(c->gpr[3]) : -50));
+}
+void svc_cd_restore_order(cpu_t *c) {
+    int (*fn)(u32, int, u32) = cd_hiserv("CoreDockRestoreItemWithOrder");
+    hook_skip((u32)(fn ? fn(c->gpr[3], (int)c->gpr[4], c->gpr[5]) : -50));
+}
+void svc_cd_restore_order_async(cpu_t *c) {
+    int (*fn)(u32, int, u32) = cd_hiserv("CoreDockRestoreItemWithOrderAsync");
+    hook_skip((u32)(fn ? fn(c->gpr[3], (int)c->gpr[4], c->gpr[5]) : -50));
+}
+static void *hideothers_thr(void *arg) {
+    int show_all = (int)(intptr_t)arg;
+    int (*fn)(void) = cd_hiserv(show_all ? "_ShowAllApplications" : "_HideOtherApplications");
+    if (fn) fn();
+    return 0;
+}
+void svc_hide_others(cpu_t *c) {
+    pthread_t th; (void)c;
+    if (!pthread_create(&th, 0, hideothers_thr, (void *)0)) pthread_detach(th);
+    hook_skip(0);
+}
+void svc_show_all(cpu_t *c) {
+    extern void cgs_app_hide(int);
+    pthread_t th; (void)c;
+    cgs_app_hide(0);
+    if (!pthread_create(&th, 0, hideothers_thr, (void *)1)) pthread_detach(th);
+    hook_skip(0);
+}
+int svc_qtdrm_on(void) { return !getenv("PPCX_NO_QTDRM"); }
+void svc_qtdrm_propinfo(cpu_t *c) {
+    if (c->gpr[4] != 0x64726d20u || c->gpr[5] != 0x63686c67u) return;
+    if (c->gpr[6] && mem_mapped(c->gpr[6], 4)) st32(c->gpr[6], 0x63666172u); /* 'cfar' */
+    if (c->gpr[7] && mem_mapped(c->gpr[7], 4)) st32(c->gpr[7], 4);
+    if (c->gpr[8] && mem_mapped(c->gpr[8], 4)) st32(c->gpr[8], 0x8);         /* CanGetNow */
+    hook_skip(0);
+}
+void svc_qtdrm_prop(cpu_t *c) {
+    u32 out = c->gpr[7], outsz = c->gpr[8], arr;
+    if (c->gpr[4] != 0x64726d20u || c->gpr[5] != 0x63686c67u) return;
+    if (c->gpr[6] < 4 || !out || !mem_mapped(out, 4)) { hook_skip((u32)-50); return; }
+    arr = CF(CFArrayCreate, 4, 0, 0, 0, 0);
+    st32(out, arr);
+    if (outsz && mem_mapped(outsz, 4)) st32(outsz, 4);
+    hook_skip(0);
+}
 void svc_cgwl_info(cpu_t *c) {           /* CFArrayRef CGWindowListCopyWindowInfo(option, relativeToWindow) */
     CFArrayRef a = CGWindowListCopyWindowInfo((CGWindowListOption)c->gpr[3], (CGWindowID)c->gpr[4]); u32 g = a ? guest_cf_from_native(c, a) : 0;
     if (cgwl_log()) fprintf(stderr, "[cgwl] CopyWindowInfo(%x, %u) -> %ld windows\n", c->gpr[3], c->gpr[4], a ? (long)CFArrayGetCount(a) : -1L);
@@ -4935,12 +5017,6 @@ void svc_bt_NHID(cpu_t *c) {
     if (!tried) { tried = 1; void *h = dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth", RTLD_LAZY);
                   if (h) *(void **)&fn = dlsym(h, "IOBluetoothNumberOfAvailableHIDDevices"); }
     hook_skip(fn ? (u32)fn() : 0);
-}
-void svc_dr_COPYDEVS(cpu_t *c) {
-    static u32 farr;
-    if (!farr) farr = guest_sym("CoreFoundation", "_CFArrayCreateMutable");
-    if (farr) { u32 a[3] = { 0, 0, 0 }; hook_skip(guest_call(c, farr, 3, a)); return; }
-    hook_skip(0);
 }
 void svc_ff_NOIF(cpu_t *c) { (void)c; hook_skip(0x80000004u); }   /* FFERR_NOINTERFACE */
 void svc_ff_OK(cpu_t *c) { (void)c; hook_skip(0); }

@@ -1329,7 +1329,18 @@ int appkit_take_events(void (*put)(CGEventRef)) {
         int tk;
         {   int textin_key(id, long); if ((tk = textin_key(ev, ty)) == 1) continue; }   /* (textin.c: taken by an input method) */
         if (((ty >= 1 && ty <= 12) || ty == 22 || ty == 25 || ty == 26 || ty == 27) && (cg = MSG(CGEventRef)(ev, S("CGEvent")))) {
-            if (tk == 2) CGEventSetIntegerValueField(cg, kCGEventSourceUserData, 0x7458544eLL);   /* (text: textin_cgkey) */
+            if (tk == 2) {
+                CFStringRef cs = (CFStringRef)MSG(id)(ev, S("characters"));
+                if (cs) {
+                    CFIndex cl = CFStringGetLength(cs);
+                    if (cl > 0) {
+                        UniChar ub[32]; if (cl > 32) cl = 32;
+                        CFStringGetCharacters(cs, CFRangeMake(0, cl), ub);
+                        CGEventKeyboardSetUnicodeString(cg, (UniCharCount)cl, ub);
+                    }
+                }
+                CGEventSetIntegerValueField(cg, kCGEventSourceUserData, 0x7458544eLL);   /* (text: textin_cgkey) */
+            }
             CFRetain(cg); put(cg);
             if (getenv("PPCX_EVTRACE")) fprintf(stderr, "[ev] taken from AppKit's queue: type %ld\n", ty);
         } else if (ty == 21 && (cg = MSG(CGEventRef)(ev, S("CGEvent"))) &&
@@ -1392,12 +1403,15 @@ void appkit_set_cursor_named(const char *sel) { curs_t *k = calloc(1, sizeof *k)
 int appkit_nswin_on(void) { static int v = -1; if (v < 0) { const char *e = getenv("PPCX_NSWIN"); v = !(e && atoi(e) == 0) && !getenv("PPCX_NO_NSWIN") && !getenv("PPCX_NOAPPKIT") && !getenv("OAH_WINDOW_SPACE_LEVEL"); } return v; }
 static double ak_screen0_h(void) { return (double)CGDisplayBounds(CGMainDisplayID()).size.height; }
 static CGRect ppcx_constrain(id self, SEL _c, CGRect r, id scr) { (void)self; (void)_c; (void)scr; return r; }
+static BOOL ppcx_yes(id self, SEL _c) { (void)self; (void)_c; return YES; }
 static Class ppcx_win_class(void) {
     static Class cls;
     if (!cls) {
         cls = objc_allocateClassPair((Class)C("NSWindow"), "PPCXWindow", 0);
         if (cls) {
             class_addMethod(cls, S("constrainFrameRect:toScreen:"), (IMP)ppcx_constrain, "{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@");
+            class_addMethod(cls, S("canBecomeKeyWindow"), (IMP)ppcx_yes, "B@:");
+            class_addMethod(cls, S("canBecomeMainWindow"), (IMP)ppcx_yes, "B@:");
             objc_registerClassPair(cls);
         } else cls = (Class)C("NSWindow");
     }
