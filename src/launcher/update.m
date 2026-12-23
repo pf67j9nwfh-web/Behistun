@@ -363,9 +363,12 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
         if (![fileManager moveItemAtPath:tempLocation.path toPath:savedPath error:&moveError]) {
             errorMessage = moveError.localizedDescription ?: @"The installer could not be saved in Downloads.";
         } else if ([[savedPath.lowercaseString pathExtension] isEqualToString:@"zip"]) {
+            NSString *unpackDir = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"behistun-update-%@", [[NSUUID UUID] UUIDString]]];
+            [fileManager createDirectoryAtPath:unpackDir withIntermediateDirectories:YES attributes:nil error:nil];
             NSTask *unpackTask = [NSTask new];
             unpackTask.launchPath = @"/usr/bin/ditto";
-            unpackTask.arguments = @[ @"-x", @"-k", savedPath, downloadsDir ];
+            unpackTask.arguments = @[ @"-x", @"-k", savedPath, unpackDir ];
             @try {
                 [unpackTask launch];
                 [unpackTask waitUntilExit];
@@ -375,14 +378,32 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
                 errorMessage = @"The downloaded archive could not be unpacked.";
             }
             if (!errorMessage) {
-                NSString *unpackedPkg = [savedPath substringToIndex:savedPath.length - 4];
-                if ([fileManager fileExistsAtPath:unpackedPkg]) {
-                    installerPath = unpackedPkg;
-                    [fileManager removeItemAtPath:savedPath error:nil];
+                // GitHub renames spaces in asset names to dots (e.g. Behistun.1.0.1.pkg.zip -> "Behistun 1.0.1.pkg"),
+                // so locate the unpacked .pkg inside unpackDir instead of deriving its name from the .zip filename.
+                NSString *foundPkg = nil;
+                NSDirectoryEnumerator *it = [fileManager enumeratorAtPath:unpackDir];
+                for (NSString *rel in it) {
+                    if ([rel hasPrefix:@"__MACOSX"] || [rel containsString:@"/__MACOSX"]) continue;
+                    if ([[rel.lowercaseString pathExtension] isEqualToString:@"pkg"]) {
+                        foundPkg = [unpackDir stringByAppendingPathComponent:rel];
+                        break;
+                    }
+                }
+                if (foundPkg) {
+                    NSString *destPkg = [downloadsDir stringByAppendingPathComponent:foundPkg.lastPathComponent];
+                    [fileManager removeItemAtPath:destPkg error:nil];
+                    NSError *pkgMoveErr = nil;
+                    if ([fileManager moveItemAtPath:foundPkg toPath:destPkg error:&pkgMoveErr]) {
+                        installerPath = destPkg;
+                        [fileManager removeItemAtPath:savedPath error:nil];
+                    } else {
+                        errorMessage = pkgMoveErr.localizedDescription ?: @"The unpacked installer could not be moved into Downloads.";
+                    }
                 } else {
-                    errorMessage = @"The unpacked installer package could not be found in Downloads.";
+                    errorMessage = @"The unpacked installer package could not be found in the downloaded archive.";
                 }
             }
+            [fileManager removeItemAtPath:unpackDir error:nil];
         } else {
             installerPath = savedPath;
         }

@@ -153,7 +153,7 @@ Custom made programs have also been used in testing to try to cover any potentia
 ## Running It
 
 <p align="center">
-  <img src="docs/images/screenshot-launcher.jpg" width="80%" alt="Behistun Launcher">
+  <img src="docs/images/screenshot-launcher.png" width="80%" alt="Behistun Launcher">
 </p>
 
 **Behistun Launcher** lists the PowerPC programs on your Mac.
@@ -213,7 +213,7 @@ most Dashboard widgets rely upon ancient versions of HTML, CSS, JS, and potentia
 and functionality of widgets is extremely mixed.
 
 <p align="center">
-  <img src="docs/images/screenshot-behistun-panel.jpg" width="80%" alt="Behistun Panel">
+  <img src="docs/images/screenshot-behistun-panel.png" width="80%" alt="Behistun Panel">
 </p>
 
 ## How It Functions

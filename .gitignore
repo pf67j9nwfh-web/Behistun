@@ -10,3 +10,7 @@ __pycache__/
 .DS_Store
 dist/
 scripts/apps/
+.DS_Store
+.DS_Store
+.DS_Store
+bin/.DS_Store
