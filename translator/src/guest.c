@@ -525,6 +525,8 @@ static void fix_showwin_mbar(cpu_t *c) { u32 r3 = c->gpr[3], r4 = c->gpr[4], r5 
 void appkit_host_menubar(int hide);
 static void fix_hidembar(cpu_t *c) { (void)c; if (g_appkit_on) appkit_host_menubar(1); }
 static void fix_showmbar(cpu_t *c) { (void)c; if (g_appkit_on) appkit_host_menubar(0); }
+void appkit_set_ui_mode(u32 mode, u32 opts);
+static void fix_setuimode(cpu_t *c) { if (g_appkit_on) appkit_set_ui_mode(c->gpr[3], c->gpr[4]); }
 static void fix_showhide_mbar(cpu_t *c) { u32 r3 = c->gpr[3], r4 = c->gpr[4]; if (r4 & 0xff) mbar_nudge(c, r3); c->gpr[3] = r3; c->gpr[4] = r4; }
 static void fix_transwin_mbar(cpu_t *c) {
     u32 r[6], i; for (i = 0; i < 6; i++) r[i] = c->gpr[3 + i];
@@ -1669,6 +1671,7 @@ static const hook_def_t g_fixes[] = {
     { "HIToolbox", "_GetThemeMenuBarHeight", 0, fixret_themembh, want_mbarh },
     { "HIToolbox", "_ShowWindow", fix_showwin_mbar, 0, want_mbarnudge },
     { "HIToolbox", "_HideMenuBar", fix_hidembar, 0, want_mbarh },
+    { "HIToolbox", "_SetSystemUIMode", fix_setuimode, 0, want_mbarh },
     { "HIToolbox", "_ShowMenuBar", fix_showmbar, 0, want_mbarh },
     { "HIToolbox", "_ShowHide", fix_showhide_mbar, 0, want_mbarnudge },
     { "HIToolbox", "_TransitionWindow", fix_transwin_mbar, 0, want_mbarnudge },

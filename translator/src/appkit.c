@@ -194,10 +194,40 @@ int appkit_wrapper(const char *self, char *out, size_t n) {
        terminology for the app - "tell application "Pages" to get body text of front document" was a syntax
        error; kept, it reads the dictionary from the files or asks the running app ('ascr'/'gdte'). PPCX_NO_WRAPSCRIPT=1:
        dropped as before.) */
-    {   static const char *drop[] = { "CFBundleDocumentTypes", "CFBundleURLTypes", "UTExportedTypeDeclarations", "UTImportedTypeDeclarations",
+    {   static const char *drop[] = { "CFBundleURLTypes", "UTExportedTypeDeclarations", "UTImportedTypeDeclarations",
                                       "NSServices", "SUFeedURL", "NSAppleScriptEnabled", "OSAScriptingDefinition", 0 };
-        int k, n = getenv("PPCX_NO_WRAPSCRIPT") ? 8 : 6;
+        int k, n = getenv("PPCX_NO_WRAPSCRIPT") ? 7 : 5;
         for (k = 0; k < n && drop[k]; k++) { CFStringRef s = CFStringCreateWithCString(0, drop[k], kCFStringEncodingUTF8); CFDictionaryRemoveValue(w, s); CFRelease(s); } }
+    /* Keep CFBundleDocumentTypes with LSHandlerRank=None so macOS Dock accepts dragged files onto the running
+       app icon without Launch Services making the cache wrapper the default handler for those file types. */
+    {   CFTypeRef dt = CFDictionaryGetValue(gi, CFSTR("CFBundleDocumentTypes"));
+        CFMutableArrayRef out_dt = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+        if (dt && CFGetTypeID(dt) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)dt) > 0) {
+            CFIndex di, dn = CFArrayGetCount((CFArrayRef)dt);
+            for (di = 0; di < dn; di++) {
+                CFTypeRef item = CFArrayGetValueAtIndex((CFArrayRef)dt, di);
+                if (item && CFGetTypeID(item) == CFDictionaryGetTypeID()) {
+                    CFMutableDictionaryRef md = CFDictionaryCreateMutableCopy(0, 0, (CFDictionaryRef)item);
+                    if (md) { CFDictionarySetValue(md, CFSTR("LSHandlerRank"), CFSTR("None")); CFArrayAppendValue(out_dt, md); CFRelease(md); }
+                }
+            }
+        }
+        /* Always append a low-rank catch-all (public.data) so Classic CFM apps without CFBundleDocumentTypes
+           (like AppleWorks) and any file type the app can import can be dropped onto its Dock icon. */
+        {   CFMutableDictionaryRef any = CFDictionaryCreateMutable(0, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFStringRef uti = CFSTR("public.data");
+            CFArrayRef utis = CFArrayCreate(0, (const void **)&uti, 1, &kCFTypeArrayCallBacks);
+            if (any && utis) {
+                CFDictionarySetValue(any, CFSTR("CFBundleTypeRole"), CFSTR("Viewer"));
+                CFDictionarySetValue(any, CFSTR("LSHandlerRank"), CFSTR("None"));
+                CFDictionarySetValue(any, CFSTR("LSItemContentTypes"), utis);
+                CFArrayAppendValue(out_dt, any);
+            }
+            if (utis) CFRelease(utis);
+            if (any) CFRelease(any);
+        }
+        if (out_dt) { CFDictionarySetValue(w, CFSTR("CFBundleDocumentTypes"), out_dt); CFRelease(out_dt); }
+    }
     v = CFDictionaryGetValue(gi, CFSTR("CFBundleIdentifier"));
     id2 = CFStringCreateWithFormat(0, 0, CFSTR("org.behistun.ppcx.%@"), v && CFGetTypeID(v) == CFStringGetTypeID() ? v : CFSTR("app"));
     CFDictionarySetValue(w, CFSTR("CFBundleIdentifier"), id2); CFRelease(id2);
@@ -1216,12 +1246,70 @@ static unsigned long dock_should_terminate(id self, SEL _c, id sender) {
     aen_send_quit();
     return 0; /* NSTerminateCancel: let the guest app quit cleanly (saving docs, etc.) */
 }
+static void dock_open_files(id self, SEL _c, id app, id files) {
+    extern void aen_open_paths(const char *);
+    CFIndex i, n; CFMutableStringRef joined;
+    (void)self; (void)_c;
+    if (files && CFGetTypeID((CFTypeRef)files) == CFArrayGetTypeID() && (n = CFArrayGetCount((CFArrayRef)files)) > 0) {
+        joined = CFStringCreateMutable(0, 0);
+        for (i = 0; i < n; i++) {
+            CFTypeRef it = CFArrayGetValueAtIndex((CFArrayRef)files, i);
+            if (it && CFGetTypeID(it) == CFStringGetTypeID()) {
+                if (CFStringGetLength(joined)) CFStringAppend(joined, CFSTR("\n"));
+                CFStringAppend(joined, (CFStringRef)it);
+            }
+        }
+        if (joined && CFStringGetLength(joined)) {
+            CFIndex cap = CFStringGetMaximumSizeForEncoding(CFStringGetLength(joined), kCFStringEncodingUTF8) + 1;
+            char *buf = malloc((size_t)cap);
+            if (buf && CFStringGetCString(joined, buf, cap, kCFStringEncodingUTF8)) {
+                if (getenv("PPCX_AETRACE") || getenv("PPCX_EVTRACE")) fprintf(stderr, "[appkit] application:openFiles: -> odoc: %s\n", buf);
+                aen_open_paths(buf);
+            }
+            free(buf);
+        }
+        if (joined) CFRelease(joined);
+    }
+    if (app) MSG(void, unsigned long)(app, S("replyToOpenOrPrint:"), 0); /* NSApplicationDelegateReplySuccess */
+}
+static BOOL dock_open_file(id self, SEL _c, id app, id file) {
+    extern void aen_open_paths(const char *);
+    (void)self; (void)_c; (void)app;
+    if (file && CFGetTypeID((CFTypeRef)file) == CFStringGetTypeID()) {
+        CFIndex cap = CFStringGetMaximumSizeForEncoding(CFStringGetLength((CFStringRef)file), kCFStringEncodingUTF8) + 1;
+        char *buf = malloc((size_t)cap);
+        if (buf && CFStringGetCString((CFStringRef)file, buf, cap, kCFStringEncodingUTF8)) {
+            if (getenv("PPCX_AETRACE") || getenv("PPCX_EVTRACE")) fprintf(stderr, "[appkit] application:openFile: -> odoc: %s\n", buf);
+            aen_open_paths(buf);
+            free(buf);
+            return YES;
+        }
+        free(buf);
+    }
+    return NO;
+}
+static void dock_open_urls(id self, SEL _c, id app, id urls) {
+    CFIndex i, n; CFMutableArrayRef paths;
+    (void)_c;
+    if (!urls || CFGetTypeID((CFTypeRef)urls) != CFArrayGetTypeID() || !(n = CFArrayGetCount((CFArrayRef)urls))) return;
+    paths = CFArrayCreateMutable(0, n, &kCFTypeArrayCallBacks);
+    for (i = 0; i < n; i++) {
+        id u = (id)CFArrayGetValueAtIndex((CFArrayRef)urls, i);
+        id p = u ? MSG(id)(u, S("path")) : 0;
+        if (p) CFArrayAppendValue(paths, (CFTypeRef)p);
+    }
+    dock_open_files(self, 0, app, (id)paths);
+    CFRelease(paths);
+}
 static void dock_menu_init(void) {
     Class c = objc_allocateClassPair((Class)C("NSObject"), "PPCXAppDelegate", 0);
     id app = MSG(id)(C("NSApplication"), S("sharedApplication")), d;
     if (!c) return;
     class_addMethod(c, S("applicationDockMenu:"), (IMP)dock_menu, "@@:@");
     class_addMethod(c, S("applicationShouldTerminate:"), (IMP)dock_should_terminate, "Q@:@");
+    class_addMethod(c, S("application:openFiles:"), (IMP)dock_open_files, "v@:@@");
+    class_addMethod(c, S("application:openFile:"), (IMP)dock_open_file, "c@:@@");
+    class_addMethod(c, S("application:openURLs:"), (IMP)dock_open_urls, "v@:@@");
     class_addMethod(c, S("ppcxDock:"), (IMP)dock_chose, "v@:@");
     objc_registerClassPair(c);
     d = MSG(id)(MSG(id)((id)c, S("alloc")), S("init"));
@@ -1301,6 +1389,24 @@ void appkit_host_menubar(int hide) {
     if (pthread_main_np()) hostmb_main(hide ? (void *)1 : 0);
     else { dispatch_async_f(dispatch_get_main_queue(), hide ? (void *)1 : 0, hostmb_main); g_mainrl_pending = 1; }
 }
+static void uimode_main(void *p) {
+    unsigned long po = (unsigned long)(uintptr_t)p;
+    id app = appkit_load() ? MSG(id)(C("NSApplication"), S("sharedApplication")) : 0;
+    if (app) MSG(void, unsigned long)(app, S("setPresentationOptions:"), po);
+}
+void appkit_set_ui_mode(u32 mode, u32 opts) {
+    /* Carbon SetSystemUIMode -> NSApplicationPresentationOptions:
+       1=AutoHideDock, 2=HideDock, 4=AutoHideMenuBar, 8=HideMenuBar */
+    unsigned long po = 0;
+    int autoshow = (opts & 1u) != 0; /* kUIOptionAutoShowMenuBar */
+    if (getenv("PPCX_NO_HOSTHIDEMB") || getenv("PPCX_NOAPPKIT")) return;
+    if (mode == 1) po = 1;                                    /* kUIModeContentSuppressed */
+    else if (mode == 2) po = 2;                               /* kUIModeContentHidden */
+    else if (mode == 3) po = autoshow ? (1 | 4) : (2 | 8);    /* kUIModeAllHidden */
+    else if (mode == 4) po = 1 | 4;                           /* kUIModeAllSuppressed */
+    if (pthread_main_np()) uimode_main((void *)(uintptr_t)po);
+    else { dispatch_async_f(dispatch_get_main_queue(), (void *)(uintptr_t)po, uimode_main); g_mainrl_pending = 1; }
+}
 
 /* Events AppKit took for itself: its connection source stays on the main run loop's default mode
    after a menu tracking of its own (a second title opened in the native bar), and each pass of
@@ -1343,14 +1449,6 @@ int appkit_take_events(void (*put)(CGEventRef)) {
             }
             CFRetain(cg); put(cg);
             if (getenv("PPCX_EVTRACE")) fprintf(stderr, "[ev] taken from AppKit's queue: type %ld\n", ty);
-        } else if (ty == 21 && (cg = MSG(CGEventRef)(ev, S("CGEvent"))) &&
-                   CGEventGetIntegerValueField(cg, (CGEventField)64) == 32768 &&
-                   CGEventGetIntegerValueField(cg, (CGEventField)69) == 1) {
-            /* Dock Quit (right-click/hold Dock icon -> Quit): arrives as CGEvent type 21 with
-               flags 64=0x8000, 69=1. Forward as aevt/quit so the PowerPC app quits cleanly. */
-            extern void aen_send_quit(void);
-            if (getenv("PPCX_EVTRACE") || getenv("PPCX_AETRACE")) fprintf(stderr, "[ev] Dock Quit (type 21, 64=32768, 69=1) -> aevt/quit\n");
-            aen_send_quit();
         } else {
             if (getenv("PPCX_EVTRACE")) fprintf(stderr, "[ev] AppKit event type %ld (subtype %d) sent on\n", ty, ty == 14 ? (int)MSG(short)(ev, S("subtype")) : -1);
             MSG(void, id)(app, S("sendEvent:"), ev);

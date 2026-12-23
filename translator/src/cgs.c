@@ -456,9 +456,10 @@ H(CGSGetSymbolicHotKeyValue) {                     /* (hotkey, UniChar *, UInt16
 H(CGSGetSymbolicHotKeyRepresentationList) { if (R(7) && mem_mapped(R(7), 4)) st32(R(7), 0); R(3) = 0; }
 H(CGSIsSymbolicHotKeyEnabled) { NSKY(int, CGSIsSymbolicHotKeyEnabled, (int)); R(3) = p_CGSIsSymbolicHotKeyEnabled ? (p_CGSIsSymbolicHotKeyEnabled((int)R(3)) != 0) : 0; }
 static double g_upd_t0; static int g_upd_depth;   /* (PPCX_UPDLOG=1: how long the screen was held still) */
+static void upd_flush_deferred(void);
 H(CGSDisableUpdate) { NSKY(int, CGSDisableUpdate, (u32)); if (p_CGSDisableUpdate && !getenv("OAH_NO_DISABLEUPDATE")) p_CGSDisableUpdate(cgs_cid()); if (!g_upd_depth++) g_upd_t0 = CFAbsoluteTimeGetCurrent(); R(3) = 0; }
 H(CGSReenableUpdate) { NSKY(int, CGSReenableUpdate, (u32)); if (p_CGSReenableUpdate && !getenv("OAH_NO_DISABLEUPDATE")) p_CGSReenableUpdate(cgs_cid());
-    if (g_upd_depth > 0 && !--g_upd_depth && getenv("PPCX_UPDLOG")) fprintf(stderr, "[upd] screen updates held %.3f s (lr %08x)\n", CFAbsoluteTimeGetCurrent() - g_upd_t0, c->lr);
+    if (g_upd_depth > 0 && !--g_upd_depth) { if (getenv("PPCX_UPDLOG")) fprintf(stderr, "[upd] screen updates held %.3f s (lr %08x)\n", CFAbsoluteTimeGetCurrent() - g_upd_t0, c->lr); upd_flush_deferred(); }
     R(3) = 0; }
 H(CGSGetWindowPropertyNone) { if (R(6)) st32(R(6), 0); R(3) = 1000; }   /* no guest-visible window properties */
 
@@ -525,7 +526,7 @@ static const struct { const char *name; cgs_fn fn; } g_handlers[] = {
     { "CGSCoalesceEventsInMask", h_CGSOK }, { "CGSSetSymbolicHotKeyEnabled", h_CGSOK }, { "CGSSetMenuBarHeight", h_CGSOK }, E(CGSGetWindowBounds), E(CGSGetScreenRectForWindow), E(CGSGetWindowShape), E(CGSGetWindowTags),
     E(CGSGetWindowEventMask), { "CGSGetWindowAutofill", h_CGSGetWindowEventMask }, E(CGSGetWindowWorkspaceIgnoringVisibility),
     E(CGSGetWorkspace), E(CGSGetBackgroundEventMask), { "CGSGetCoalesceEventsMask", h_CGSGetBackgroundEventMask },
-    E(CGSGetWindowType), E(CGSGetWindowOwner), E(CGSSetWindowOpacity), E(CGSGetWindowOpacity), E(CGSSetWindowLevel),
+    E(CGSGetWindowType), E(CGSGetWindowOwner), E(CGSSetWindowOpacity), E(CGSGetWindowOpacity), E(CGSSetWindowAutofill), E(CGSSetWindowAutofillColor), E(CGSSetWindowLevel),
     E(CGSSetWindowLevelsForActivation), E(CGSGetWindowLevel), E(CGSSetWindowAlpha), E(CGSSetWindowWarp), E(CGSGetWindowAlpha), E(CGSSetWindowEventMask),
     E(CGSSetWindowTitle), E(CGSGetWindowTransform), E(CGSCopyWindowColorSpace), E(CGSCopyDisplayColorSpace), E(CGDisplayBitsPerPixel), E(CGGetDisplayTransferByTable), E(CGSetDisplayTransferByTable), E(CGSFindWindowAndOwner), E(CGSGetWindowMouseLocation),
     E(CGSLockWindowBits), E(CGSLockWindowRectBits), E(CGSLockWindowBackingStore), { "CGSUnlockWindowBackingStore", h_CGSOK },

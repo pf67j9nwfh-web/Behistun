@@ -125,6 +125,7 @@ typedef struct glctx {
     u8 *under, *shown; size_t ulen;                /* a surface that is not opaque: the window under it, what was put there */
     void *gm;                                      /* its Metal context (glmetal.c) */
     int swaps;                                     /* frames it presented with a swap (aglSwapBuffers / CGLFlushDrawable) */
+    int flushed;                                   /* context explicitly flushes (glFlush / glFlushRenderAPPLE) */
     int mdraw;                                     /* Metal: drawing into its pbuffer, made the drawable's size (no framebuffer object) */
     GLuint dptex; int dpw, dph;                    /* depth glDrawPixels' texture (depth_drawpixels) */
     GLuint auxfbo[4], auxtex[4], auxdep[4]; int auxw[4], auxh[4];   /* emulated AUX buffers (h_glDrawBuffer) */
@@ -264,6 +265,44 @@ static void off_readback_(glctx_t *x, int force) {
             for (k = 0; k < w; k++) if (d[k] != s[k]) u[k] = d[k];
         }
     }
+    if (x->dwid && x->dsid && !ENV_ONCE("PPCX_NO_GLSURF_OVERLAY")) {
+        /* Composite CGSSurface GL frames on top of the window IOSurface in blit_locked so AppKit 2D flushes
+           (rulers, toolbars, blank NSView backgrounds in Pages/Numbers) never flash over the GL canvas. */
+        int cgs_surface_gl_put(u32 wid, u32 sid, int dx, int dy, int w, int h, const u32 *bgra);
+        static u8 *gbuf; static u32 *gout; static size_t gcap;
+        size_t need = (size_t)w * (size_t)h * 4;
+        int keep = clr || ENV_ONCE("PPCX_GL_KEEPALPHA");
+        if (gcap < need) { free(gbuf); free(gout); gbuf = malloc(need); gout = malloc(need); gcap = (gbuf && gout) ? need : 0; }
+        if (gbuf && gout) {
+            if (METAL) {
+                glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, gbuf);
+                e2e_gl_frame(gbuf, w, h);
+                for (y = 0; y < h; y++) {
+                    const u8 *s = gbuf + (size_t)(h - 1 - y) * (size_t)w * 4;
+                    u32 *d = gout + (size_t)y * (size_t)w; int k;
+                    for (k = 0; k < w; k++, s += 4) d[k] = ((u32)(keep ? s[3] : 0xffu) << 24) | ((u32)s[0] << 16) | ((u32)s[1] << 8) | (u32)s[2];
+                }
+            } else {
+                glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, gbuf);
+                u32 or_a = keep ? 0u : 0xff000000u;
+                for (y = 0; y < h; y++) {
+                    const u32 *s = (const u32 *)(gbuf + (size_t)(h - 1 - y) * (size_t)w * 4);
+                    u32 *d = gout + (size_t)y * (size_t)w; int k;
+                    if (!or_a) memcpy(d, s, (size_t)w * 4);
+                    else for (k = 0; k < w; k++) d[k] = s[k] | or_a;
+                }
+            }
+            glPixelStorei(GL_PACK_ALIGNMENT, al); glPixelStorei(GL_PACK_ROW_LENGTH, rl); glPixelStorei(GL_PACK_SKIP_PIXELS, sp);
+            glPixelStorei(GL_PACK_SKIP_ROWS, sr); if (!METAL) glPixelStorei(GL_PACK_SWAP_BYTES, sw);
+            if (pbo) glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pbo);
+            if ((GLuint)fb != x->fbo) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, (GLuint)fb);
+            if (cgs_surface_gl_put(x->dwid, x->dsid, x->dx, x->dy, w, h, gout)) return;
+            if ((GLuint)fb != x->fbo) glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, x->fbo);
+            if (pbo) glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1); glPixelStorei(GL_PACK_ROW_LENGTH, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+            glPixelStorei(GL_PACK_SKIP_ROWS, 0); if (!METAL) glPixelStorei(GL_PACK_SWAP_BYTES, 0);
+        }
+    }
     if (METAL) {                                   /* GLES reads RGBA bytes: turned into A R G B, rows reversed */
         static u8 *buf; static size_t cap; size_t need = (size_t)w * (size_t)h * 4;
         int keep = !x->dwid || clr || ENV_ONCE("PPCX_GL_KEEPALPHA");
@@ -296,9 +335,15 @@ static void off_readback_(glctx_t *x, int force) {
         glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8, dst);
         for (y = 0; tmp && y < h / 2; y++) { memcpy(tmp, dst + (size_t)y * rb, rb); memcpy(dst + (size_t)y * rb, dst + (size_t)(h - 1 - y) * rb, rb); memcpy(dst + (size_t)(h - 1 - y) * rb, tmp, rb); }
         free(tmp);
-    } else
-    for (y = 0; y < h; y++)                        /* GL's bottom row is the buffer's last */
-        glReadPixels(0, h - 1 - y + x0 * 0, w, 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8, dst + (size_t)y * rb);   /* bytes A R G B */
+    } else {
+        static u8 *rbuf; static size_t rcap; size_t need = (size_t)w * (size_t)h * 4;
+        if (rcap < need) { free(rbuf); rbuf = malloc(need); rcap = rbuf ? need : 0; }
+        if (rbuf) {
+            glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8, rbuf);
+            for (y = 0; y < h; y++) memcpy(dst + (size_t)y * rb, rbuf + (size_t)(h - 1 - y) * (size_t)w * 4, (size_t)w * 4);
+        } else for (y = 0; y < h; y++)
+            glReadPixels(0, h - 1 - y, w, 1, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8, dst + (size_t)y * rb);
+    }
     if (x->dwid && !clr && !ENV_ONCE("PPCX_GL_KEEPALPHA")) {   /* a window's GL surface is opaque (10.6's, unless asked for
                                                        AGL_SURFACE_OPACITY 0): Halo draws its menu with alpha writes off over
                                                        a clear to alpha 0, and the window showed black */
@@ -1558,8 +1603,8 @@ static void acc_op(glctx_t *x, u32 op, float v) {
 static void stex_copy(glctx_t *x);
 static void iosurf_flush_writer(glctx_t *x);
 static void h_glFinish(cpu_t *c) { (void)c; if (g_gltrace > 0) px_count(4); if (!t_cur) return; glFinish(); iosurf_flush_writer(t_cur); g_rbwhy = "finish"; if (presents_on_flush(t_cur)) off_readback(t_cur); if (t_cur && t_cur->stex) stex_copy(t_cur); }
-static void h_glFlush(cpu_t *c) { (void)c; if (!t_cur) return; glFlush(); iosurf_flush_writer(t_cur); g_rbwhy = "flush"; if (presents_on_flush(t_cur)) off_readback(t_cur); if (t_cur && t_cur->stex) stex_copy(t_cur); }
-static void h_glFlushRenderAPPLE(cpu_t *c) { (void)c; if (!t_cur) return; glFlush(); iosurf_flush_writer(t_cur); g_rbwhy = "flushrender"; if (presents_on_flush(t_cur)) off_readback(t_cur); if (t_cur && t_cur->stex) stex_copy(t_cur); }
+static void h_glFlush(cpu_t *c) { (void)c; if (!t_cur) return; t_cur->flushed = 1; glFlush(); iosurf_flush_writer(t_cur); g_rbwhy = "flush"; if (presents_on_flush(t_cur)) off_readback(t_cur); if (t_cur && t_cur->stex) stex_copy(t_cur); }
+static void h_glFlushRenderAPPLE(cpu_t *c) { (void)c; if (!t_cur) return; glFlush(); iosurf_flush_writer(t_cur); g_rbwhy = "flushrender"; if (!t_cur->flushed && !t_cur->swaps && presents_on_flush(t_cur)) off_readback(t_cur); if (t_cur && t_cur->stex) stex_copy(t_cur); }
 /* glFinishObjectAPPLE / glFinishFenceAPPLE wait for the drawing like glFinish, and a single-buffered context's
    picture is there then: Zoo Tycoon 2's intro films (QuickTime frames as textures, one context per film on a
    surface of the window) end each frame with glFinishObjectAPPLE and never flush - only the first film showed,
@@ -1572,7 +1617,7 @@ static void finish_present(cpu_t *c, int var) {
     static int off = -1, varp = -1;
     if (off < 0) { off = getenv("PPCX_NO_FINISHOBJ_PRESENT") ? 1 : 0; varp = getenv("PPCX_VAR_FINISH_PRESENT") ? 1 : 0; }
     (void)c; if (!t_cur) return; glFinish();
-    if (var && !varp) return;
+    if ((var || t_cur->flushed || t_cur->swaps) && !varp) return;
     g_rbwhy = "finobj"; if (!off && presents_on_flush(t_cur)) off_readback(t_cur);
 }
 static void h_glFinishObjectAPPLE(cpu_t *c) { finish_present(c, R(3) == 0x8074); }   /* (GL_VERTEX_ARRAY) */

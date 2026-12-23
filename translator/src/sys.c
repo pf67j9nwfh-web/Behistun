@@ -289,12 +289,32 @@ static const char *ro_root_dir(char *d, size_t n) {
     snprintf(d, n, "%s/Library/Application Support/Behistun/root", h);
     return d;
 }
+static int vol_resolve(const char *hp, char *rp, size_t n);
+static void mkdir_p(const char *path) {
+    char b[PATH_MAX], *q;
+    snprintf(b, sizeof b, "%s", path);
+    for (q = b + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(b, 0755); *q = '/'; }
+    mkdir(b, 0755);
+}
+static int lib_overlay_path(const char *hp, char *t, size_t n) {
+    char d[PATH_MAX], rp[PATH_MAX]; const char *p = hp;
+    if (!hp || !ro_root_dir(d, sizeof d)) return 0;
+    if (!strncmp(hp, "/.vol/", 6) && vol_resolve(hp, rp, sizeof rp)) p = rp;
+    if (!strncmp(p, "/System/Volumes/Data/", 21)) p += 20;
+    if (strncmp(p, "/Library/Application Support/", 29) && strncmp(p, "/Library/Preferences/", 21)) return 0;
+    snprintf(t, n, "%s%s", d, p);
+    return 1;
+}
 static const char *ro_root_lookup(const char *g, char *t, size_t n) {
     char d[PATH_MAX]; struct stat st;
-    if (!g || g[0] != '/' || !g[1] || strchr(g + 1, '/')) return g;
-    if (!ro_root_dir(d, sizeof d)) return g;
-    snprintf(t, n, "%s/%s", d, g + 1);
-    if (lstat(t, &st) == 0 && lstat(g, &st) != 0) return t;
+    if (!g || g[0] != '/' || !g[1]) return g;
+    if (!strchr(g + 1, '/')) {
+        if (!ro_root_dir(d, sizeof d)) return g;
+        snprintf(t, n, "%s/%s", d, g + 1);
+        if (lstat(t, &st) == 0 && lstat(g, &st) != 0) return t;
+        return g;
+    }
+    if (lib_overlay_path(g, t, n) && lstat(t, &st) == 0 && lstat(g, &st) != 0) return t;
     return g;
 }
 static const char *ab_path(const char *g, char *t, size_t n) {
@@ -1841,6 +1861,14 @@ static void sys_call_x(cpu_t *c) {
                     r = open(rp, (int)A(1), (int)A(2));
                     if (r >= 0) TR(1, "[sys] open %s -> %s (read-only root redirect, fd %d)\n", hp, rp, r);
                 }
+            } else if (r < 0 && (errno == EACCES || errno == EPERM || errno == EROFS) && ((int)A(1) & (O_WRONLY | O_RDWR | O_CREAT))) {
+                char rp[PATH_MAX], dir[PATH_MAX]; char *sl;
+                if (lib_overlay_path(hp, rp, sizeof rp)) {
+                    snprintf(dir, sizeof dir, "%s", rp);
+                    if ((sl = strrchr(dir, '/'))) { *sl = 0; mkdir_p(dir); }
+                    r = open(rp, (int)A(1), (int)A(2));
+                    if (r >= 0) TR(1, "[sys] open %s -> %s (/Library overlay redirect, fd %d)\n", hp, rp, r);
+                }
             }
         }   /* (media_fetch: media.c) */
         TR(1, "[sys] open %s -> %d\n", p1, r); ret(c, r); return; }
@@ -2498,31 +2526,47 @@ static void sys_call_x(cpu_t *c) {
 #include <sys/mount.h>
 #include <sys/fsgetpath.h>
 #include <pwd.h>
+static int vol_resolve(const char *hp, char *rp, size_t n) {
+    unsigned long long dev, ino; int m = 0, cnt, k, found = 0; struct statfs *mnt; fsid_t fs;
+    if (!hp || strncmp(hp, "/.vol/", 6)) return 0;
+    if (sscanf(hp + 6, "%llu/%llu%n", &dev, &ino, &m) != 2) return 0;
+    cnt = getmntinfo(&mnt, MNT_NOWAIT);
+    for (k = 0; k < cnt; k++) if ((unsigned long long)(unsigned)mnt[k].f_fsid.val[0] == dev) { fs = mnt[k].f_fsid; found = 1; break; }
+    if (!found || fsgetpath(rp, n, &fs, ino) < 0) return 0;
+    if (hp[6 + m]) strlcat(rp, hp + 6 + m, n);
+    return 1;
+}
 int seed_skip(const char *hp) {
-    static int on = -1; static char home[PATH_MAX];
+    static int on = -1; static char home[PATH_MAX], instdir[PATH_MAX];
     static const char *const sub[] = { "Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies", "Public",
         "Library/Mail", "Library/Messages", "Library/Safari", "Library/Calendars", "Library/Containers",
         "Library/Group Containers", "Library/Mobile Documents", "Library/Application Support/AddressBook",
         "Library/Application Support/CallHistoryDB", "Library/Reminders", "Library/HomeKit", "Library/Cookies",
         "Library/Metadata", "Library/Suggestions", "Library/IdentityServices", "Library/Accounts",
         "Library/Application Support/com.apple.TCC", "Library/Daemon Containers", "Library/Biome", "Library/Trial",
-        "Library/Photos", "Library/Autosave Information", ".Trash", 0 };
+        "Library/Photos", "Library/Autosave Information", "Library/Caches", "Library/Developer", "Library/CloudStorage",
+        ".Trash", ".gemini", 0 };
     char rp[PATH_MAX]; const char *p = hp; size_t hl; int i;
     if (on < 0) {
-        const char *b = strrchr(g_exe_path, '/'), *h = getenv("HOME"); struct passwd *pw;
-        on = b && !strcmp(b + 1, "lsregister") && !getenv("PPCX_SEED_TCC");
+        const char *b = strrchr(g_exe_path, '/'), *ge = getenv("OAH_GUEST_EXE"), *h = getenv("HOME"); struct passwd *pw;
+        int is_lsreg = b && !strcmp(b + 1, "lsregister") && !getenv("PPCX_SEED_TCC");
+        int is_vise = !getenv("PPCX_VISE_FULLSCAN") && ((ge && (strstr(ge, "Installer") || strstr(ge, "VISE"))) || (b && (strstr(b + 1, "Installer") || strstr(b + 1, "VISE"))));
+        on = is_lsreg ? 1 : (is_vise ? 2 : 0);
         if (!h || !*h) h = (pw = getpwuid(getuid())) ? pw->pw_dir : "";
         snprintf(home, sizeof home, "%s", h);
+        if (is_vise && ge && *ge) {
+            char *sl; snprintf(instdir, sizeof instdir, "%s", ge);
+            if ((sl = strrchr(instdir, '/'))) *sl = 0;
+        }
     }
     if (!on || !hp) return 0;
     if (!strncmp(hp, "/.vol/", 6)) {                /* /.vol/<dev>/<inode>[/rest]: its path, without opening it */
-        unsigned long long dev, ino; int n = 0, cnt, k, found = 0; struct statfs *m; fsid_t fs;
-        if (sscanf(hp + 6, "%llu/%llu%n", &dev, &ino, &n) != 2) return 0;
-        cnt = getmntinfo(&m, MNT_NOWAIT);
-        for (k = 0; k < cnt; k++) if ((unsigned long long)(unsigned)m[k].f_fsid.val[0] == dev) { fs = m[k].f_fsid; found = 1; break; }
-        if (!found || fsgetpath(rp, sizeof rp, &fs, ino) < 0) return 0;
-        if (hp[6 + n]) strlcat(rp, hp + 6 + n, sizeof rp);
+        if (!vol_resolve(hp, rp, sizeof rp)) return 0;
         p = rp;
+    }
+    if (on == 2 && instdir[0]) {                    /* allow opening the installer's own folder/files, but still skip scanning ~/Downloads etc. */
+        size_t il = strlen(instdir), pl = strlen(p);
+        if (pl >= il && !strncmp(p, instdir, il) && (pl == il || p[il] == '/')) return 0;
     }
     if (!strncmp(p, "/System/Volumes/Data/", 21)) p += 20;
     if (!strncmp(p, "/Volumes/", 9)) { char r2[PATH_MAX]; return !(realpath(p, r2) && !strcmp(r2, "/")); }

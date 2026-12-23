@@ -48,6 +48,7 @@ static struct {
     int (*disp)(naed_t *);
     mach_port_t (*regport)(void);
     int (*putpp)(naed_t *, u32, u32, const void *, long);
+    int (*procmsg)(const mach_msg_header_t *);
 } N;
 static int native_ae_load(void) {
     void *ae = dlopen("/System/Library/Frameworks/CoreServices.framework/Frameworks/AE.framework/AE", RTLD_LAZY | RTLD_GLOBAL);
@@ -59,6 +60,7 @@ static int native_ae_load(void) {
     *(void **)&N.geta = dlsym(ae, "AEGetAttributePtr"); *(void **)&N.getp = dlsym(ae, "AEGetParamDesc");
     *(void **)&N.disp = dlsym(ae, "AEDisposeDesc"); *(void **)&N.regport = dlsym(ae, "AEGetRegisteredMachPort");
     *(void **)&N.putpp = dlsym(ae, "AEPutParamPtr");
+    *(void **)&N.procmsg = dlsym(ae, "AEProcessMessage");
     return N.decode && N.send && N.count && N.nth && N.fsize && N.flat && N.unflat && N.putp && N.geta && N.getp && N.disp && N.regport;
 }
 
@@ -232,7 +234,12 @@ static void *aen_thread(void *arg) {
         kern_return_t kr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_LARGE, 0, (mach_msg_size_t)cap, port, 0, MACH_PORT_NULL);
         if (kr == MACH_RCV_TOO_LARGE) { cap = h->msgh_size + 1024; h = (mach_msg_header_t *)realloc(h, cap); continue; }
         if (kr) { if (ae_trace_on()) fprintf(stderr, "[aen] receive failed 0x%x\n", kr); usleep(100000); continue; }
-        if (N.decode(h, &ev, &rep)) { if (ae_trace_on()) fprintf(stderr, "[aen] AEDecodeMessage failed (id %d)\n", h->msgh_id); mach_msg_destroy(h); continue; }
+        if (N.decode(h, &ev, &rep)) {
+            if (ae_trace_on()) fprintf(stderr, "[aen] AEDecodeMessage failed (id %d, size %u) -> AEProcessMessage\n", h->msgh_id, h->msgh_size);
+            if (N.procmsg) N.procmsg(h);
+            else mach_msg_destroy(h);
+            continue;
+        }
         x = (aen_t *)calloc(1, sizeof *x);
         x->wantreply = rep.descriptorType && rep.descriptorType != 'null';
         N.geta(&ev, 'evcl', 'type', &t, &x->cls, 4, &sz);

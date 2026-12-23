@@ -20,6 +20,9 @@ typedef struct {
     CGContextRef nctx;                             /* native window context */
     void *nswin, *nslayer;                         /* AppKit NSWindow + CALayer (PPCX_NSWIN=1) */
     IOSurfaceRef iosurf[2]; int iosw, iosh, ioso, ios_cur, ios_d0[2], ios_d1[2]; /* double-buffered IOSurface for nslayer */
+    int autofill; u32 autofill_argb; CGRect *shape_rects; int nshape_rects; /* CGSSetWindowAutofill (resize outlines) */
+    int gl_dirty;                                  /* ordered GL surface updated (composited in blit_locked) */
+    int upd_dirty;                                 /* deferred blit while CGSDisableUpdate is active */
     int snapped; float snap_ow, snap_oh;           /* pre-snap size, restored when dragged away */
     float drag_vw, drag_vh;                        /* live visual unsnap size while dragging */
     u32 gctx[8]; int ngctx;                        /* guest bitmap contexts made for it */
@@ -304,6 +307,55 @@ static CFTypeRef nregion_guest(cpu_t *c, u32 rgn, CGRect b) {
     free(v);
     return rg ? rg : nregion(b);
 }
+static void shape_save(cpu_t *c, win_t *w, u32 rgn, CGRect b) {
+    static u32 frect, fenum, fnext, frel;
+    u32 a[1], e, p; int n = 0, cap = 0; CGRect *v = 0;
+    free(w->shape_rects); w->shape_rects = 0; w->nshape_rects = 0;
+    if (!rgn) return;
+    if (!frect) { frect = guest_sym("CoreGraphics", "_CGSRegionIsRectangular"); fenum = guest_sym("CoreGraphics", "_CGSRegionEnumerator");
+                  fnext = guest_sym("CoreGraphics", "_CGSNextRect"); frel = guest_sym("CoreGraphics", "_CGSReleaseRegionEnumerator"); }
+    if (!frect || !fenum || !fnext || !frel) return;
+    a[0] = rgn;
+    if (guest_call(c, frect, 1, a) & 0xff) {
+        v = malloc(sizeof *v);
+        if (v) { v[0] = CGRectMake(0, 0, b.size.width, b.size.height); w->shape_rects = v; w->nshape_rects = 1; }
+        return;
+    }
+    a[0] = rgn; if (!(e = guest_call(c, fenum, 1, a))) return;
+    for (;;) {
+        a[0] = e; if (!(p = guest_call(c, fnext, 1, a)) || !mem_mapped(p, 16)) break;
+        if (n == cap) { CGRect *nv = realloc(v, (size_t)(cap = cap ? cap * 2 : 8) * sizeof *v); if (!nv) break; v = nv; }
+        v[n++] = CGRectMake(guest_float(p) - b.origin.x, guest_float(p + 4) - b.origin.y, guest_float(p + 8), guest_float(p + 12));
+        if (n >= 4096) break;
+    }
+    a[0] = e; guest_call(c, frel, 1, a);
+    w->shape_rects = v; w->nshape_rects = n;
+}
+static void store_open(win_t *w);
+static void autofill_paint(win_t *w) {
+    int iw, ih, sc, pw, ph, i, y, x; size_t wrb; u8 *bits; u32 px;
+    if (!w || !w->autofill || !w->store) return;
+    iw = (int)(w->w + 0.5f); ih = (int)(w->h + 0.5f);
+    if (iw <= 0 || ih <= 0) return;
+    if (iw > g_rb / 4) iw = g_rb / 4;
+    if (ih > g_rows) ih = g_rows;
+    sc = WIN_SCALE(w); pw = iw * sc; ph = ih * sc; wrb = (size_t)WIN_ROWBYTES(w);
+    store_open(w);
+    bits = (u8 *)GPTR(win_bits(w));
+    for (y = 0; y < ph; y++) memset(bits + (size_t)y * wrb, 0, (size_t)pw * 4);
+    px = __builtin_bswap32(w->autofill_argb ? w->autofill_argb : 0xff404040u);
+    if (w->nshape_rects > 0 && w->shape_rects) {
+        for (i = 0; i < w->nshape_rects; i++) {
+            int x0 = (int)(w->shape_rects[i].origin.x * sc + 0.5f);
+            int y0 = (int)(w->shape_rects[i].origin.y * sc + 0.5f);
+            int x1 = (int)((w->shape_rects[i].origin.x + w->shape_rects[i].size.width) * sc + 0.5f);
+            int y1 = (int)((w->shape_rects[i].origin.y + w->shape_rects[i].size.height) * sc + 0.5f);
+            if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > pw) x1 = pw; if (y1 > ph) y1 = ph;
+            for (y = y0; y < y1; y++) { u32 *row = (u32 *)(bits + (size_t)y * wrb); for (x = x0; x < x1; x++) row[x] = px; }
+        }
+    }
+    w->wdirty = 1; w->wall = 1;
+}
 /* a guest CFString's text (UTF-8) */
 static int gcfstr(cpu_t *c, u32 s, char *out, u32 n) {
     static u32 f;
@@ -442,6 +494,8 @@ int cgs_store_fault(u32 ga) {
     return 0;
 }
 static int g_si_dirty_any;
+static int surf_gl_dirty_rows(win_t *w, int sc, int ph, int *y0, int *y1);
+static void surf_gl_composite_ios(win_t *w, u8 *base, size_t srb, int pw, int ph, int sc, int fy0, int fy1);
 static void blit_locked(win_t *w) {
     if (w->sitem) g_si_dirty_any = 1;
     NSKY(CGContextRef, CGWindowContextCreate, (u32, u32, CFTypeRef));
@@ -476,7 +530,7 @@ static void blit_locked(win_t *w) {
             if (t - t0 >= 5) { if (t0) for (i = 0; i < MAXWIN; i++) if (nsk[i] || ncmp[i]) fprintf(stderr, "[track] window %u: %.1f skipped, %.1f compared a second\n", g_windows[i].wid, nsk[i] / (t - t0), ncmp[i] / (t - t0));
                                memset(nsk, 0, sizeof nsk); memset(ncmp, 0, sizeof ncmp); t0 = t; }
         }
-        if (skip) return;                          /* (nothing written since the last compare) */
+        if (skip && !w->gl_dirty) return;          /* (nothing written since the last compare) */
     }
     {   /* only some pages written (store_fault): the rows they hold; noted and armed again under the store's lock */
         int band, pmin, pmax;
@@ -500,10 +554,15 @@ static void blit_locked(win_t *w) {
         if (w->shadow) for (y = 0; y < ph; y++) memcpy(w->shadow + y * rowb, bits + (size_t)y * wrb, rowb);
     } else {
         for (y0 = lo; y0 < hi && !memcmp(w->shadow + y0 * rowb, bits + (size_t)y0 * wrb, rowb); y0++) ;
-        if (y0 == hi) return;
-        for (y1 = hi; y1 > y0 && !memcmp(w->shadow + (y1 - 1) * rowb, bits + (size_t)(y1 - 1) * wrb, rowb); y1--) ;
-        for (y = y0; y < y1; y++) memcpy(w->shadow + y * rowb, bits + (size_t)y * wrb, rowb);
+        if (y0 == hi) {
+            if (!w->gl_dirty) return;
+            y0 = ph; y1 = 0;
+        } else {
+            for (y1 = hi; y1 > y0 && !memcmp(w->shadow + (y1 - 1) * rowb, bits + (size_t)(y1 - 1) * wrb, rowb); y1--) ;
+            for (y = y0; y < y1; y++) memcpy(w->shadow + y * rowb, bits + (size_t)y * wrb, rowb);
+        }
     }
+    if (w->gl_dirty) { surf_gl_dirty_rows(w, sc, ph, &y0, &y1); w->gl_dirty = 0; if (y0 >= y1) { y0 = 0; y1 = ph; } }
     if (sc > 1) { y0 -= y0 % sc; y1 += (sc - y1 % sc) % sc; }   /* whole points: the band is drawn in point coordinates */
     if (ENV_ONCE("PPCX_BLITDUMP")) {                  /* diagnostic: the window's pixels as a PPM */
         char fn[128]; FILE *f; int yy, xx;
@@ -610,6 +669,7 @@ static void blit_locked(win_t *w) {
                         int x;
                         for (x = 0; x < pw; x++) dp32[x] = __builtin_bswap32(sp[x]) | or_a;
                     }
+                    surf_gl_composite_ios(w, base, srb, pw, ph, sc, fy0, fy1);
                     IOSurfaceUnlock(w->iosurf[nxt], 0, NULL);
                     w->ios_d0[nxt] = ph; w->ios_d1[nxt] = 0;
                     w->ios_cur = nxt;
@@ -675,10 +735,10 @@ static u32 new_window(cpu_t *c, int type, float x, float y, u32 shape, u32 widp)
         memset(w, 0, sizeof *w);
         w->wid = wid; w->type = type; w->opaque = 1; w->seq = ++seq; w->nswin = nswin; w->nslayer = nslayer;
         w->x = x + (float)b.origin.x; w->y = y + (float)b.origin.y; w->w = (float)b.size.width; w->h = (float)b.size.height;
-        w->scale = retina_scale();
+        w->scale = (w->w > 3000.f || w->h > 2000.f) ? 1 : retina_scale();
         w->store = mem_alloc(0x10000000u, (u32)WIN_ROWS(w) * (u32)WIN_ROWBYTES(w), MEM_ANYWHERE_HPAGE);   /* (whole host pages: store_arm) */
         if (!w->store) { fprintf(stderr, "ppcx: [cgs] no guest memory for window %u's store\n", wid); w->wid = 0; }
-        else retina_window_setup(w);
+        else { retina_window_setup(w); shape_save(c, w, shape, b); }
     } else fprintf(stderr, "ppcx: [cgs] window table full\n");
     if (widp) st32(widp, wid);
     return 0;
@@ -762,7 +822,7 @@ H(CGSReleaseWindow) {
         if (w->nctx) CGContextRelease(w->nctx);
         if (w->store) { u32 st; size_t sl; store_open(w); store_lock(w); st = w->store; sl = store_len(w); w->store = 0; w->wtrack = 0; store_unlock(w); if (st) mem_free(st, (u32)sl); }
         lowres_free(w);
-        free(w->shadow);
+        free(w->shadow); free(w->shape_rects);
         memset(w, 0, sizeof *w);
     }
     pthread_mutex_unlock(&g_blit_mu);
@@ -1429,6 +1489,7 @@ H(CGSSetWindowShape) {                             /* (cid, wid, float x, float 
     memcpy(&x, &c->fpr[1], 8); memcpy(&y, &c->fpr[2], 8);
     if (!gregion_bounds(c, R(7), &b)) { R(3) = 1001; return; }
     nr = nregion_guest(c, R(7), b);
+    if ((w = win_find(R(4)))) shape_save(c, w, R(7), b);
     pthread_mutex_lock(&g_blit_mu);
     R(3) = p_CGSSetWindowShape ? (u32)p_CGSSetWindowShape(cgs_cid(), R(4), (float)x, (float)y, nr) : 1000;
     if (nr) CFRelease(nr);
@@ -1452,6 +1513,7 @@ H(CGSSetWindowShape) {                             /* (cid, wid, float x, float 
         if (w->fs) fs_apply(w);
         mbm_place(w);
         fs_cover_check(w);
+        if (w->autofill) autofill_paint(w);
         free(w->shadow); w->shadow = 0; w->shw = w->shh = 0;   /* the server does not keep the pixels: send them all */
         if (w->ordered) blit_locked(w);
     }
@@ -1485,6 +1547,36 @@ H(CGSGetBackgroundEventMask) { if (R(4)) st32(R(4), 0); R(3) = 0; }
 H(CGSGetWindowType) { win_t *w = win_find(R(4)); st32(R(5), w ? (u32)w->type : 2); R(3) = w ? 0 : 1001; }
 H(CGSGetWindowOwner) { st32(R(5), cgs_cid()); R(3) = 0; }
 H(CGSSetWindowOpacity) { NSKY(int, CGSSetWindowOpacity, (u32, u32, int)); win_t *w = win_find(R(4)); if (w) w->opaque = R(5) != 0; R(3) = p_CGSSetWindowOpacity ? (u32)p_CGSSetWindowOpacity(cgs_cid(), R(4), R(5) != 0) : 0; }
+H(CGSSetWindowAutofill) {
+    win_t *w;
+    pthread_mutex_lock(&g_blit_mu);
+    if ((w = win_find(R(4)))) {
+        w->autofill = R(5) != 0;
+        if (w->autofill) {
+            w->opaque = 0;
+            if (!w->autofill_argb) w->autofill_argb = 0xff404040u;
+            autofill_paint(w);
+            if (w->ordered) blit_locked(w);
+        }
+    }
+    pthread_mutex_unlock(&g_blit_mu);
+    R(3) = 0;
+}
+H(CGSSetWindowAutofillColor) {
+    win_t *w; double rf, gf, bf; int ri, gi, bi;
+    memcpy(&rf, &c->fpr[1], 8); memcpy(&gf, &c->fpr[2], 8); memcpy(&bf, &c->fpr[3], 8);
+    ri = (int)(rf * 255.0 + 0.5); gi = (int)(gf * 255.0 + 0.5); bi = (int)(bf * 255.0 + 0.5);
+    if (ri < 0) ri = 0; else if (ri > 255) ri = 255;
+    if (gi < 0) gi = 0; else if (gi > 255) gi = 255;
+    if (bi < 0) bi = 0; else if (bi > 255) bi = 255;
+    pthread_mutex_lock(&g_blit_mu);
+    if ((w = win_find(R(4)))) {
+        w->autofill_argb = 0xff000000u | ((u32)ri << 16) | ((u32)gi << 8) | (u32)bi;
+        if (w->autofill) { autofill_paint(w); if (w->ordered) blit_locked(w); }
+    }
+    pthread_mutex_unlock(&g_blit_mu);
+    R(3) = 0;
+}
 H(CGSGetWindowOpacity) { win_t *w = win_find(R(4)); if (R(5)) st8(R(5), w ? (u8)w->opaque : 1); R(3) = 0; }
 /* the guest's shielding level and above (10.6's CGShieldingWindowLevel is near INT_MAX, as today's) go just above
    today's shield, so a game's window is seen over its captured display */
@@ -1647,11 +1739,13 @@ H(CGSCopyDisplayColorSpace) {
 H(CGSFindWindowAndOwner) {                         /* (cid, wid, -1|0, 1, CGPoint *screen, CGPoint *local, wid *, cid *) */
     u32 sp = R(7), lp = R(8), widp = R(9), ownp = R(10), found = 0, skip = (R(4) && (int)R(5) == -1) ? R(4) : 0;
     float gx = sp ? guest_float(sp) : 0, gy = sp ? guest_float(sp + 4) : 0, lx = 0, ly = 0;
-    unsigned long best = 0; int i;
-    for (i = 0; i < MAXWIN; i++) {                 /* our windows, newest on top */
+    int best_lvl = -2147483647; unsigned long best = 0; int i;
+    for (i = 0; i < MAXWIN; i++) {                 /* our windows, highest level then newest on top */
         win_t *w = &g_windows[i];
-        if (w->wid && w->wid != skip && w->ordered && w->seq >= best && gx >= w->x && gy >= w->y && gx < w->x + w->w && gy < w->y + w->h) {
-            best = w->seq; found = w->wid; lx = gx - w->x; ly = gy - w->y; }
+        if (w->wid && w->wid != skip && w->ordered && !w->app_hidden && !w->deact_hidden &&
+            gx >= w->x && gy >= w->y && gx < w->x + w->w && gy < w->y + w->h &&
+            (w->level > best_lvl || (w->level == best_lvl && w->seq >= best))) {
+            best_lvl = w->level; best = w->seq; found = w->wid; lx = gx - w->x; ly = gy - w->y; }
         if (w->wid && getenv("PPCX_FWLOG")) fprintf(stderr, "[fw] (%g,%g) w%u ord%d lvl%d seq%lu %g,%g %gx%g\n", gx, gy, w->wid, w->ordered, w->level, w->seq, w->x, w->y, w->w, w->h);
     }
     if (getenv("PPCX_FWLOG")) fprintf(stderr, "[fw] -> %u\n", found);
@@ -1710,7 +1804,7 @@ H(CGSFlushWindow) {                                 /* (cid, wid, region) */
         for (y = 0; y < hh; y += 4) for (x = 0; x < ww; x += 4) s = s * 31 + b[(size_t)y * (g_rb / 4) + x];
         fprintf(stderr, "[flushsum] window %u %ux%u at %.3f: %08x\n", R(4), ww, hh, CFAbsoluteTimeGetCurrent(), s);
     }
-    if (w) { blit(w); flush_pass(R(4)); }
+    if (w) { if (g_upd_depth > 0 && !ENV_ONCE("PPCX_NO_DEFERUPD")) w->upd_dirty = 1; else blit(w); flush_pass(R(4)); }
     R(3) = 0;
 }
 H(CGWindowContextCreate) {                         /* (cid, wid, CFDictionaryRef) -> a guest bitmap context on the store */
@@ -1727,7 +1821,8 @@ H(CGWindowContextCreate) {                         /* (cid, wid, CFDictionaryRef
     }
     R(3) = ctx;
 }
-H(CGContextFlush) { win_t *w = win_by_ctx(R(3)); if (w) blit(w); }
+static void upd_flush_deferred(void) { int i; for (i = 0; i < (int)(sizeof g_windows / sizeof g_windows[0]); i++) { win_t *w = &g_windows[i]; if (w->wid && w->upd_dirty) { w->upd_dirty = 0; if (w->ordered) blit(w); } } }
+H(CGContextFlush) { win_t *w = win_by_ctx(R(3)); if (w) { if (g_upd_depth > 0 && !ENV_ONCE("PPCX_NO_DEFERUPD")) w->upd_dirty = 1; else blit(w); } }
 /* (window context) -> CGImageRef of the window's pixels: ours are bitmap contexts on its store, which 10.6's
    own call refused ("CGWindowContextCreateImage: invalid context") */
 H(CGWindowContextCreateImage) {
@@ -1828,7 +1923,7 @@ H(CGSRegisterMenuBarWindow) {
 }
 static u32 g_ui_mode, g_ui_opts;
 H(GetSystemUIMode) { if (R(3)) st32(R(3), g_ui_mode); if (R(4)) st32(R(4), g_ui_opts); }
-H(SetSystemUIMode) { g_ui_mode = R(3); g_ui_opts = R(4); R(3) = 0; }
+H(SetSystemUIMode) { void appkit_set_ui_mode(u32, u32); g_ui_mode = R(3); g_ui_opts = R(4); appkit_set_ui_mode(g_ui_mode, g_ui_opts); R(3) = 0; }
 /* cursors: the system's, by number */
 /* (CGSSetSystemDefinedCursor[WithSeed]: below, with the numbers mapped) */
 #define CURSOR0(nm) H(nm) { NSKY(int, nm, (u32)); R(3) = p_##nm ? (u32)p_##nm(cgs_cid()) : 0; }
@@ -2573,7 +2668,7 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
                     pthread_mutex_lock(&g_blit_mu);
                     for (a = 0; a < MAXWIN; a++) { win_t *u = &g_windows[a];
                         if (u->wid && u->wid != g_menubar_wid && !u->sitem && u->nswin && u->ordered && !u->app_hidden && !u->deact_hidden) ord[no++] = u; }
-                    for (a = 0; a < no; a++) for (b = a + 1; b < no; b++) if (ord[b]->seq < ord[a]->seq) { win_t *t = ord[a]; ord[a] = ord[b]; ord[b] = t; }
+                    for (a = 0; a < no; a++) for (b = a + 1; b < no; b++) if (ord[b]->level < ord[a]->level || (ord[b]->level == ord[a]->level && ord[b]->seq < ord[a]->seq)) { win_t *t = ord[a]; ord[a] = ord[b]; ord[b] = t; }
                     for (a = 0; a < no; a++) appkit_win_order(ord[a]->nswin, 1, 0);
                     pthread_mutex_unlock(&g_blit_mu);
                 }
@@ -2657,9 +2752,20 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
             if (u[0] >= 0xf700 && u[0] <= 0xf703) { cs = 1; cc = (u16)(0xad + (u[0] == 0xf701 ? 2 : u[0] == 0xf702 ? -1 : u[0] == 0xf703 ? 1 : 0)); }
             else if (u[0] < 0x80) { cs = 0; cc = u[0]; }
             else if (u[0] < 0xf700) {
-                CFStringRef str = CFStringCreateWithCharacters(NULL, u, 1); UInt8 nb = 0;
-                if (str && CFStringGetBytes(str, CFRangeMake(0, 1), kCFStringEncodingNextStepLatin, 0, false, &nb, 1, NULL) == 1) { cs = 0; cc = nb; }
-                if (str) CFRelease(str);
+                static const CFStringEncoding encs[] = {
+                    kCFStringEncodingNextStepLatin, kCFStringEncodingMacRoman,
+                    kCFStringEncodingMacHebrew, kCFStringEncodingMacArabic, kCFStringEncodingMacFarsi,
+                    kCFStringEncodingMacGreek, kCFStringEncodingMacCyrillic,
+                    kCFStringEncodingMacCentralEurRoman, kCFStringEncodingMacTurkish,
+                    kCFStringEncodingMacThai, kCFStringEncodingMacDevanagari,
+                    kCFStringEncodingMacArmenian, kCFStringEncodingMacGeorgian, 0
+                };
+                CFStringRef str = CFStringCreateWithCharacters(NULL, u, 1); UInt8 nb = 0; int ei;
+                if (str) {
+                    for (ei = 0; encs[ei]; ei++)
+                        if (CFStringGetBytes(str, CFRangeMake(0, 1), encs[ei], 0, false, &nb, 1, NULL) == 1) { cs = 0; cc = nb; break; }
+                    CFRelease(str);
+                }
             }
             if (cs != 0xffff) { st16(d, cs); st16(d + 4, cs); st16(d + 6, cc); st16(d + 10, cc); }
         }
@@ -3324,7 +3430,7 @@ nodump:
 
 /* ---- surfaces: where an NSOpenGLContext draws in a window (CGLSetSurface in gl.c reads them back
    into the window's store) ---- */
-typedef struct { u32 wid, sid; float x, y, w, h; int ordered, clear; u32 bwid; u8 *under, *shown; size_t ulen; } surf_t;   /* clear: not opaque (CGSSetSurfaceOpacity 0);
+typedef struct { u32 wid, sid; float x, y, w, h; int ordered, clear; u32 bwid; u8 *under, *shown; size_t ulen; u32 *glbuf; int glw, glh, glx, gly; size_t glcap; } surf_t;   /* clear: not opaque (CGSSetSurfaceOpacity 0);
                                                       bwid: the window bound to it as its backing store (CGSBindSurface), under/shown: what it covers */
 static surf_t g_surf[64];
 static surf_t *surf_find(u32 wid, u32 sid) { int i; for (i = 0; i < 64; i++) if (g_surf[i].sid && g_surf[i].wid == wid && g_surf[i].sid == sid) return &g_surf[i]; return 0; }
@@ -3425,8 +3531,116 @@ H(CGSFlushSurface) {                               /* (cid, wid, sid, region) an
     surf_present(s);
     R(3) = 0;
 }
-H(CGSOrderSurface) { surf_t *s = surf_find(R(4), R(5)); if (s) { s->ordered = (int)R(6) != 0; if (!s->ordered) surf_restore(s); } R(3) = 0; }   /* (cid, wid, sid, mode, rel) */
-H(CGSRemoveSurface) { surf_t *s = surf_find(R(4), R(5)); if (s) { surf_restore(s); memset(s, 0, sizeof *s); } R(3) = 0; }
+static int surf_gl_dirty_rows(win_t *w, int sc, int ph, int *y0, int *y1) {
+    int i, any = 0;
+    for (i = 0; i < 64; i++) {
+        surf_t *s = &g_surf[i];
+        if (!s->sid || s->wid != w->wid || s->ordered <= 0 || !s->glbuf) continue;
+        int sy0 = s->gly * sc, sy1 = (s->gly + s->glh) * sc;
+        if (sy0 < 0) sy0 = 0; if (sy1 > ph) sy1 = ph;
+        if (sy0 < *y0) *y0 = sy0; if (sy1 > *y1) *y1 = sy1;
+        any = 1;
+    }
+    return any;
+}
+static void surf_gl_composite_ios(win_t *w, u8 *base, size_t srb, int pw, int ph, int sc, int fy0, int fy1) {
+    int i;
+    for (i = 0; i < 64; i++) {
+        surf_t *s = &g_surf[i];
+        if (!s->sid || s->wid != w->wid || s->ordered <= 0 || !s->glbuf || s->glw <= 0 || s->glh <= 0) continue;
+        int dx = s->glx * sc, dy = s->gly * sc, sw = s->glw, sh = s->glh, y, x;
+        int ystart = dy > fy0 ? dy : fy0, yend = dy + sh * sc < fy1 ? dy + sh * sc : fy1;
+        if (ystart < 0) ystart = 0; if (yend > ph) yend = ph;
+        for (y = ystart; y < yend; y++) {
+            int sy = (y - dy) / sc;
+            if (sy < 0 || sy >= sh) continue;
+            const u32 *src = s->glbuf + (size_t)sy * (size_t)sw;
+            u32 *dst = (u32 *)(base + (size_t)y * srb);
+            if (sc == 1) {
+                int x0 = dx < 0 ? 0 : dx, x1 = dx + sw > pw ? pw : dx + sw;
+                if (!s->clear) {
+                    if (x1 > x0) memcpy(dst + x0, src + (x0 - dx), (size_t)(x1 - x0) * 4);
+                } else {
+                    for (x = x0; x < x1; x++) {
+                        u32 f = src[x - dx], a = f >> 24;
+                        if (a == 255) dst[x] = f;
+                        else if (a) {
+                            u32 d = dst[x], ia = 255 - a;
+                            u32 r = ((f >> 16) & 255) + (((d >> 16) & 255) * ia + 127) / 255;
+                            u32 g = ((f >> 8) & 255) + (((d >> 8) & 255) * ia + 127) / 255;
+                            u32 b = (f & 255) + ((d & 255) * ia + 127) / 255;
+                            u32 oa = a + ((d >> 24) * ia + 127) / 255;
+                            dst[x] = ((oa > 255 ? 255 : oa) << 24) | ((r > 255 ? 255 : r) << 16) | ((g > 255 ? 255 : g) << 8) | (b > 255 ? 255 : b);
+                        }
+                    }
+                }
+            } else {
+                int x0 = dx < 0 ? 0 : dx, x1 = dx + sw * sc > pw ? pw : dx + sw * sc;
+                for (x = x0; x < x1; x++) {
+                    u32 f = src[(x - dx) / sc];
+                    if (!s->clear) dst[x] = f;
+                    else {
+                        u32 a = f >> 24;
+                        if (a == 255) dst[x] = f;
+                        else if (a) {
+                            u32 d = dst[x], ia = 255 - a;
+                            u32 r = ((f >> 16) & 255) + (((d >> 16) & 255) * ia + 127) / 255;
+                            u32 g = ((f >> 8) & 255) + (((d >> 8) & 255) * ia + 127) / 255;
+                            u32 b = (f & 255) + ((d & 255) * ia + 127) / 255;
+                            u32 oa = a + ((d >> 24) * ia + 127) / 255;
+                            dst[x] = ((oa > 255 ? 255 : oa) << 24) | ((r > 255 ? 255 : r) << 16) | ((g > 255 ? 255 : g) << 8) | (b > 255 ? 255 : b);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+int cgs_surface_gl_put(u32 wid, u32 sid, int dx, int dy, int w, int h, const u32 *bgra) {
+    win_t *win; surf_t *s; size_t need;
+    if (w <= 0 || h <= 0 || !bgra) return 0;
+    pthread_mutex_lock(&g_blit_mu);
+    win = win_find(wid); s = surf_find(wid, sid);
+    if (!win || !win->nslayer || !s || s->ordered <= 0) { pthread_mutex_unlock(&g_blit_mu); return 0; }
+    need = (size_t)w * (size_t)h * 4;
+    if (s->glcap < need) { free(s->glbuf); s->glbuf = malloc(need); s->glcap = s->glbuf ? need : 0; }
+    if (!s->glbuf) { pthread_mutex_unlock(&g_blit_mu); return 0; }
+    memcpy(s->glbuf, bgra, need);
+    s->glx = dx; s->gly = dy; s->glw = w; s->glh = h;
+    win->gl_dirty = 1;
+    if (win->ordered) { if (g_upd_depth > 0 && !ENV_ONCE("PPCX_NO_DEFERUPD")) win->upd_dirty = 1; else blit_locked(win); }
+    pthread_mutex_unlock(&g_blit_mu);
+    return 1;
+}
+H(CGSOrderSurface) {
+    surf_t *s = surf_find(R(4), R(5));
+    if (s) {
+        int m = (int)R(6);
+        s->ordered = m;
+        if (!s->ordered) {
+            win_t *w = win_find(s->wid);
+            pthread_mutex_lock(&g_blit_mu);
+            free(s->glbuf); s->glbuf = 0; s->glcap = 0; s->glw = s->glh = 0;
+            if (w && w->ordered) { w->gl_dirty = 1; blit_locked(w); }
+            pthread_mutex_unlock(&g_blit_mu);
+            surf_restore(s);
+        }
+    }
+    R(3) = 0;
+}   /* (cid, wid, sid, mode, rel) */
+H(CGSRemoveSurface) {
+    surf_t *s = surf_find(R(4), R(5));
+    if (s) {
+        win_t *w = win_find(s->wid);
+        pthread_mutex_lock(&g_blit_mu);
+        free(s->glbuf); s->glbuf = 0; s->glcap = 0;
+        if (w && w->ordered) { w->gl_dirty = 1; blit_locked(w); }
+        pthread_mutex_unlock(&g_blit_mu);
+        surf_restore(s);
+        memset(s, 0, sizeof *s);
+    }
+    R(3) = 0;
+}
 /* A surface that is not opaque shows the window through where its alpha is below 1 (NSOpenGLCPSurfaceOpacity 0):
    the Open window's QuickLook preview draws a document's icon so. It was made opaque, and the icon stood on a
    black box. PPCX_NO_SURFOPACITY=1: every surface opaque, as before. */
