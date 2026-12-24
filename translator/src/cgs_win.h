@@ -2758,11 +2758,11 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
                     kCFStringEncodingMacGreek, kCFStringEncodingMacCyrillic,
                     kCFStringEncodingMacCentralEurRoman, kCFStringEncodingMacTurkish,
                     kCFStringEncodingMacThai, kCFStringEncodingMacDevanagari,
-                    kCFStringEncodingMacArmenian, kCFStringEncodingMacGeorgian, 0
+                    kCFStringEncodingMacArmenian, kCFStringEncodingMacGeorgian
                 };
                 CFStringRef str = CFStringCreateWithCharacters(NULL, u, 1); UInt8 nb = 0; int ei;
                 if (str) {
-                    for (ei = 0; encs[ei]; ei++)
+                    for (ei = 0; ei < (int)(sizeof encs / sizeof encs[0]); ei++)
                         if (CFStringGetBytes(str, CFRangeMake(0, 1), encs[ei], 0, false, &nb, 1, NULL) == 1) { cs = 0; cc = nb; break; }
                     CFRelease(str);
                 }
