@@ -269,6 +269,137 @@ static void fixret_smvar(cpu_t *c, u32 sel) {
 }
 static int want_kchrfix(void) { return !getenv("PPCX_NO_KCHRFIX"); }
 
+/* ATS FOApplyEncoding fallback for MacHebrew PostScript Type 1 fonts whose /Encoding uses
+   Adobe Hebrew glyph names (alefhebrew..tavhebrew, e.g. Fontbit Agas/Eleganti):
+   10.6 QuickDraw StdText calls FOFindEncoding(font, Mac, smHebrew) + FOApplyEncoding, which
+   returns glyph 0 (.notdef) for 0xE0..0xFA. Resolve via FOGetFontID + CGFontGetGlyphWithGlyphName.
+   PPCX_NO_FOHEBFIX=1: off. */
+static struct { u32 fo, enc; u16 g[27]; int init; } g_fo_scr[64];
+static int g_fo_scr_n;
+static __thread int t_in_fo;
+static __thread u32 t_ff_fo, t_ff_plat, t_ff_scr;
+static __thread u32 t_fa_fo, t_fa_enc, t_fa_in, t_fa_n, t_fa_out;
+static __thread u32 t_fau_fo, t_fau_in, t_fau_n, t_fau_out;
+static int want_fohebfix(void) { return !getenv("PPCX_NO_FOHEBFIX"); }
+static void foheb_ensure(cpu_t *c, int idx) {
+    static const char *const heb[27] = {
+        "alefhebrew", "bethebrew", "gimelhebrew", "dalethebrew", "hehebrew",
+        "vavhebrew", "zayinhebrew", "hethebrew", "tethebrew", "yodhebrew",
+        "finalkafhebrew", "kafhebrew", "lamedhebrew", "finalmemhebrew", "memhebrew",
+        "finalnunhebrew", "nunhebrew", "samekhhebrew", "ayinhebrew", "finalpehebrew",
+        "pehebrew", "finaltsadihebrew", "tsadihebrew", "qofhebrew", "reshhebrew",
+        "shinhebrew", "tavhebrew"
+    };
+    static u32 f_fid, f_cgf, f_gname, f_cgrel, f_cstr, f_rel;
+    u32 r3 = c->gpr[3], a[3], m, gs, fid, cgf = 0, fp; int k;
+    if (g_fo_scr[idx].init) return;
+    if (!f_fid) {
+        f_fid = guest_sym("ATS", "_FOGetFontID");
+        f_cgf = guest_sym("CoreGraphics", "_CGFontCreateWithPlatformFont");
+        f_gname = guest_sym("CoreGraphics", "_CGFontGetGlyphWithGlyphName");
+        f_cgrel = guest_sym("CoreGraphics", "_CGFontRelease");
+        f_cstr = guest_sym("CoreFoundation", "_CFStringCreateWithCString");
+        f_rel = guest_sym("CoreFoundation", "_CFRelease");
+    }
+    g_fo_scr[idx].init = 1;
+    if (!(f_fid && f_cgf && f_gname && f_cgrel && f_cstr && f_rel)) return;
+    t_in_fo = 1;
+    m = guest_scratch_mark();
+    a[0] = g_fo_scr[idx].fo; fid = guest_call(c, f_fid, 1, a);
+    fp = guest_scratch(4);
+    if (fid && fp) {
+        st32(fp, fid);
+        a[0] = fp; cgf = guest_call(c, f_cgf, 1, a);
+        if (cgf) {
+            for (k = 0; k < 27; k++) {
+                u32 pbuf = guest_scratch((u32)strlen(heb[k]) + 1);
+                if (!pbuf) break;
+                mem_copyout(pbuf, heb[k], strlen(heb[k]) + 1);
+                a[0] = 0; a[1] = pbuf; a[2] = 0x0600u /* kCFStringEncodingASCII */;
+                gs = guest_call(c, f_cstr, 3, a);
+                if (gs) {
+                    a[0] = cgf; a[1] = gs;
+                    g_fo_scr[idx].g[k] = (u16)guest_call(c, f_gname, 2, a);
+                    a[0] = gs; guest_call(c, f_rel, 1, a);
+                }
+            }
+            a[0] = cgf; guest_call(c, f_cgrel, 1, a);
+        }
+    }
+    guest_scratch_release(m);
+    t_in_fo = 0;
+    c->gpr[3] = r3;
+}
+static void fix_fofind(cpu_t *c) {
+    if (t_in_fo) return;
+    t_ff_fo = c->gpr[3]; t_ff_plat = c->gpr[4]; t_ff_scr = c->gpr[5];
+}
+static void fixret_fofind(cpu_t *c, u32 a0) {
+    u32 enc; int i; (void)a0;
+    if (t_in_fo || t_ff_plat != 1 || t_ff_scr != 5) return;
+    enc = c->gpr[3];
+    if ((s32)enc < 0) return;
+    int n = g_fo_scr_n < 64 ? g_fo_scr_n : 64;
+    for (i = 0; i < n; i++)
+        if (g_fo_scr[i].fo == t_ff_fo && g_fo_scr[i].enc == enc) return;
+    i = g_fo_scr_n < 64 ? g_fo_scr_n++ : (g_fo_scr_n++ & 63);
+    memset(&g_fo_scr[i], 0, sizeof g_fo_scr[i]);
+    g_fo_scr[i].fo = t_ff_fo; g_fo_scr[i].enc = enc;
+}
+static void fix_foapply(cpu_t *c) {
+    if (t_in_fo) return;
+    t_fa_fo = c->gpr[3]; t_fa_enc = c->gpr[4]; t_fa_in = c->gpr[6]; t_fa_n = c->gpr[7]; t_fa_out = c->gpr[8];
+}
+static void fixret_foapply(cpu_t *c, u32 a0) {
+    int i, idx = -1, n; u32 r3 = c->gpr[3]; (void)a0;
+    if (t_in_fo || (s32)r3 <= 0 || !t_fa_in || !t_fa_out || t_fa_n == 0 || t_fa_n > 4096) return;
+    n = g_fo_scr_n < 64 ? g_fo_scr_n : 64;
+    for (i = 0; i < n; i++) if (g_fo_scr[i].fo == t_fa_fo && g_fo_scr[i].enc == t_fa_enc) { idx = i; break; }
+    if (idx < 0) return;
+    for (i = 0; i < (int)t_fa_n; i++) {
+        UInt8 b = ld8(t_fa_in + (u32)i);
+        if (ld16(t_fa_out + 2 * (u32)i) == 0 && b >= 0xe0 && b <= 0xfa) break;
+    }
+    if (i == (int)t_fa_n) return;
+    foheb_ensure(c, idx);
+    for (; i < (int)t_fa_n; i++) {
+        UInt8 b = ld8(t_fa_in + (u32)i);
+        if (ld16(t_fa_out + 2 * (u32)i) == 0 && b >= 0xe0 && b <= 0xfa) {
+            u16 g = g_fo_scr[idx].g[b - 0xe0];
+            if (g) st16(t_fa_out + 2 * (u32)i, g);
+        }
+    }
+}
+/* ATSU callers (e.g. FreeHand MX Convert to Paths) decode MacHebrew bytes 0xE0..0xFA as MacRoman
+   UniChars before calling FOApplyUnicodeEncoding; map missing .notdef glyphs to Adobe Hebrew. */
+static void fix_foapplyu(cpu_t *c) {
+    if (t_in_fo) return;
+    t_fau_fo = c->gpr[3]; t_fau_in = c->gpr[8]; t_fau_n = c->gpr[9]; t_fau_out = c->gpr[10];
+}
+static void fixret_foapplyu(cpu_t *c, u32 a0) {
+    static const u16 mr[27] = {
+        0x2021, 0x00b7, 0x201a, 0x201e, 0x2030, 0x00c2, 0x00ca, 0x00c1, 0x00cb,
+        0x00c8, 0x00cd, 0x00ce, 0x00cf, 0x00cc, 0x00d3, 0x00d4, 0xf8ff, 0x00d2,
+        0x00da, 0x00db, 0x00d9, 0x0131, 0x02c6, 0x02dc, 0x00af, 0x02d8, 0x02d9
+    };
+    int i, k, idx = -1, n; u32 r3 = c->gpr[3]; (void)a0;
+    if (t_in_fo || (s32)r3 <= 0 || !t_fau_in || !t_fau_out || t_fau_n == 0 || t_fau_n > 4096) return;
+    n = g_fo_scr_n < 64 ? g_fo_scr_n : 64;
+    for (i = 0; i < n; i++) if (g_fo_scr[i].fo == t_fau_fo) { idx = i; break; }
+    if (idx < 0) return;
+    for (i = 0; i < (int)t_fau_n; i++) {
+        u16 u;
+        if (ld16(t_fau_out + 2 * (u32)i) != 0) continue;
+        u = ld16(t_fau_in + 2 * (u32)i);
+        for (k = 0; k < 27; k++) if (mr[k] == u) break;
+        if (k < 27) {
+            foheb_ensure(c, idx);
+            if (g_fo_scr[idx].g[k]) st16(t_fau_out + 2 * (u32)i, g_fo_scr[idx].g[k]);
+        }
+    }
+}
+
+
 /* Gestalt selectors from CarbonLazyValues. 10.6 CarbonCore installs most framework-owned selectors
    ('qtim' from QuickTime, 'qdrw' from QD, 'appr' and 'menu' from HIToolbox...) from the "Gestalt"
    dictionaries in the frameworks' Info.plists as collected by coreservicesd, which today describes
@@ -1684,6 +1815,9 @@ static const hook_def_t g_fixes[] = {
     { "HIToolbox", "_KeyEventDeQueuedObserver", fix_keydeq, 0, want_tsmkey },
     { "CarbonCore", "_Gestalt", fix_gestalt, 0, 0 },
     { "CarbonCore", "_GetScriptManagerVariable", 0, fixret_smvar, want_kchrfix },
+    { "ATS", "_FOFindEncoding", fix_fofind, fixret_fofind, want_fohebfix },
+    { "ATS", "_FOApplyEncoding", fix_foapply, fixret_foapply, want_fohebfix },
+    { "ATS", "_FOApplyUnicodeEncoding", fix_foapplyu, fixret_foapplyu, want_fohebfix },
 };
 #include <sys/time.h>
 static double hl_now(void) { struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec % 1000 + tv.tv_usec / 1e6; }   /* (seconds, for HOOKLOG) */
