@@ -209,7 +209,7 @@ reports go to `~/Library/Logs/Behistun/Reports`. Common problems and their fixes
 
 Dashboard widgets are also supported through Behistun Panel.  Behistun Panel is an overlay or window that emualates
 the look and functionality of the classic Mac OS X dashbaord and allows you to run widgets on it.  Please note that
-most Dashboard widgets rely upon ancient versions of HTML, CSS, JS, and potentially dead backend servers.  Compatability
+most Dashboard widgets rely upon ancient versions of HTML, CSS, JS, and potentially dead backend servers.  Compatibility
 and functionality of widgets is extremely mixed.
 
 <p align="center">
@@ -324,9 +324,9 @@ Another potential feature I'd like to do which may be split off into a seperate 
 Classic Environment layer that was used on Mac OS X 10.0 through 10.4 on PowerPC to run Classic Mac OS applications
 under Mac OS X. This feature operated by running the entire Mac OS 9 operating system in essentially a VM in a special headless Finder mode that operated in a similar manner to how Coherence does in Parallels Desktop along with a communication mechanism between the Mac OS X Finder and the Classic Mac OS Finder (This is very much an over simplification). In theory, this completely undocumented API and operation mode could be reversed engineered to allow you to run a Mac OS 9 emulator in this manner and we could potentially create an application patcher similar to what we've already done for PowerPC Mac OS X applications to integrate them better into the modern macOS user environment.
 
-If the 32-bit Intel translator and Classic Environment port could be acheived, this project could be turned into a
-more or less universal application compatability layer and emulator that would allow you to directly run most Mac OS / Mac OS X / OS X / macOS applications from any era directly under the modern macOS user space. System 1-7 era 68k applications would only
-match their compatability within Mac OS 9 though.
+If the 32-bit Intel translator and Classic Environment port could be achieved, this project could be turned into a
+more or less universal application compatibility layer and emulator that would allow you to directly run most Mac OS / Mac OS X / OS X / macOS applications from any era directly under the modern macOS user space. System 1-7 era 68k applications would only
+match their compatibility within Mac OS 9 though.
 
 In theory another thing that could be done is a removal of all Apple dependencies and this become more true to something
 like Wine. This would also (probably) allow you to run these applications on other operating system platforms legally

@@ -1,0 +1,130 @@
+# Compatibility
+
+Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) using `ppcx` and Mac OS X 10.6.8 Snow Leopard system libraries. Tested on macOS 27 "Golden Gate" (both bare-metal Apple silicon Macs and virtual machines). OpenGL uses host hardware OpenGL when available, with an automatic `gl4es`/ANGLE-to-Metal path in virtual machines and environments without hardware OpenGL.
+
+> **Note:** Classic Mac OS 9 applications (those linking `InterfaceLib` rather than `CarbonLib`) are not supported at this time; Behistun detects them and displays a notice. Intel-only 32-bit (`i386`) applications are also not supported at this time.
+
+---
+
+## Status Legend
+
+- **Works** — Core workflows, UI, input, rendering, and saving/opening work reliably.
+- **Partly works** — Launches and is usable for many tasks, with notable limitations noted below.
+- **Does not run** — Fails to start or stops before reaching a usable state.
+- **Not supported** — Outside Behistun's scope (e.g., Classic Mac OS 9 or kernel-driver-dependent DRM).
+
+---
+
+## Productivity & Office
+
+| Application | Type | Status | Notes |
+|---|---|---|---|
+| **Pages '09** | Cocoa | Works | Editing, formatting, 3D charts, Inspector, Fonts & Colors panels, Media Browser (Photos/Music/Movies), Word `.doc`/PDF export, full-screen mode, Dock file drops, and Dock minimize/unminimize all work. Welcome screen is blank (its online content is gone). |
+| **Keynote '09** | Cocoa | Works | Theme Chooser previews, slideshows (including OpenGL transitions and Flame builds), 3D charts, Media Browser, PowerPoint `.ppt` import/export, and image copy/paste work. |
+| **Numbers '09** | Cocoa | Works | Spreadsheets, formulas, live chart recalculation, Media Browser, and Excel `.xls` import/export work. |
+| **AppleWorks 6.2.9** | Carbon CFM | Works | Word processing, drawing, painting, and spreadsheets work. Supports live window resize outlines, scroll wheel/trackpad scrolling, QuickDraw printing, Scripts menu in the menu bar, Dock file drops, and Dock minimize/unminimize. Its HFS installer disc mounts via Behistun Launcher's **Mount Disc Image** (see [HFS_DISCS.md](HFS_DISCS.md)). |
+| **Microsoft Word, Excel & PowerPoint 2004** | Carbon CFM | Works | Project Gallery, editing, saving/reopening, VBA macros & Visual Basic Editor, PowerPoint slideshows, **Insert › Object** (all seven OLE object types), Office Help viewer, and Finder/Dock document opening work. Requires access to `~/Documents/Microsoft User Data` when prompted by macOS. |
+| **Microsoft Entourage 2004** | Carbon CFM | Works | Mail, address book, calendar, notes, alerts, and Office Help viewer work. Live mail server sync has not been tested. |
+| **Office 2004 Equation Editor** | Carbon CFM | Works | Launches and edits equations; finds its `MT Extra` font in `~/Library/Fonts`. |
+| **TextWrangler 3** | Cocoa | Works | Editing, Finder/`open` document launch, printing, and **PDF › Save as PDF** work. |
+| **Evernote 2.2.3** (Universal, PPC slice) | Cocoa (GC) | Works | Main window, note editing, bundled `EvernoteHelper`, and live spell checking (via translated Snow Leopard `AppleSpell`) work. Requires `usr/share/langid` in the Snow Leopard export. |
+
+---
+
+## Creative, Media & Design
+
+| Application | Type | Status | Notes |
+|---|---|---|---|
+| **Photoshop CS2** | Carbon | Works | Run through a Behistun launcher (macOS blocks direct launch of CS2 bundles). New/Open dialogs, painting with brush outline cursors, type layers, live filter previews (Gaussian Blur, Levels), zoom/scroll, printing, and PSD save work. |
+| **Illustrator CS2** | Carbon | Works | Run through a Behistun launcher. New documents, vector drawing, text, clipboard sync, toolbox selection, printing, and Adobe Help Center work. |
+| **InDesign CS2** | Carbon | Works | Run through a Behistun launcher. Fonts, swatches, Place, Export to PDF, printing, clipboard sync, Save/Open, and Hide (`Cmd+H`) work. |
+| **ImageReady CS2** | Carbon | Works | Toolbar, palettes, brush outline cursors, and Optimized/2-Up/4-Up previews work. |
+| **GoLive CS2** | Carbon | Works | Page editing, clipboard sync, and opening documents from Finder/drag-and-drop work. |
+| **Adobe Help Center (CS2)** | Carbon | Works | Launches standalone or from CS2 Help menus and displays help content. |
+| **Adobe Creative Suite 2 Installer** | Carbon + pkg | Works | Full 4-disc suite installs cleanly through the installer shim (serial, license, and component packages). |
+| **Version Cue CS2** | Daemon + PrefPane | Experimental | Preference pane and server controls/web admin run with optional PowerPC Java 5 and the Behistun system service (see [VERSION_CUE.md](VERSION_CUE.md)). |
+| **ExtendScript Toolkit (CS2)** | Carbon | Partly works | Editor, console, and data browser work; executing a script currently hangs in "running". |
+| **Adobe Bridge (CS2)** | Carbon | Does not run | Stops at startup with *FLEXnet Activation toolkit runtime error 27* in Adobe's licensing runtime. |
+| **Acrobat 7 Professional & Distiller 7 (CS2)** | Carbon | Does not run | Rejects CS2 serial numbers during *Personalize Your Software*. |
+| **Macromedia FreeHand MX** (including Hebrew / ME build) | Carbon CFM | Works | Installer VISE runs cleanly (with accelerated disk scan and `/Library` write overlay). Vector drawing, floating palettes, keyboard input-source switching, non-Latin & Hebrew typing, and Adobe-named MacHebrew Type 1 fonts (including **Text › Convert to Paths**) all work. |
+| **iDVD '09 (iDVD 7)** | Cocoa + OpenGL | Works | Requires the optional **iDVD Support** (Leopard `ProKit`) import in Behistun Setup. Theme previews, Metal/OpenGL rendering, audio/video encoding, disc image creation, and optical DVD burning (via bridged `SCSITaskLib` / SuperDrive) work. |
+| **iPhoto '09** | Cocoa | Works | Launches, browses libraries, and displays photos cleanly. |
+| **GarageBand '09** | Cocoa + CoreAudio | Works | Project creation, playback, and CoreAudio/CoreMIDI integration work. |
+| **iWeb '09** | Cocoa | Works | Page canvas drawing, editing, and saving work. Welcome screen is blank (online content). |
+| **Blender 2.63 & `blenderplayer`** | Cocoa + OpenGL + OpenAL | Works | Modeling, modifiers, edit mode, materials, keyframe animation, particles, ray-traced Blender Internal rendering, OpenGL 3D viewport, and Blender Game Engine (Bullet physics, GLSL/multitexture) all pass automated verification. |
+| **Vue 5 Esprit** | Mach-O PPC + OpenGL | Works | Installer runs; Top/Side/Front/Main textured camera views and menus work. Copy `samples 1` beside the app if opening sample scenes directly from the CD. |
+| **Kid Pix Deluxe 4** | Carbon CFM | Works | Installer runs (mount its HFS partition via Behistun Launcher). Automatically reports a 16-bit display (`OAH_GD_DEPTH=16`), bridges Speech Manager voices and Sound Manager microphone recording, and plays Flash animated stickers. |
+| **ScreenFlow 1.5.4** (Universal, PPC slice) | Cocoa (GC) | Partly works | Menus, dialogs, and `ScreenFlowHelper` launch, but recording fails (helper crashes in audio-level timer, and macOS removed full-screen OpenGL screen capture contexts in 10.7; system audio also requires the `VaraAudio` kext). |
+| **Logic Platinum 5.4** | Carbon CFM | Does not run | Installer VISE installs cleanly (leave the two driver checkboxes unticked), but the app requires the Emagic XSKey USB dongle whose PowerPC kernel driver cannot load on modern macOS. |
+
+---
+
+## Games
+
+| Game | Type | Status | Notes |
+|---|---|---|---|
+| **Halo: Combat Evolved 2.0.4** (Universal, PPC slice) | Carbon + AGL | Works | Passes CD check with the *Halo Universal* disc image mounted, plays intro movies, renders main menu and campaign levels accurately (Pixel + Vertex Shaders) at up to its 30 fps cap. Menu navigation uses arrow keys and keypad Enter (as on Rosetta). |
+| **SimCity 4 Rush Hour** | Carbon + OpenGL | Works | Windowed and full-screen play, region view, cities, depth-sorted props/vehicles, intro movies, sound effects, and music (`APlayer`) work on both host OpenGL and Metal. |
+| **Zoo Tycoon 2** | Carbon + OpenGL | Works | Intro movies, menus, zoo gameplay, in-game resolution switching (up to 2560×1440; 5K crashes the game's own engine), custom QuickDraw cursors, pointer warping, and clean exit work. Captures only the main display in multi-monitor setups and restores it on quit. |
+| **Colin McRae Rally Mac** | Carbon + OpenGL | Works | Windowed and full-screen play, textures, audio, and keyboard input work on both bare-metal OpenGL and Metal (up to 1920×1080; 1440p–5K crashes the game's own engine when loading a stage). |
+| **Build-a-lot 1, 2, 3 & 4** | Carbon + OpenGL | Works | Full-screen and windowed play, resolution scaling with mapped mouse input, animated transitions, and `Cmd+H` / `Cmd+Tab` hiding work. |
+| **Bejeweled 2** | Carbon | Works | Gameplay, menus, sound, and music work. Mount its hybrid HFS CD via Behistun Launcher's **Mount Disc Image**. |
+| **Quinn 3.5.7** | Cocoa | Works | Gameplay, audio, and Dock minimize/unminimize work. |
+| **G4 Quasar, Reactor, Supernova, Event Horizon & Fractal Explorer** | OpenGL | Works | Smooth rendering, menus, and window management. |
+| **Minecraft 1.8.9** (PowerPC port) | Java | Does not run | Launches under PowerPC Java 5 through login, then crashes during startup. |
+
+---
+
+## Utilities, Internet & Developer Tools
+
+| Application / Category | Type | Status | Notes |
+|---|---|---|---|
+| **Internet Explorer 5.2** | Carbon CFM | Works | Browsing HTTP/retro sites (e.g., FrogFind), local files, window snapping, and Finder/`open` URL handling work. Modern HTTPS/TLS sites are limited by IE 5.2's own engine. |
+| **Transmission 2.22** | Cocoa | Works | Preferences, port check, and Create Torrent File work. |
+| **Hex Fiend** | Cocoa | Works | Editing, printing, and **PDF › Save as PDF** work. |
+| **Mactracker 5.3** | Carbon (REALbasic) | Works | Model browsing, network update checks, and QuickTime Startup/Death Chimes work. |
+| **The Unarchiver 3.2** (PPC slice) | Cocoa | Works | Extracts `.sit`, `.bin`, and other classic archives cleanly. |
+| **StuffIt Standard 7.0.3** (Expander, DropStuff/Zip/Tar) | Carbon CFM | Works | Installer runs as root; Expander and Drop tools handle drag-and-drop and `open -a`. |
+| **xACT** | Cocoa | Works | Audio conversion UI and workflows work. |
+| **Mini vMac** (PPC build) | Carbon | Works | Boots System 7.5.3 with responsive mouse/keyboard. In VMs without hardware OpenGL, launch with `PPCX_GL=host` if the screen stays black. |
+| **Wireshark 1.9.2** (`tshark`, `capinfos`, `editcap`, `mergecap`) | X11 (GTK) | Works (no live capture) | Auto-starts XQuartz when needed; opens and decodes `.pcap` captures with packet list, protocol tree, hex view, and display filters. Live capture requires `/dev/bpf*` access and a PowerPC capture helper. |
+| **MSN Messenger 4.0** | Carbon | Works (no service) | Setup Assistant, RTF save, and printing work; the .NET Messenger service itself is shut down. |
+| **PowerPC Screen Savers** | ScreenSaver bundle | Works | Install via Behistun Launcher or `tools/install_saver.py` (see [SAVERS_WIDGETS.md](SAVERS_WIDGETS.md)). |
+| **PowerPC Preference Panes** | PrefPane bundle | Works | Run via Behistun Panel (see [PREFERENCE_PANES.md](PREFERENCE_PANES.md)). |
+| **Installer Packages (`.pkg` / `.mpkg`)** | Installer | Works | PowerPC preflight/postflight scripts are wrapped automatically by Behistun Launcher's installer shim (`tools/ppc_pkg_install.sh`). |
+| **Classic Mac OS 9 apps** (e.g., iUnit) | Classic CFM | Not supported | Refused cleanly with an explanatory dialog; use SheepShaver or QEMU instead. |
+
+---
+
+## PowerPC Java
+
+PowerPC Java is an optional add-on installed via Behistun Setup (`import/java`) from Apple's Java updates or a Mac OS X 10.4/10.5 system:
+
+- **Tested runtimes:** Java `1.3.1_16`, `1.4.2_16`, `1.4.2_21`, and `1.5.0_19` (Tiger/Snow Leopard updates).
+- **What works:**
+  - `java`, `javac`, multithreading, garbage collection, and standard libraries run reliably on Java 1.4.2 and 5.0.
+  - Java 5 runs in compiled **mixed mode** (HotSpot client JIT), with JVM safepoint polls and implicit `NullPointerException` / `ArithmeticException` Mach exception handling working.
+  - Swing and AWT windows render with Aqua appearance and handle buttons, text fields, and multi-script keyboard input.
+- **Known Java limitations:**
+  - Java `1.3.1` garbage collection can stall under heavy multi-threaded allocation.
+  - Leopard-specific Java 5 builds (`1.5.0_13`, `1.5.0_30`) are experimental and can crash in the garbage collector under load.
+
+---
+
+## Desktop & System Integration
+
+- **Windowing & Dock:** Mission Control, Spaces, native drop shadows, left/right/full-screen window snapping, live unsnap sizing, Dock minimize/unminimize (Cocoa and Carbon), Dock right-click window switching, Dock file drops, Hide/Unhide (`Cmd+H`), and multi-display menu bars.
+- **Input & Internationalization:** Multi-script keyboard support across Cocoa, Carbon, Java, and X11 apps (including Hebrew, Arabic, Greek, Russian, Ukrainian, Georgian, Japanese, Simplified & Traditional Chinese, Korean, and European layouts), dead-key accent composition, custom QuickDraw cursors, and global Carbon hot keys.
+- **Media, Printing & Networking:** Modern HTTPS (TLS 1.2/1.3) for `SecureTransport` and OpenSSL 0.9.8 clients, Photos/Music/Movies Media Browser bridge (with on-demand HEIC/HEVC export), CoreAudio & Sound Manager playback/recording, CoreMIDI, QuickTime camera capture (AVFoundation), Speech Synthesis & Recognition, optical DVD burners (`SCSITaskLib`), ColorSync display profiles, printing & **Save as PDF**, and Help books opened in your default browser.
+- **Universal (`ppc` + `i386`) apps:** Older 32-bit Universal apps can be patched and run via their PowerPC slice in Behistun Launcher.
+
+---
+
+## Known Limitations
+
+- **Blank online welcome screens:** iWork '09 and iWeb welcome windows are blank because their original Apple web endpoints no longer exist.
+- **First document open time in iWork '09:** Opening the first new document in Pages, Keynote, or Numbers takes ~10–20 seconds while frameworks initialize.
+- **Quick Look in Open dialogs:** Uses modern macOS Quick Look thumbnails; Snow Leopard's Intel-only `quicklookd` live preview generators are not available.
+- **Retina / HiDPI scaling:** Windows default to 1× scaling unless **Sharp Text on Retina Displays** (`PPCX_HIDPI`) is enabled in Behistun Launcher. With HiDPI enabled, Quartz drawing (Cocoa apps, title bars) is crisp while legacy QuickDraw drawing (some Carbon dialogs) remains pixel-doubled.
+- **Character Viewer (`Edit › Special Characters`):** Not available inside PowerPC apps (use macOS keyboard layouts/IMEs directly).
+- **Kernel extensions & hardware dongles:** Apps that depend on PowerPC kernel extensions (e.g., Logic Platinum's XSKey dongle or ScreenFlow's `VaraAudio`) cannot load those drivers on modern macOS.
