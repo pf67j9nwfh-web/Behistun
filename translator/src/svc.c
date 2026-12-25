@@ -3903,11 +3903,13 @@ static void *cd_hiserv(const char *sym) {
     if (!h) h = dlopen("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices", RTLD_LAZY);
     return h ? dlsym(h, sym) : NULL;
 }
+extern void cgs_win_minimized(u32 wid, int state);
 void svc_cd_min_title(cpu_t *c) {
     int (*fn)(u32, CFStringRef) = cd_hiserv("CoreDockMinimizeItemWithTitle");
     u32 wid = c->gpr[3];
     CFStringRef title = c->gpr[4] ? native_cfstring(c, c->gpr[4]) : NULL;
     int r = fn ? fn(wid, title) : -50;
+    if (!r) cgs_win_minimized(wid, 1);
     if (title) CFRelease(title);
     hook_skip((u32)r);
 }
@@ -3916,24 +3918,33 @@ void svc_cd_min_title_async(cpu_t *c) {
     u32 wid = c->gpr[3];
     CFStringRef title = c->gpr[4] ? native_cfstring(c, c->gpr[4]) : NULL;
     int r = fn ? fn(wid, title) : -50;
+    if (!r) cgs_win_minimized(wid, 1);
     if (title) CFRelease(title);
     hook_skip((u32)r);
 }
 void svc_cd_restore(cpu_t *c) {
     int (*fn)(u32) = cd_hiserv("CoreDockRestoreItem");
-    hook_skip((u32)(fn ? fn(c->gpr[3]) : -50));
+    if (fn) fn(c->gpr[3]);
+    cgs_win_minimized(c->gpr[3], 0);
+    hook_skip(0);
 }
 void svc_cd_restore_async(cpu_t *c) {
     int (*fn)(u32) = cd_hiserv("CoreDockRestoreItemAsync");
-    hook_skip((u32)(fn ? fn(c->gpr[3]) : -50));
+    if (fn) fn(c->gpr[3]);
+    cgs_win_minimized(c->gpr[3], 0);
+    hook_skip(0);
 }
 void svc_cd_restore_order(cpu_t *c) {
     int (*fn)(u32, int, u32) = cd_hiserv("CoreDockRestoreItemWithOrder");
-    hook_skip((u32)(fn ? fn(c->gpr[3], (int)c->gpr[4], c->gpr[5]) : -50));
+    if (fn) fn(c->gpr[3], (int)c->gpr[4], c->gpr[5]);
+    cgs_win_minimized(c->gpr[3], 0);
+    hook_skip(0);
 }
 void svc_cd_restore_order_async(cpu_t *c) {
     int (*fn)(u32, int, u32) = cd_hiserv("CoreDockRestoreItemWithOrderAsync");
-    hook_skip((u32)(fn ? fn(c->gpr[3], (int)c->gpr[4], c->gpr[5]) : -50));
+    if (fn) fn(c->gpr[3], (int)c->gpr[4], c->gpr[5]);
+    cgs_win_minimized(c->gpr[3], 0);
+    hook_skip(0);
 }
 static void *hideothers_thr(void *arg) {
     int show_all = (int)(intptr_t)arg;

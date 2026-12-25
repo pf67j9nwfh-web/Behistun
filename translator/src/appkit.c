@@ -1174,9 +1174,11 @@ static void *ls_hidden_thread(void *arg) {
     *(void **)&copyitem = dlsym(RTLD_DEFAULT, "_LSCopyApplicationInformationItem");
     hk = (CFStringRef *)dlsym(RTLD_DEFAULT, "_kLSApplicationIsHiddenKey");
     if (!getasn || !copyitem || !hk || !*hk) return 0;
+    extern int cgs_check_minimized(void);
     for (;;) {
-        CFTypeRef asn, v; int h;
-        usleep(500000);
+        CFTypeRef asn, v; int h, any_min;
+        any_min = cgs_check_minimized();
+        usleep(any_min ? 150000 : 500000);
         if (!(asn = getasn())) continue;
         v = copyitem(-2, asn, *hk); h = v == (CFTypeRef)kCFBooleanTrue; if (v) CFRelease(v);
         if (last >= 0 && h != last) cgs_app_hide(h);   /* (cgs_app_hide ignores a state it is already in) */

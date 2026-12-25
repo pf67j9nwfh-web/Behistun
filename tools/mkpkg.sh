@@ -15,7 +15,7 @@ R="$(cd "$(dirname "$0")/.." && pwd)"
 # Refuse to package a bin/ file whose sources changed after it was built (see tools/binstamp.sh).
 "$R/tools/binstamp.sh" --check || [ -n "$BEHISTUN_ALLOW_STALE" ] || {
   echo "mkpkg: rebuild the files above and run tools/binstamp.sh --update NAME (or set BEHISTUN_ALLOW_STALE=1)"; exit 1; }
-V="${1:-1.0.3}"
+V="${1:-1.0.4}"
 V="${V#v}"
 NAME="Behistun"; PKGID=io.github.behistun.goldengate; HOSTARCH=arm64; OSMIN=11.0; OSBEFORE=99
 PLATFORM="Apple Silicon Macs Running macOS 27 Golden Gate (Possibly compatible with macOS 11 through 26 but untested)"

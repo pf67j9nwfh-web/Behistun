@@ -897,6 +897,39 @@ static void fixret_amiwarn(cpu_t *c, u32 self) {
     c->gpr[3] = r3;
 }
 static int want_amiwarn(void) { return !getenv("PPCX_NO_AMIWARNFIX"); }
+/* NSWindow miniaturize: calls _disablePosting to pause autodisplay while in the Dock; the matching
+   _enablePosting relied on a 10.6 CoreDock restore message that modern macOS does not deliver, leaving
+   the window permanently unable to schedule displayIfNeeded after deminiaturize:. Re-enable posting
+   and mark views dirty once deminiaturize: finishes. PPCX_NO_DEMINPOSTFIX=1: off. */
+static void fixret_deminiaturize(cpu_t *c, u32 self) {
+    static u32 fsel, fmsg, smin, spdis, sen, svnd;
+    u32 a[3], r3 = c->gpr[3];
+    int n = 0;
+    if (!self) return;
+    if (!fsel) { fsel = guest_sym("libobjc.A.dylib", "_sel_registerName"); fmsg = guest_sym("libobjc.A.dylib", "_objc_msgSend"); }
+    if (!fsel || !fmsg) return;
+    if (!smin) {
+        u32 m = guest_scratch_mark();
+        a[0] = guest_strdup("isMiniaturized"); smin = guest_call(c, fsel, 1, a);
+        a[0] = guest_strdup("_postingDisabled"); spdis = guest_call(c, fsel, 1, a);
+        a[0] = guest_strdup("_enablePosting"); sen = guest_call(c, fsel, 1, a);
+        a[0] = guest_strdup("setViewsNeedDisplay:"); svnd = guest_call(c, fsel, 1, a);
+        guest_scratch_release(m);
+    }
+    if (!smin || !spdis || !sen || !svnd) return;
+    a[0] = self; a[1] = smin;
+    if (guest_call(c, fmsg, 2, a) & 0xff) { c->gpr[3] = r3; return; }
+    while (n < 8) {
+        a[0] = self; a[1] = spdis;
+        if (!(guest_call(c, fmsg, 2, a) & 0xff)) break;
+        a[0] = self; a[1] = sen;
+        guest_call(c, fmsg, 2, a);
+        n++;
+    }
+    if (n) { a[0] = self; a[1] = svnd; a[2] = 1; guest_call(c, fmsg, 3, a); }
+    c->gpr[3] = r3;
+}
+static int want_deminpost(void) { return !getenv("PPCX_NO_DEMINPOSTFIX"); }
 /* the text input's work on a typed key: one key-down at a time is handed over (cgs_win.h, ev_pop_gated) */
 static void fix_tsmkey(cpu_t *c) { extern void cgs_tsm_key_begin(void); (void)c; cgs_tsm_key_begin(); }
 static void fixret_tsmkey(cpu_t *c, u32 a0) { extern void cgs_tsm_key_end(void); (void)c; (void)a0; cgs_tsm_key_end(); }
@@ -1818,6 +1851,7 @@ static const hook_def_t g_fixes[] = {
     { "ATS", "_FOFindEncoding", fix_fofind, fixret_fofind, want_fohebfix },
     { "ATS", "_FOApplyEncoding", fix_foapply, fixret_foapply, want_fohebfix },
     { "ATS", "_FOApplyUnicodeEncoding", fix_foapplyu, fixret_foapplyu, want_fohebfix },
+    { "AppKit", "-[NSWindow deminiaturize:]", 0, fixret_deminiaturize, want_deminpost },
 };
 #include <sys/time.h>
 static double hl_now(void) { struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec % 1000 + tv.tv_usec / 1e6; }   /* (seconds, for HOOKLOG) */

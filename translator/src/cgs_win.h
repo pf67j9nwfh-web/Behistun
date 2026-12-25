@@ -23,6 +23,7 @@ typedef struct {
     int autofill; u32 autofill_argb; CGRect *shape_rects; int nshape_rects; /* CGSSetWindowAutofill (resize outlines) */
     int gl_dirty;                                  /* ordered GL surface updated (composited in blit_locked) */
     int upd_dirty;                                 /* deferred blit while CGSDisableUpdate is active */
+    int minimized;                                 /* 1: CoreDock minimized, 2: confirmed offscreen */
     int snapped; float snap_ow, snap_oh;           /* pre-snap size, restored when dragged away */
     float drag_vw, drag_vh;                        /* live visual unsnap size while dragging */
     u32 gctx[8]; int ngctx;                        /* guest bitmap contexts made for it */
@@ -1032,7 +1033,7 @@ static int order(u32 wid, int mode, u32 rel) {
         blit_locked(w);
         pthread_mutex_unlock(&g_blit_mu);
     }
-    if (w) { w->ordered = mode != 0; w->grp_out = 0; }
+    if (w) { w->ordered = mode != 0; w->grp_out = 0; if (mode) w->minimized = 0; }
     if (w && w->sitem) g_si_dirty = 1;
     CGSLOG("[cgs] OrderWindow %u mode %d rel %u -> %d\n", wid, mode, rel, r);
     if (w) {                                        /* its ordering group (sheets) goes with it, just above it */
@@ -2901,15 +2902,69 @@ static void dock_fetch(cpu_t *c) {
     appkit_dock_items(items);
     CFRelease(items);
 }
-static void dock_select_window(cpu_t *c, u32 wid) {
-    static u32 fhw, fsel;
-    u32 a[2], w = 0;
-    if (!fhw) { fhw = guest_sym("HIToolbox", "_HIWindowFromCGWindowID"); fsel = guest_sym("HIToolbox", "_SelectWindow"); }
-    if (guest_sym("AppKit", "_NSApp")) {          /* Cocoa: [[NSApp windowWithWindowNumber:wid] makeKeyAndOrderFront:nil] */
-        u32 app = ld32(guest_sym("AppKit", "_NSApp")), nw = app ? guest_objc(c, "msg", 3, app, guest_selector(c, "windowWithWindowNumber:"), wid) : 0;
-        if (nw) { guest_objc(c, "msg", 3, nw, guest_selector(c, "makeKeyAndOrderFront:"), 0); return; }
+static volatile u32 g_unmin_wid;
+void cgs_win_minimized(u32 wid, int state) {
+    win_t *w = win_find(wid);
+    if (w) w->minimized = state;
+    if (g_unmin_wid == wid) g_unmin_wid = 0;
+}
+/* Check whether the host Dock restored a minimized window (kCGWindowIsOnscreen 0 -> 1);
+   wakes the guest event loop so dock_poll deminiaturizes it in guest AppKit/HIToolbox. */
+int cgs_check_minimized(void) {
+    int i, any = 0;
+    for (i = 0; i < MAXWIN; i++) {
+        u32 wid = g_windows[i].wid; int st = g_windows[i].minimized;
+        if (!wid || !st) continue;
+        any = 1;
+        CFArrayRef arr = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)wid);
+        int on = 0;
+        if (arr) {
+            if (CFArrayGetCount(arr) > 0) {
+                CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(arr, 0);
+                CFBooleanRef b = d ? (CFBooleanRef)CFDictionaryGetValue(d, kCGWindowIsOnscreen) : 0;
+                on = b == kCFBooleanTrue;
+            }
+            CFRelease(arr);
+        }
+        if (st == 1 && !on) g_windows[i].minimized = 2;
+        else if (st == 2 && on) {
+            g_windows[i].minimized = 0;
+            g_unmin_wid = wid;
+            { extern void appkit_refront(void); appkit_refront(); }
+            cgs_ev_wake();
+        }
     }
-    if (fhw && fsel) { a[0] = wid; w = guest_call(c, fhw, 1, a); if (w) { a[0] = w; guest_call(c, fsel, 1, a); } }
+    return any;
+}
+static void dock_select_window(cpu_t *c, u32 wid) {
+    static u32 fhw, fcol, fsel;
+    u32 a[2], w = 0;
+    if (!fhw) {
+        fhw = guest_sym("HIToolbox", "_HIWindowFromCGWindowID");
+        fcol = guest_sym("HIToolbox", "_CollapseWindow");
+        fsel = guest_sym("HIToolbox", "_SelectWindow");
+    }
+    if (guest_sym("AppKit", "_NSApp")) {          /* Cocoa: deminiaturize if needed, then makeKeyAndOrderFront: */
+        u32 app = ld32(guest_sym("AppKit", "_NSApp")), nw = app ? guest_objc(c, "msg", 3, app, guest_selector(c, "windowWithWindowNumber:"), wid) : 0;
+        if (nw) {
+            if (guest_objc(c, "msg", 2, nw, guest_selector(c, "isMiniaturized"), 0) & 0xff)
+                guest_objc(c, "msg", 3, nw, guest_selector(c, "deminiaturize:"), 0);
+            guest_objc(c, "msg", 3, nw, guest_selector(c, "makeKeyAndOrderFront:"), 0);
+            return;
+        }
+    }
+    if (fhw) {
+        a[0] = wid; w = guest_call(c, fhw, 1, a);
+        if (w) {
+            if (fcol) { a[0] = w; a[1] = 0; guest_call(c, fcol, 2, a); }
+            if (fsel) { a[0] = w; guest_call(c, fsel, 1, a); }
+        }
+    }
+}
+static void dock_restore_window(cpu_t *c, u32 wid) {
+    win_t *rw = win_find(wid);
+    if (rw) rw->ordered = 0;
+    dock_select_window(c, wid);
 }
 static void dock_item(cpu_t *c, int i) {          /* the guest Dock menu's item i (0-based) chosen */
     static u32 fcmd, fproc;
@@ -2937,9 +2992,11 @@ static void dock_item(cpu_t *c, int i) {          /* the guest Dock menu's item 
 static void dock_poll(cpu_t *c) {
     extern int appkit_dock_take(u32 *wid, int *item, int *asked);
     static double last;
-    u32 wid = 0; int item = -1, asked = 0;
+    u32 wid = 0, uw; int item = -1, asked = 0;
     struct timeval tv; double now;
-    if (!pthread_main_np() || !g_appkit_on || getenv("PPCX_NO_DOCKMENU")) return;
+    if (!pthread_main_np()) return;
+    if ((uw = g_unmin_wid) != 0) { g_unmin_wid = 0; dock_restore_window(c, uw); }
+    if (!g_appkit_on || getenv("PPCX_NO_DOCKMENU")) return;
     if (!appkit_dock_take(&wid, &item, &asked) && !asked) {
         gettimeofday(&tv, 0); now = tv.tv_sec + tv.tv_usec / 1e6;
         if (last && now - last < 5) return;        /* (fetched at start and every 5 s; again after the Dock asked) */
