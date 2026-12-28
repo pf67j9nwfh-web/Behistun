@@ -23,9 +23,17 @@ static void show(cpu_t *c, int alert) {
     u64 fb = c->fpr[1]; memcpy(&t, &fb, 8);
     if (alert) { a = str(c, ld32(c->gpr[1] + 60)); o = str(c, ld32(c->gpr[1] + 64)); }
     {   char hb[256] = "", mb[512] = "";
+        extern int g_blue;
         if (h) CFStringGetCString(h, hb, sizeof hb, kCFStringEncodingUTF8);
         if (m) CFStringGetCString(m, mb, sizeof mb, kCFStringEncodingUTF8);
         fprintf(stderr, "[unote] %s: \"%s\" \"%s\"\n", alert ? "alert" : "notice", hb, mb);
+        if (g_blue && ((strstr(hb, "Classic") && (strstr(hb, "copy") || strstr(hb, "Copying"))) ||
+                       (strstr(mb, "Classic") && (strstr(mb, "copy") || strstr(mb, "Copying"))))) {
+            CFStringRef extra = CFSTR("\n\nThis is expected behavior with extremely large files or content types not supported by Classic.");
+            CFStringRef nm = m ? CFStringCreateWithFormat(0, 0, CFSTR("%@%@"), m, extra) : CFRetain(extra);
+            if (m) CFRelease(m);
+            m = nm;
+        }
     }
     if (alert) {
         r = CFUserNotificationDisplayAlert(t, c->gpr[5] & 3, 0, 0, 0, h, m, d, a, o, &resp);

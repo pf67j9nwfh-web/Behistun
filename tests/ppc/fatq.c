@@ -38,6 +38,9 @@ int main(void) {
         if (rf > 0) { h = NewHandle(6); memcpy(*h, "rsrc!!", 6); AddResource(h, 'TEXT', 128, "\pbh"); UpdateResFile(rf); CloseResFile(rf); }
         rf = FSOpenResFile(&r, fsRdPerm);
         if (rf > 0) { h = Get1Resource('TEXT', 128); printf("resource read back %s\n", h && GetHandleSize(h) == 6 && !memcmp(*h, "rsrc!!", 6) ? "yes" : "no"); CloseResFile(rf); } }
+    {   FSIORefNum rw, d; OSErr e2, e3;   /* the data fork opened for writing while the resource fork is (it once hung: the ._ file's lock) */
+        e = FSOpenFork(&r, rn.length, rn.unicode, fsRdWrPerm, &rw); e2 = FSOpenFork(&r, dn.length, dn.unicode, fsRdWrPerm, &d); e3 = FSWriteFork(d, fsFromStart, 0, 5, "hello", &got);
+        printf("both forks for writing %d %d %d\n", e, e2, e3); FSCloseFork(d); FSCloseFork(rw); }
     {   FileInfo *fi = (FileInfo *)&ci.finderInfo;
         FSGetCatalogInfo(&r, kFSCatInfoFinderInfo, &ci, NULL, NULL, NULL);
         fi->fileType = 'TEXT'; fi->fileCreator = 'BHST';

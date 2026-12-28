@@ -27,6 +27,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <libproc.h>
 #include <ApplicationServices/ApplicationServices.h>
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -37,7 +38,7 @@ static const char *g_flavors[] = {
     "public.utf8-plain-text", "public.utf16-plain-text", "public.utf16-external-plain-text",
     "public.rtf", "com.apple.flat-rtfd", "public.html", "public.tiff", "public.png", "public.jpeg",
     "com.adobe.pdf", "public.file-url", "public.url", "public.url-name", 0 };
-typedef struct { u32 item; const char *flavor; unsigned char *data; u32 len; int conv; } ent_t;
+typedef struct { u32 item; const char *flavor; unsigned char *data; u32 len; int conv; unsigned char *l1; u32 l1len; } ent_t;
 static const char *known_flavor(const char *f) { int i; for (i = 0; g_flavors[i]; i++) if (!strcmp(g_flavors[i], f)) return g_flavors[i]; return 0; }
 static unsigned long long hash(ent_t *e, int n) {
     unsigned long long h = 1469598103934665603ULL; int i; u32 k; const char *s;
@@ -200,17 +201,25 @@ static int gread1(cpu_t *c, ent_t *e, int onmain) {
             if (len < 64u << 20 && (e[n].data = malloc(len + 1))) {
                 u32 src = pasteboard_call(c, GP_DPTR, 1, d, 0, 0, 0, 0);
                 if (len) mem_copyin(e[n].data, src, len);
-                e[n].len = len; e[n].item = i; e[n].flavor = kn; e[n].conv = 0;
+                e[n].len = len; e[n].item = i; e[n].flavor = kn; e[n].conv = 0; e[n].l1 = 0; e[n].l1len = 0;
                 if (trad) {                                    /* Classic text: Mac Roman, CR line ends -> UTF-8 */
                     CFStringRef s = CFStringCreateWithBytes(0, e[n].data, len, kCFStringEncodingMacRoman, false);
-                    CFIndex ul = 0, L = s ? CFStringGetLength(s) : 0; unsigned char *u;
+                    CFIndex ul = 0, L = s ? CFStringGetLength(s) : 0; unsigned char *u, *l1 = 0; u32 l1n = 0, hi = 0, q2;
+                    for (q2 = 0; q2 < len; q2++) if (e[n].data[q2] >= 0x80) { hi = 1; break; }
+                    if (hi && (l1 = malloc((size_t)len * 2 + 1))) {
+                        for (q2 = 0; q2 < len; q2++) {
+                            unsigned char ch = e[n].data[q2] == '\r' ? '\n' : e[n].data[q2];
+                            if (ch < 0x80) l1[l1n++] = ch; else { l1[l1n++] = (unsigned char)(0xc0 | (ch >> 6)); l1[l1n++] = (unsigned char)(0x80 | (ch & 0x3f)); }
+                        }
+                    }
                     free(e[n].data); e[n].data = 0;
                     if (s && (u = malloc((size_t)L * 4 + 1))) {
                         CFIndex q;
                         CFStringGetBytes(s, CFRangeMake(0, L), kCFStringEncodingUTF8, '?', false, u, L * 4, &ul);
                         for (q = 0; q < ul; q++) if (u[q] == '\r') u[q] = '\n';
-                        e[n].data = u; e[n].len = (u32)ul; e[n].flavor = g_flavors[0]; e[n].conv = 1;
+                        e[n].data = u; e[n].len = (u32)ul; e[n].flavor = g_flavors[0]; e[n].conv = 1; e[n].l1 = l1; e[n].l1len = l1n; l1 = 0;
                     }
+                    free(l1);
                     if (s) CFRelease(s);
                 }
                 if (e[n].data && !trad && is_u16(e[n].flavor)) swap16(e[n].data, e[n].len);
@@ -220,10 +229,19 @@ static int gread1(cpu_t *c, ent_t *e, int onmain) {
         }
         pasteboard_call(c, GP_REL, 1, arr, 0, 0, 0, 0);
     }
-    {   u32 a, b, k2 = 0;                                  /* converted Classic text only where no Unicode text came */
+    {   u32 a, b, k2 = 0;                                  /* converted Classic text only where no real Unicode text came */
         for (a = 0; a < n; a++) {
-            int drop = 0;
-            if (e[a].conv) for (b = 0; b < n; b++) if (b != a && !e[b].conv && e[b].item == e[a].item && strstr(e[b].flavor, "plain-text")) drop = 1;
+            if (!e[a].conv || !e[a].l1) continue;
+            for (b = 0; b < n; b++) if (!e[b].conv && e[b].item == e[a].item && !strcmp(e[b].flavor, "public.utf8-plain-text") && e[b].len == e[a].l1len && !memcmp(e[b].data, e[a].l1, e[b].len)) {
+                /* Broken Latin-1 translation of MacRoman (prebuilt tbeshim with TextEncoding variant bits): drop mangled Unicode flavors */
+                u32 q; for (q = 0; q < n; q++) if (!e[q].conv && e[q].item == e[a].item && strstr(e[q].flavor, "plain-text")) { free(e[q].data); e[q].data = 0; }
+                break;
+            }
+        }
+        for (a = 0; a < n; a++) {
+            int drop = !e[a].data;
+            free(e[a].l1); e[a].l1 = 0;
+            if (!drop && e[a].conv) for (b = 0; b < n; b++) if (b != a && e[b].data && !e[b].conv && e[b].item == e[a].item && strstr(e[b].flavor, "plain-text")) drop = 1;
             if (drop) { free(e[a].data); continue; }
             e[k2++] = e[a];
         }
@@ -237,7 +255,7 @@ static void gwrite(cpu_t *c, ent_t *e, int n) {
     pasteboard_call(c, GP_CLEAR, 1, g_pasteboard_ref, 0, 0, 0, 0);
     pasteboard_call(c, GP_SYNC, 1, g_pasteboard_ref, 0, 0, 0, 0);
     for (i = 0; i < n; i++) {
-        u32 m = guest_scratch_mark(), b = guest_scratch(e[i].len + 1), fl, d, err;
+        u32 m = guest_scratch_mark(), b = mem_alloc(0, e[i].len + 1, MEM_ANYWHERE), fl, d, err;   /* (not the scratch space: it holds 256 KB, and a larger picture was left out) */
         if (!b) continue;
         mem_copyout(b, e[i].data, e[i].len);
         if (is_u16(e[i].flavor)) swap16(GPTR(b), e[i].len);
@@ -247,6 +265,7 @@ static void gwrite(cpu_t *c, ent_t *e, int n) {
         if (cliptr()) fprintf(stderr, "[clip]   guest put item %u %s (%u bytes) -> %d\n", e[i].item, e[i].flavor, e[i].len, (int)err);
         if (fl) pasteboard_call(c, GP_REL, 1, fl, 0, 0, 0, 0);
         if (d) pasteboard_call(c, GP_REL, 1, d, 0, 0, 0, 0);
+        mem_free(b, e[i].len + 1);
         guest_scratch_release(m);
     }
 }
@@ -288,6 +307,46 @@ static void nwrite(ent_t *e, int n) {
         CFRelease(fl); CFRelease(d);
     }
 }
+/* Mac OS 9's programs take a picture only as a PICT, and nothing makes one any more: version 2, one DirectBitsRect with PackBits rows (red, green, blue) */
+unsigned char *pict_make(const unsigned char *data, u32 len, u32 *outlen) {
+    static const unsigned char head[] = { 0x00, 0x11, 0x02, 0xff, 0x0c, 0x00, 0xff, 0xfe, 0, 0, 0, 0x48, 0, 0, 0, 0x48, 0, 0 };
+    CFDataRef d = CFDataCreate(0, data, len); CGImageSourceRef src = d ? CGImageSourceCreateWithData(d, 0) : 0; CGImageRef im = src ? CGImageSourceCreateImageAtIndex(src, 0, 0) : 0;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGContextRef cx; unsigned char *px = 0, *out = 0, *p, *row = 0; size_t w, h, x, y, k;
+#define P16(v) (*p++ = (unsigned char)((v) >> 8), *p++ = (unsigned char)(v))
+#define P32(v) (P16((v) >> 16), P16(v))
+#define PRECT (P16(0), P16(0), P16(h), P16(w))
+    if (im) {
+        w = CGImageGetWidth(im); h = CGImageGetHeight(im);
+        while (w > 4000 || h > 4000 || w * h > 4 << 20) { w = w * 7 / 8; h = h * 7 / 8; }      /* (a PICT's rows have at most 16 KB) */
+        if (!w) w = 1; if (!h) h = 1;
+        if ((px = malloc(w * h * 4)) && (row = malloc(w * 3)) && (out = malloc(256 + h * (w * 3 + w * 3 / 64 + 8))) && (cx = CGBitmapContextCreate(px, w, h, 8, w * 4, cs, kCGImageAlphaNoneSkipLast))) {
+            CGContextSetRGBFillColor(cx, 1, 1, 1, 1); CGContextFillRect(cx, CGRectMake(0, 0, w, h)); CGContextDrawImage(cx, CGRectMake(0, 0, w, h), im); CGContextRelease(cx);
+            p = out; P16(0); PRECT; memcpy(p, head, sizeof head); p += sizeof head; PRECT; P32(0);
+            P16(1); P16(10); PRECT;                              /* the clip region */
+            P16(0x9a); P32(0xff); P16(w * 4 | 0x8000); PRECT; P16(0); P16(4); P32(0); P32(0x480000); P32(0x480000); P16(16); P16(32); P16(3); P16(8); P32(0); P32(0); P32(0); PRECT; PRECT; P16(0);
+            for (y = 0; y < h; y++) {
+                unsigned char *n = p; size_t len3 = w * 3, i = 0;
+                for (x = 0; x < w; x++) for (k = 0; k < 3; k++) row[x + k * w] = px[(y * w + x) * 4 + k];
+                p += w * 4 > 250 ? 2 : 1;
+                while (i < len3) {                               /* PackBits: runs from three equal bytes on */
+                    size_t e = i + 1; while (e < len3 && e - i < 128 && row[e] == row[i]) e++;
+                    if (e - i >= 3) { *p++ = (unsigned char)(257 - (e - i)); *p++ = row[i]; i = e; continue; }
+                    for (e = i; e < len3 && e - i < 128 && !(e + 2 < len3 && row[e] == row[e + 1] && row[e] == row[e + 2]); e++) ;
+                    *p++ = (unsigned char)(e - i - 1); memcpy(p, row + i, e - i); p += e - i; i = e;
+                }
+                k = (size_t)(p - n) - (w * 4 > 250 ? 2 : 1); if (w * 4 > 250) *n++ = (unsigned char)(k >> 8); *n = (unsigned char)k;
+            }
+            if ((p - out) & 1) *p++ = 0;
+            P16(0xff); *outlen = (u32)(p - out); out[0] = (unsigned char)(*outlen >> 8); out[1] = (unsigned char)*outlen;
+        } else { free(out); out = 0; }
+        CGImageRelease(im);
+    }
+#undef P16
+#undef P32
+#undef PRECT
+    free(px); free(row); CGColorSpaceRelease(cs); if (src) CFRelease(src); if (d) CFRelease(d);
+    return out;
+}
 static void do_import(cpu_t *c, int onmain) {
     ent_t ne[MAXE], ge[MAXE]; int nn, gn; unsigned long long nh, gh;
     wait_busy();
@@ -295,6 +354,11 @@ static void do_import(cpu_t *c, int onmain) {
     nh = hash(ne, nn);
     if (nh == shared_hash()) { entries_free(ne, nn); return; }
     gn = guest_read(c, ge, onmain); gh = hash(ge, gn); entries_free(ge, gn);
+    if (gh != nh && g_blue && nn < MAXE) {
+        static const char *pic[] = { "public.png", "public.tiff", "public.jpeg", "com.adobe.pdf" }; int t, i, have = nn;
+        for (t = 0; t < 4 && nn == have; t++) for (i = 0; i < have && nn == have; i++)
+            if (!strcmp(ne[i].flavor, pic[t]) && (ne[nn].data = pict_make(ne[i].data, ne[i].len, &ne[nn].len))) { ne[nn].item = ne[i].item; ne[nn].flavor = "com.apple.pict"; ne[nn].conv = 0; nn++; }
+    }
     if (gh != nh) { if (cliptr()) fprintf(stderr, "[clip] import: %d flavors from this Mac\n", nn); gwrite(c, ne, nn); }
     set_shared(nh);
     entries_free(ne, nn);
@@ -328,6 +392,8 @@ static void do_export(cpu_t *c, int onmain) {
 static double g_modt;
 static double now_seconds(void) { struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec + tv.tv_usec / 1e6; }
 static int g_settle;
+static volatile int want_import;                     /* this Mac's clipboard has changed, and that isn't in the guest's yet */
+static volatile double g_readt;                      /* when Mac OS 9 last read the guest clipboard (clip_guard) */
 static void sync_run(cpu_t *c, int r, int onmain) {               /* r: 1 export, 2 import, 4 look for a change */
     if (r & 4) {
         u32 sy = pasteboard_call(c, GP_SYNC, 1, g_pasteboard_ref, 0, 0, 0, 0);
@@ -342,6 +408,7 @@ static void sync_run(cpu_t *c, int r, int onmain) {               /* r: 1 export
         ring_log(3, 0, 0);
         r &= ~1;
     } else if (r & 1) g_settle = 0;
+    if ((r & 2) && now_seconds() - g_readt < 1.0) { want_import = 1; r &= ~2; }     /* not under Mac OS 9's hands */
     if (r & 3) ring_log(4, r, onmain);
     if (r & 1) do_export(c, onmain);
     if ((r & 2) && !getenv("PPCX_CLIP_NOIMPORT")) do_import(c, onmain);
@@ -351,6 +418,7 @@ static void sync_run(cpu_t *c, int r, int onmain) {               /* r: 1 export
 static pthread_mutex_t g_sync_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile int g_sync_requested, g_state;                        /* g_state: 0 not started, 1 starting, 2 running, 3 off */
 static u32 g_stub;
+static __thread int g_syncing;                       /* this thread is the sync thread, with the lock */
 /* the main thread, where it asks for its next event (cgs_win.h ev_next_guest) */
 void clip_service(cpu_t *c) {
     static u32 frp;
@@ -369,21 +437,35 @@ void clip_service(cpu_t *c) {
     {   int r = g_sync_requested; g_sync_requested = 0; if (cliptr() > 0) fprintf(stderr, "[clip] main thread: %d\n", r); sync_run(c, r, 1); }
     pthread_mutex_unlock(&g_sync_lock);
 }
+/* Mac OS 9 (the shim, tbeshim.c) uses the guest clipboard on its own threads. Emptied by an import in the middle of a read, it gave the text
+   of the copy before, or Tiger's CFPasteboard aborted and Classic was gone. op 1: a read begins, with this Mac's latest copy in place;
+   2: a call begins; 3: it has ended. */
+void clip_guard(cpu_t *c, int op) {
+    static __thread int depth; static __thread int held; int k;
+    if (g_state != 2 || !g_nref) return;             /* (depth stays 0: the state doesn't go back) */
+    if (op == 3) { if (depth && !--depth && held) { held = 0; pthread_mutex_unlock(&g_sync_lock); } return; }
+    if (g_syncing) return;                           /* a promise that is kept for our own export */
+    if (!depth++) for (k = 0; k < 300 && !(held = !pthread_mutex_trylock(&g_sync_lock)); k++) usleep(10000);     /* (an export may wait for Mac OS 9 meanwhile) */
+    if (op == 1 && held && ((PasteboardSynchronize(g_nref) & kPasteboardModified) || want_import)) { want_import = 0; do_import(c, 0); }
+    g_readt = now_seconds();
+}
 void cgs_ev_wake(void);
 static void sync_request(cpu_t *c, int r) {
     if (cocoa_app(c) && getenv("PPCX_CLIP_COCOAMAIN")) { g_sync_requested |= r; cgs_ev_wake(); return; }   /* (on the main thread, as before) */
     pthread_mutex_lock(&g_sync_lock);
     r |= g_sync_requested; g_sync_requested = 0;
-    sync_run(c, r, 0);
+    g_syncing = 1; sync_run(c, r, 0); g_syncing = 0;
     pthread_mutex_unlock(&g_sync_lock);
     if (g_resolve) cgs_ev_wake();
 }
 int clip_hostcall(cpu_t *c, u32 n) {
-    static int was, late, tick, want_import, ready;
+    static int was, late, tick, ready, lost, slept;
     static ProcessSerialNumber self;
     ProcessSerialNumber f; Boolean now = 0;
     if (n != H_CLIPTICK) return -1;
-    usleep(250000);
+    if (g_blue && g_state == 2 && ready && !was) {  /* Classic in the background: a copy is noticed at once (Command-C and a quick switch) */
+        int k; for (k = 0; k < 5 && !want_import; k++) { usleep(50000); want_import = (PasteboardSynchronize(g_nref) & kPasteboardModified) != 0; }
+    } else usleep(250000);
     if (!ready) {
         u32 m = guest_scratch_mark(), bp = guest_scratch(4), name;
         ready = 1;
@@ -397,14 +479,23 @@ int clip_hostcall(cpu_t *c, u32 n) {
     }
     if (g_state == 3) { usleep(5000000); return 0; }
     if (GetFrontProcess(&f) || SameProcess(&f, &self, &now)) return 0;
+    if (g_blue && now != was) lost = was;
+    if (g_blue && !now && (was || lost)) {              /* displays asleep (or locked): loginwindow is in front, and afterwards macOS brings back the last program with a Dock icon, which Classic isn't */
+        char nm[64] = ""; pid_t pid = 0;
+        if (!GetProcessPID(&f, &pid)) proc_name(pid, nm, sizeof nm);
+        if (!strcmp(nm, "loginwindow")) slept = 1; else { if (slept) SetFrontProcess(&self); lost = slept = 0; }
+    }
     if (cliptr() && now != was) fprintf(stderr, "[clip] %s\n", now ? "front" : "not front");
     if (now != was) ring_log(5, now, 0);
-    if (now && !was) { late = 0; usleep(300000); wait_busy(); sync_request(c, 2); tick = 0; want_import = 0; }
-    else if (now && want_import) { sync_request(c, 2); want_import = 0; }
+    if (!now && want_import) { want_import = 0; sync_request(c, 2); }
+    else if (now && !was) { late = 0; usleep(300000); wait_busy(); want_import = 0; sync_request(c, 2); tick = 0; }
+    else if (now && want_import) { want_import = 0; sync_request(c, 2); }
     else if (now && !(++tick % 2)) sync_request(c, 4);
-    else if (!now && was) { sync_request(c, 1); late = getenv("PPCX_CLIP_LATE") ? atoi(getenv("PPCX_CLIP_LATE")) : 40; }
-    else if (!now && late > 0) { if (!(--late % 2)) sync_request(c, 1); if (!late && getenv("PPCX_CLIPRING")) ring_atexit(); }   /* (Classic apps convert their scrap after the switch; Photoshop
+    else if (!now && was) { sync_request(c, g_blue ? 4 : 1);   /* (Mac OS 9 fills the clipboard just after the switch: an export in the middle of that read nothing, and took the "modified" with it) */
+                            late = getenv("PPCX_CLIP_LATE") ? atoi(getenv("PPCX_CLIP_LATE")) : 40; }
+    else if (!now && late > 0 && !g_blue) { if (!(--late % 2)) sync_request(c, 1); if (!late && getenv("PPCX_CLIPRING")) ring_atexit(); }   /* (Classic apps convert their scrap after the switch; Photoshop
                                                                       CS2's promised text, with 4 processors, came after the 3 s this was) */
+    else if (!now && g_blue) sync_request(c, 4);        /* Mac OS 9 reads the clipboard the moment it comes to the front: have it there already (a copy just before that: clip_guard) */
     else if (!now && !(++tick % 4) && !getenv("PPCX_CLIP_NOBGLOOK")) sync_request(c, 4 | 8);   /* (a copy made in the background goes out too) */
     was = now;
     return 0;
@@ -620,11 +711,9 @@ void svcm_fix_perform(cpu_t *c) {
         objc_autoreleasePoolPop(pool);
     }
     pthread_mutex_lock(&g_sync_lock);
-    pthread_mutex_lock(&g_sync_lock);
     g_nref = h; nn = native_read(ne); g_nref = savedn;
     if (svclog()) fprintf(stderr, "[svc] sent %d flavors, performed %d, %d flavors back%s\n", n, ok, nn, nn && hash(ne, nn) == hash(e, n) ? " (unchanged)" : "");
     if (ok && nn && hash(ne, nn) != hash(e, n)) { saved = g_pasteboard_ref; g_pasteboard_ref = gref; gwrite(c, ne, nn); g_pasteboard_ref = saved; }
-    pthread_mutex_unlock(&g_sync_lock);
     pthread_mutex_unlock(&g_sync_lock);
     entries_free(ne, nn);
 done:

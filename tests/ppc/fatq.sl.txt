@@ -6,6 +6,7 @@ data fork 0 5
 resource fork create 0
 open resource file 0
 resource read back yes
+both forks for writing 0 0 0
 finder info 0 type TEXT creator BHST
 rename 0
 exchange objects: refused

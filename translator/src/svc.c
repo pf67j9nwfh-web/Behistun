@@ -1007,6 +1007,7 @@ void svc_da_desc(cpu_t *c) {                      /* DADiskCopyDescription(disk)
                 CFDictionarySetValue(md, CFSTR("DAVolumeKind"), CFSTR("hfs"));
                 CFDictionarySetValue(md, CFSTR("DAVolumeType"), CFSTR("Mac OS Extended (Journaled)"));
             }
+            if (vk && guest_tiger() && CFEqual(vk, CFSTR("exfat"))) CFDictionarySetValue(md, CFSTR("DAVolumeKind"), CFSTR("msdos"));     /* as in fstype_10_6 (sys.c) */
             g = gcf_any(c, md);
             CFRelease(md); CFRelease(dsc);
         }
@@ -4856,6 +4857,22 @@ static void un_keep(cpu_t *c, u32 g, CFUserNotificationRef n) {
 void svc_un_create(cpu_t *c) {           /* (allocator r3, timeout f1 [r4 r5], flags r6, SInt32 *error r7, dictionary r8) */
     CFPropertyListRef d = nplist(c, c->gpr[8]); SInt32 err = 0; CFUserNotificationRef n; u32 g = 0;
     if (d && CFGetTypeID(d) != CFDictionaryGetTypeID()) { CFRelease(d); d = NULL; }
+    if (d && g_blue) {
+        CFStringRef h = CFDictionaryGetValue((CFDictionaryRef)d, kCFUserNotificationAlertHeaderKey);
+        CFStringRef m = CFDictionaryGetValue((CFDictionaryRef)d, kCFUserNotificationAlertMessageKey);
+        char hb[256] = "", mb[512] = "";
+        if (h && CFGetTypeID(h) == CFStringGetTypeID()) CFStringGetCString(h, hb, sizeof hb, kCFStringEncodingUTF8);
+        if (m && CFGetTypeID(m) == CFStringGetTypeID()) CFStringGetCString(m, mb, sizeof mb, kCFStringEncodingUTF8);
+        if ((strstr(hb, "Classic") && (strstr(hb, "copy") || strstr(hb, "Copying"))) ||
+            (strstr(mb, "Classic") && (strstr(mb, "copy") || strstr(mb, "Copying")))) {
+            CFMutableDictionaryRef md = CFDictionaryCreateMutableCopy(0, 0, (CFDictionaryRef)d);
+            CFStringRef extra = CFSTR("\n\nThis is expected behavior with extremely large files or content types not supported by Classic.");
+            CFStringRef nm = (m && CFGetTypeID(m) == CFStringGetTypeID()) ? CFStringCreateWithFormat(0, 0, CFSTR("%@%@"), m, extra) : CFRetain(extra);
+            if (md && nm) { CFDictionarySetValue(md, kCFUserNotificationAlertMessageKey, nm); CFRelease(d); d = md; }
+            else if (md) CFRelease(md);
+            if (nm) CFRelease(nm);
+        }
+    }
     n = CFUserNotificationCreate(NULL, un_fpr(c, 1), (CFOptionFlags)c->gpr[6], &err, (CFDictionaryRef)d);
     if (d) CFRelease(d);
     if (c->gpr[7] && mem_mapped(c->gpr[7], 4)) st32(c->gpr[7], (u32)err);

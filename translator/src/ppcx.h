@@ -72,7 +72,7 @@ typedef struct cpu {
     int resv;
     u32 cthread;                                   /* thread pointer (pthread_self) */
     u32 thread_port;
-    int stop;                                      /* leave the run loop */
+    volatile int stop;                             /* leave the run loop (BB_KICK: an interrupt for Mac OS 9, bluebox.c) */
     int exit_code;
     u64 ninsn;
     int nest;                                      /* nested guest calls running (guest.c) */
@@ -88,9 +88,16 @@ typedef struct cpu {
     volatile int setst;                            /* thread_set_state from another thread: setst_regs applied at its next check */
     u32 setst_regs[42];                            /* (PPC_THREAD_STATE: srr0 srr1 r0-r31 cr xer lr ctr mq vrsave) */
     volatile int insc;                             /* in a system call (sys.c): its registers are all in here */
+    struct bluebox *bb;                            /* a Classic thread (bluebox.c), else 0 */
+    u32 msr, exc_srr1, exc_dar, exc_dsisr, exc_vec;   /* the last exception, for the guest's exception server */
     volatile int susp_req, parked, hsusp, susp_counted;   /* thread_suspend from another guest thread (mach.c, sig.c) */
 } cpu_t;
 
+/* ---- the Classic Environment's kernel support (bluebox.c) ---- */
+#define BB_KICK 2
+extern int g_blue;
+void bb_program(void); void bb_main(cpu_t *c); u32 bb_ba(u32 pc, u32 t); int bb_stop(cpu_t *c); void bb_rekick(cpu_t *c); void bb_gone(cpu_t *c);
+int bb_syscall(cpu_t *c, u32 num); int bb_step(cpu_t *c, u32 insn);
 void cpu_run(cpu_t *c);
 void cpu_run_until(cpu_t *c, int depth);           /* the run loop while c->nest >= depth (0: until stop), signals delivered */
 cpu_t *cpu_current(void);                          /* this thread's guest cpu (0 if none) */
@@ -202,4 +209,6 @@ void e2e_audio_guest(int src, u32 frames, double rate);
 void e2e_gl_swap(void);
 void e2e_gl_frame(const unsigned char *rgba, int w, int h);
 
+int guest_tiger(void);
+const char *svc_prefix(void), *svc_name(const char *); int svc_is_agent(const char *);
 #endif

@@ -30,7 +30,7 @@ case "${1:-}" in
   host)
     H="$OUT/prefpanes/Behistun Preference Pane Host.app"
     mkdir -p "$H/Contents/MacOS"
-    gcc -arch ppc -O2 -Wall -framework Cocoa -framework PreferencePanes "$HERE/main.m" -o "$H/Contents/MacOS/Behistun Preference Pane Host"
+    gcc -arch ppc -mmacosx-version-min=10.4 -O2 -Wall -framework Cocoa -framework PreferencePanes "$HERE/main.m" -o "$H/Contents/MacOS/Behistun Preference Pane Host"
     cat > "$H/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

@@ -102,6 +102,35 @@ static BOOL rlTarHas(NSString *path, NSArray<NSString *> *names, NSUInteger maxL
     if (t.isRunning) [t terminate];
     return found;
 }
+// (main.m)
+NSString *rlRun(NSString *tool, NSArray<NSString *> *args, int *status);
+id rlPlist(NSString *s);
+NSArray<NSString *> *rlMountPoints(NSDictionary *img);
+/// is this mounted disc a Snow Leopard install disc? (import_from_dvd.sh needs the same two packages; Tiger's and Leopard's discs have them too)
+static BOOL rlIsSLDisc(NSString *vol) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDictionary *sv = [NSDictionary dictionaryWithContentsOfFile:[vol stringByAppendingPathComponent:@"System/Library/CoreServices/SystemVersion.plist"]];
+    return [sv[@"ProductVersion"] hasPrefix:@"10.6"] &&
+           [fm fileExistsAtPath:[vol stringByAppendingPathComponent:@"System/Installation/Packages/BaseSystem.pkg"]] &&
+           [fm fileExistsAtPath:[vol stringByAppendingPathComponent:@"System/Installation/Packages/Essentials.pkg"]];
+}
+/// the same for a disc image: opened out of sight, read-only, and let go again. Takes a few seconds: not on the main thread
+static BOOL rlImageIsSL(NSString *path) {
+    int st = 0; BOOL ok = NO;
+    NSString *real = path.stringByResolvingSymlinksInPath;
+    for (NSDictionary *img in rlPlist(rlRun(@"/usr/bin/hdiutil", @[ @"info", @"-plist" ], &st))[@"images"]) {   // already open: leave it so
+        if (![[img[@"image-path"] stringByResolvingSymlinksInPath] isEqualToString:real] || !rlMountPoints(img).count) continue;
+        for (NSString *m in rlMountPoints(img)) ok |= rlIsSLDisc(m);
+        return ok;
+    }
+    // (-stdinpass: with no input, an encrypted image fails instead of asking for its password)
+    NSDictionary *r = rlPlist(rlRun(@"/usr/bin/hdiutil", @[ @"attach", @"-nobrowse", @"-readonly", @"-noverify", @"-noautoopen", @"-stdinpass", @"-mountrandom", @"/tmp", @"-plist", path ], &st));
+    for (NSString *m in rlMountPoints(r)) ok |= rlIsSLDisc(m);
+    NSString *dev = [r[@"system-entities"] firstObject][@"dev-entry"];
+    if (dev) rlRun(@"/usr/bin/hdiutil", @[ @"detach", dev ], &st);
+    return ok;
+}
+/// RLSourceSLDisc for an image goes by its name only: see rlImageIsSL
 static RLSource RLClassify(NSString *path) {
     NSFileManager *fm = [NSFileManager defaultManager]; BOOL dir = NO;
     if (![fm fileExistsAtPath:path isDirectory:&dir]) return RLSourceNone;
@@ -110,7 +139,7 @@ static RLSource RLClassify(NSString *path) {
     if (dir) {
         if ([fm fileExistsAtPath:[path stringByAppendingPathComponent:@"sl_version.txt"]] &&
             [fm fileExistsAtPath:[path stringByAppendingPathComponent:@"System/Library/Frameworks/Carbon.framework"]]) return RLSourceSLExport;
-        if ([fm fileExistsAtPath:[path stringByAppendingPathComponent:@"System/Installation/Packages/BaseSystem.pkg"]]) return RLSourceSLDisc;
+        if (rlIsSLDisc(path)) return RLSourceSLDisc;
         if ([fm fileExistsAtPath:[path stringByAppendingPathComponent:@"Java131and142Release2.tar"]] ||
             [fm fileExistsAtPath:[path stringByAppendingPathComponent:@"JavaForMacOSX10.4Release9.tar"]]) return RLSourceJava;
         return RLSourceUnknown;
@@ -304,12 +333,14 @@ static void RLOpenInSafari(NSURL *url) {
 typedef NS_ENUM(NSInteger, RLStep) { RLStepWelcome, RLStepSnowLeopard, RLStepUpdates, RLStepJava, RLStepLeopard, RLStepInstall, RLStepDone, RLStepCount };
 
 @interface RLSetup () <NSWindowDelegate>
-@property (strong) NSWindow *win;
-@property (strong) NSView *content;
+@property (strong) NSWindow *win, *chooser;                  // the assistant; the window before it that asks which subsystem
+@property (strong) NSView *content, *page, *choices;       // where a page is put: one of the other two
 @property (strong) NSMutableArray<NSView *> *stepRows;
 @property (strong) NSButton *backB, *nextB;
 @property RLStep step;
+@property BOOL classic;                                    // chosen in the chooser: Classic, which has its own Setup
 @property (strong) NSString *slPath;                       // a Snow Leopard export (from a Snow Leopard Mac)
+@property (strong) NSString *checking, *checked;           // a disc image being looked into; the one that is a Snow Leopard disc
 @property (strong) NSString *discPath;                     // or a Snow Leopard install disc (image, or the mounted disc)
 @property (strong) NSMutableDictionary<NSString *, NSString *> *updates;   // update file name -> where it is
 @property (strong) NSString *javaPath;
@@ -332,10 +363,18 @@ typedef NS_ENUM(NSInteger, RLStep) { RLStepWelcome, RLStepSnowLeopard, RLStepUpd
 + (BOOL)needed { return RLSetupNeeded(); }
 
 - (void)showWithCompletion:(void (^)(BOOL))done {
-    self.finished = done;
+    if (done) self.finished = done;
     if (self.win.isVisible) { [self.win makeKeyAndOrderFront:nil]; return; }   // already open: where it was
+    if (self.installing) { [self showMacOSX]; return; }
+    self.classic = RLHaveMacOSX() && !RLHaveClassic();
+    [self showChooser];
+}
+- (void)showMacOSX {     // the assistant for Mac OS X's subsystem
+    if (self.win.isVisible) { [self.win makeKeyAndOrderFront:nil]; return; }
+    [self.chooser orderOut:nil];
     if (!self.win) [self buildWindow];
     if (!self.updates) self.updates = [NSMutableDictionary dictionary];
+    self.content = self.page;
     [self goTo:self.installing ? RLStepInstall : RLStepWelcome];
     [self.win center];
     [self.win makeKeyAndOrderFront:nil];
@@ -349,15 +388,19 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
     return t;
 }
 
+- (NSWindow *)window:(NSSize)size {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
+                                                backing:NSBackingStoreBuffered defer:NO];
+    w.title = @"Behistun Setup";
+    w.titlebarAppearsTransparent = YES;
+    w.titleVisibility = NSWindowTitleHidden;
+    w.delegate = self;
+    w.releasedWhenClosed = NO;
+    return w;
+}
 - (void)buildWindow {
-    self.win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 860, 580)
-                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
-                                             backing:NSBackingStoreBuffered defer:NO];
-    self.win.title = @"Behistun Setup";
-    self.win.titlebarAppearsTransparent = YES;
-    self.win.titleVisibility = NSWindowTitleHidden;
-    self.win.delegate = self;
-    self.win.releasedWhenClosed = NO;
+    self.win = [self window:NSMakeSize(860, 580)];
     NSView *cv = self.win.contentView;
 
     // the sidebar: the app's icon, the steps, where you are
@@ -387,8 +430,8 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
     }
 
     // the page and its buttons
-    self.content = [[NSView alloc] initWithFrame:NSMakeRect(240, 64, 620, 480)];
-    [cv addSubview:self.content];
+    self.page = [[NSView alloc] initWithFrame:NSMakeRect(240, 64, 620, 480)];
+    [cv addSubview:self.page];
     NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(240, 63, 620, 1)];
     line.boxType = NSBoxSeparator;
     [cv addSubview:line];
@@ -458,19 +501,19 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
     t.frame = NSMakeRect(52, h - 32, 480, 18);
     [box.contentView addSubview:t];
     NSTextField *d = rlLabel(text, 12, NSFontWeightRegular, [NSColor secondaryLabelColor]);
-    d.frame = NSMakeRect(52, 5, 480, h - 37);
+    d.frame = NSMakeRect(52, 2, 480, h - 34);      // (two lines in a card of 66)
     [box.contentView addSubview:d];
     [self.content addSubview:box];
     return box;
 }
 - (void)alert:(NSString *)m text:(NSString *)t {
     NSAlert *a = [NSAlert new]; a.messageText = m; a.informativeText = t ?: @"";
-    [a beginSheetModalForWindow:self.win completionHandler:nil];
+    [a beginSheetModalForWindow:self.chooser.isVisible ? self.chooser : self.win completionHandler:nil];
 }
 
 // ---- navigation ----
 /// Snow Leopard is already installed (Setup opened again): it may be kept as it is
-- (BOOL)haveInstall { return !RLSetupNeeded(); }
+- (BOOL)haveInstall { return RLHaveMacOSX(); }
 /// the updates step applies only to an install disc
 - (BOOL)needUpdates { return self.discPath != nil; }
 - (NSUInteger)updatesFound {
@@ -480,7 +523,7 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
     [self.poll invalidate]; self.poll = nil;
     self.step = s;
     [self updateSidebar];
-    self.backB.hidden = s == RLStepWelcome || s == RLStepDone || s == RLStepInstall;
+    self.backB.hidden = s == RLStepDone || s == RLStepInstall;
     self.nextB.title = @"Continue"; self.nextB.enabled = YES; self.nextB.hidden = NO;
     switch (s) {
         case RLStepWelcome: [self pageWelcome]; break;
@@ -495,10 +538,15 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
 }
 - (void)next:(id)sender {
     if (self.step == RLStepInstall && !self.installing && !self.installed) { [self startInstall]; return; }
-    if (self.step == RLStepDone) { [self.win close]; return; }
+    if (self.step == RLStepDone) { [self offerClassic]; return; }
     if (self.step < RLStepDone) [self goTo:self.step + 1];
 }
-- (void)back:(id)sender { if (self.step > RLStepWelcome && !self.installing) { [self.dl cancel]; [self goTo:self.step - 1]; } }
+- (void)back:(id)sender {
+    if (self.installing) return;
+    [self.dl cancel];
+    if (self.step > RLStepWelcome) { [self goTo:self.step - 1]; return; }
+    [self.win orderOut:nil]; [self showChooser];
+}
 - (BOOL)windowShouldClose:(NSWindow *)w {
     if (!self.installing) return YES;
     NSAlert *a = [NSAlert new];
@@ -511,6 +559,69 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
 - (void)windowWillClose:(NSNotification *)n {
     [self.dl cancel];
     if (self.finished) { void (^f)(BOOL) = self.finished; self.finished = nil; f(self.installed); }
+}
+
+// ---- which subsystem: a window of its own, before the assistant of the one that is chosen ----
+- (void)showChooser {
+    if (!self.chooser) {
+        self.chooser = [self window:NSMakeSize(620, 510)];
+        NSView *cv = self.chooser.contentView;
+        self.choices = [[NSView alloc] initWithFrame:NSMakeRect(0, -62, 620, 480)];      // (its page ends 146 above its bottom)
+        [cv addSubview:self.choices];
+        NSImageView *logo = [NSImageView imageViewWithImage:[NSApp applicationIconImage]];
+        logo.frame = NSMakeRect(33, 406, 64, 64);
+        [cv addSubview:logo];
+        NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(0, 63, 620, 1)];
+        line.boxType = NSBoxSeparator;
+        [cv addSubview:line];
+        NSButton *go = [NSButton buttonWithTitle:@"Continue" target:self action:@selector(chosen:)], *no = [NSButton buttonWithTitle:@"Cancel" target:self.chooser action:@selector(performClose:)];
+        go.frame = NSMakeRect(620 - 36 - 120, 16, 120, 32); go.keyEquivalent = @"\r"; [cv addSubview:go];
+        no.frame = NSMakeRect(620 - 36 - 120 - 8 - 110, 16, 110, 32); no.keyEquivalent = @"\e"; [cv addSubview:no];
+    }
+    [self pageChoose];
+    if (!self.chooser.isVisible) [self.chooser center];
+    [self.chooser makeKeyAndOrderFront:nil];
+}
+- (void)pageChoose {
+    self.content = self.choices;
+    CGFloat y = [self header:@"What do you want to install?" text:@"Each subsystem works on its own, and both can be installed side by side. To add the other one later, choose Behistun Setup from the File menu of Behistun Launcher."];
+    NSString *texts[2] = { @"Runs Mac OS X applications made for PowerPC Macs. It needs a Mac OS X 10.6 Snow Leopard installation disc, or a disc image of one, and about 12 GB of free space during installation.",
+                           @"Runs Mac OS 9 applications in the Classic Environment. It needs a Mac OS X 10.4 Tiger installation disc for PowerPC Macs, or a disc image of one, Mac OS 9, and about 3 GB of free space." };
+    for (int i = 0; i < 2; i++) {
+        BOOL have = i ? RLHaveClassic() : RLHaveMacOSX(), on = self.classic == (i == 1);
+        NSString *title = i ? kSubsystemClassic : kSubsystemMacOSX;
+        NSString *shownTitle = have ? [title stringByAppendingString:@"  (Already Set Up)"] : title;
+        NSBox *box = (NSBox *)[self card:on ? @"largecircle.fill.circle" : @"circle" color:on ? [NSColor controlAccentColor] : [NSColor tertiaryLabelColor]
+                                   title:shownTitle text:texts[i] y:y height:92];
+        if (on) { box.borderWidth = 2; box.borderColor = [NSColor controlAccentColor]; }
+        NSButton *b = [NSButton buttonWithTitle:@"" target:self action:@selector(choose:)];      // the whole card
+        b.frame = box.frame; b.transparent = YES; b.tag = i;
+        b.accessibilityRole = NSAccessibilityRadioButtonRole; b.accessibilityLabel = title; b.accessibilityValue = @(on);
+        [self.content addSubview:b];
+        y -= 104;
+    }
+}
+- (void)choose:(NSButton *)b { self.classic = b.tag == 1; [self pageChoose]; }
+- (void)chosen:(id)sender { if (self.classic) [self openClassicSetup]; else [self showMacOSX]; }
+- (void)openClassicSetup {
+    NSString *p = [RLInstallRoot() stringByAppendingPathComponent:@"native/" kSubsystemClassic ".app"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:p]) { [self alert:kSubsystemClassic @" is missing" text:@"Please reinstall Behistun."]; return; }
+    NSWorkspaceOpenConfiguration *c = [NSWorkspaceOpenConfiguration configuration];
+    c.arguments = @[ @"-setup" ];
+    [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:p] configuration:c completionHandler:nil];
+    [(self.win.isVisible ? self.win : self.chooser) close];
+}
+/// at the end: the other subsystem too?
+- (void)offerClassic {
+    NSAlert *a = [NSAlert new];
+    a.messageText = @"Would you like to set up additional Behistun subsystems?";
+    a.informativeText = @"Choose Yes to return to the subsystem chooser, or No to close Setup.";
+    [a addButtonWithTitle:@"Yes"]; [a addButtonWithTitle:@"No"];
+    [a beginSheetModalForWindow:self.win completionHandler:^(NSModalResponse r) {
+        [self.win close];
+        if (r == NSAlertFirstButtonReturn) [self showChooser];
+        else [self.chooser close];
+    }];
 }
 
 // ---- 1. welcome ----
@@ -537,7 +648,48 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
     [self.content addSubview:self.zone];
     if (self.discPath || self.slPath) [self takeSnowLeopard:self.discPath ?: self.slPath];
     else if (self.haveInstall) [self.zone reset:@"The Snow Leopard packages are now installed." detail:@"Please continue to confirm using it."];
-    else [self.zone reset:@"Drop the Snow Leopard installation disc here" detail:@"A .iso or .dmg disc image, the disc itself, or a Snow Leopard export"];
+    else {
+        [self.zone reset:@"Drop the Snow Leopard installation disc here" detail:@"A .iso or .dmg disc image, the disc itself, or a Snow Leopard export"];
+        NSProgressIndicator *sp = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(36, y - 130, 16, 16)];
+        sp.style = NSProgressIndicatorStyleSpinning; sp.controlSize = NSControlSizeSmall; [sp startAnimation:nil];
+        NSTextField *sl = rlLabel(@"Searching for Snow Leopard installation media…", 12, NSFontWeightRegular, [NSColor secondaryLabelColor]);
+        sl.frame = NSMakeRect(58, y - 131, 520, 18);
+        [self.content addSubview:sp]; [self.content addSubview:sl];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSString *hit = nil;
+            for (NSString *v in [fm contentsOfDirectoryAtPath:@"/Volumes" error:nil]) {
+                NSString *vp = [@"/Volumes" stringByAppendingPathComponent:v];
+                NSNumber *loc = nil; [[NSURL fileURLWithPath:vp] getResourceValue:&loc forKey:NSURLVolumeIsLocalKey error:nil];
+                if (loc && !loc.boolValue) continue;
+                RLSource k = RLClassify(vp);
+                if (k == RLSourceSLDisc || k == RLSourceSLExport) { hit = vp; break; }
+            }
+            if (!hit) {
+                NSArray *dirs = @[ [NSHomeDirectory() stringByAppendingPathComponent:@"Behistun Downloads"],
+                                   [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"],
+                                   [NSHomeDirectory() stringByAppendingPathComponent:@"Desktop"] ];
+                NSSet *exts = [NSSet setWithArray:@[ @"iso", @"dmg", @"cdr", @"gz", @"tgz" ]];
+                for (NSString *d in dirs) {
+                    NSMutableArray *names = [NSMutableArray array];      // "Snow" in the name: first
+                    for (NSString *f in [fm contentsOfDirectoryAtPath:d error:nil])
+                        if ([exts containsObject:f.pathExtension.lowercaseString]) [names insertObject:f atIndex:[f.lowercaseString containsString:@"snow"] ? 0 : names.count];
+                    for (NSString *f in names) {
+                        NSString *fp = [d stringByAppendingPathComponent:f];
+                        RLSource k = RLClassify(fp);
+                        // (the disc is 6 to 8 GB: smaller images are not opened. Any image can still be dropped or chosen)
+                        if (k == RLSourceSLDisc && ([fm attributesOfItemAtPath:fp.stringByResolvingSymlinksInPath error:nil].fileSize < 3000000000ULL || !rlImageIsSL(fp))) continue;
+                        if (k == RLSourceSLDisc || k == RLSourceSLExport) { hit = fp; break; }
+                    }
+                    if (hit) break;
+                }
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [sp stopAnimation:nil]; [sp removeFromSuperview]; [sl removeFromSuperview];
+                if (hit && me && me.step == RLStepSnowLeopard && !me.discPath && !me.slPath && !me.checking) { me.checked = hit; [me takeSnowLeopard:hit]; }
+            });
+        });
+    }
     y -= 128;
     NSTextField *h = rlLabel(@"Need a copy of it?", 13, NSFontWeightSemibold, nil);
     h.frame = NSMakeRect(36, y - 18, 548, 18);
@@ -568,6 +720,23 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
     RLSource k = RLClassify(p);
     NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:p error:nil];
     BOOL folder = a.fileType == NSFileTypeDirectory;
+    self.checking = nil;
+    if (k == RLSourceSLDisc && !folder && ![p isEqualToString:self.checked]) {      // an image: look inside, then come back here
+        self.checking = p; self.slPath = nil; self.discPath = nil; self.nextB.enabled = NO;
+        [self.zone reset:p.lastPathComponent detail:@"Checking this disc image…"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            BOOL ok = rlImageIsSL(p);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (![self.checking isEqualToString:p]) return;      // something else was chosen
+                self.checking = nil;
+                if (self.step != RLStepSnowLeopard) return;
+                if (ok) { self.checked = p; [self takeSnowLeopard:p]; return; }
+                self.nextB.enabled = self.haveInstall;
+                [self.zone showPath:p detail:@"No Mac OS X 10.6 Snow Leopard installation disc was found in this image." ok:NO];
+            });
+        });
+        return YES;
+    }
     if (k == RLSourceSLDisc) {
         self.discPath = p; self.slPath = nil;
         [self.zone showPath:p detail:[NSString stringWithFormat:@"Snow Leopard Installation Disc%@ - The Next Step Will Install The Updates For It.",
@@ -1062,12 +1231,14 @@ static const struct { const char *prefix; double at; } kPhases[] = {
 }
 @end
 
-BOOL RLSetupNeeded(void) {
+static BOOL rlHave(NSString *part) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *roots = RLTestRoot() ? @[ RLTestRoot() ] : @[ @"/Library/Behistun", [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Behistun"] ];
     for (NSString *r in roots) {
-        if ([fm isExecutableFileAtPath:[r stringByAppendingPathComponent:@"ppcx"]] &&
-            [fm fileExistsAtPath:[r stringByAppendingPathComponent:@"System/Library/Frameworks/Carbon.framework"]]) return NO;
+        if ([fm isExecutableFileAtPath:[r stringByAppendingPathComponent:@"ppcx"]] && [fm fileExistsAtPath:[r stringByAppendingPathComponent:part]]) return YES;
     }
-    return YES;
+    return NO;
 }
+BOOL RLHaveMacOSX(void) { return rlHave(@"System/Library/Frameworks/Carbon.framework"); }
+BOOL RLHaveClassic(void) { return rlHave(@"Classic/System/Library/CoreServices/SystemVersion.plist"); }
+BOOL RLSetupNeeded(void) { return !RLHaveMacOSX() && !RLHaveClassic(); }

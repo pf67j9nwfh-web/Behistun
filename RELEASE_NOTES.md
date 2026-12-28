@@ -1,6 +1,63 @@
 # Behistun Release Notes
 
-## Behistun 1.0
+## Behistun 1.1.0
+
+Major feature release adding **Behistun Subsystem for Classic**, bringing Mac OS 9 (68K and PowerPC) applications natively alongside modern macOS apps using Apple's Classic Environment from Mac OS X 10.4 Tiger — with no Snow Leopard installation required.
+
+### Highlights
+
+* **Behistun Subsystem for Classic (Mac OS 9)**:
+  * Runs 68K and PowerPC Classic Mac OS applications side by side with modern macOS windows via Apple's Tiger `TruBlueEnvironment` under `ppcx`, with per-app Dock icons, shared clipboard (including full UTF-8 accented character roundtrip), drag-and-drop, Mac OS 9 Real Finder drag outlines, audio, and printing to PDF (`/Users/Shared/Classic Paper` → Preview).
+  * **Flexible Tiger import**: Supports the Mac OS X 10.4 Tiger (PowerPC) retail DVD (with a direct Internet Archive link in Setup), the Tiger 4-CD set (Disc 1 + Disc 2 for non-English languages), an existing Tiger disk/partition, or the Tiger Export Kit from a PowerPC Mac.
+  * **Mac OS 9 sources**: Setup installs Mac OS 9 from an installer package or a *Mac OS 9 Install Disc.iso*, preselects your language, and links to the Internet Archive. Each installation gets a disk with a name of its own.
+  * **Disks mount by themselves** when Classic starts, or when you open an item on them from Behistun Launcher or with a launcher.
+  * **Open documents by dropping them** on a Mac OS 9 application's Dock icon, its launcher, or its row in Behistun Launcher.
+  * **Mission Control, Show Desktop & multi-Space stability**: Classic windows participate in Mission Control, stay stable during Show Desktop, and no longer ping-pong across Spaces when windows are open on multiple desktops.
+  * **Graphics & displays**: Per-session color depth switching (256 colors, Thousands, Millions), 3D graphics (QuickDraw 3D / RAVE / OpenGL via Metal or host OpenGL), multi-display mode switching (up to 16 displays), and MacBook notch-safe menu bar positioning.
+  * **Network kill switch**: **File › Disable Network Access** in Behistun Subsystem for Classic (`CLASSIC_NO_NET=1`) completely isolates Mac OS 9 from all network traffic.
+* **Behistun Launcher improvements**:
+  * **Classic Mac OS app detection & icons**: Automatically discovers 68K and PowerPC Mac OS 9 applications (including in `Applications (Mac OS 9)`) and renders their original Mac OS 9 resource-fork icons. **Make Launcher** gives them a double-clickable launcher; **Patch** is for Mac OS X and Carbon applications only.
+  * **Dual-mode Carbon apps**: Control-click or open **App Settings…** to run Carbon apps in Classic (**Open in Classic** / **Always Open in Classic**).
+  * **Unified subsystem setup**: Both subsystem installers now ask *"Would you like to set up additional Behistun subsystems?"* on completion, and the subsystem chooser shows `(Already Set Up)` for installed subsystems while still allowing re-runs.
+  * **9 (Classic) toolbar button** and **View Latest Release on GitHub…** menu item.
+* **Documentation**: Updated `README.md`, `docs/CLASSIC.md`, `docs/COMPATIBILITY.md`, `docs/ARCHITECTURE.md`, `docs/ENVIRONMENT.md`, and `docs/TROUBLESHOOTING.md`.
+
+---
+
+## Behistun 1.0.4 (2026-12-25)
+
+* Fixed an issue where application windows could remain in a frozen state after being minimized to and unminimized from the Dock (follow-up to [#3](https://github.com/pf67j9nwfh-web/Behistun/issues/3)).
+
+---
+
+## Behistun 1.0.3 (2026-12-24)
+
+* Additional fixes for [#1](https://github.com/pf67j9nwfh-web/Behistun/issues/1): improved rendering, keyboard input switching, and **Convert to Paths** for Middle Eastern / right-to-left languages (such as Hebrew and Arabic) in legacy pre-Unicode Carbon applications (including Macromedia FreeHand MX).
+
+---
+
+## Behistun 1.0.2 (2026-12-23)
+
+* Fixed games redrawing at 2x resolution on Retina displays instead of the selected resolution (e.g., selecting 1920×1080 on a Retina display previously rendered at 3840×2160).
+* Fixed gamma color profile corruption on the Apple LED Cinema Display (and mixed Retina / non-Retina multi-display setups) when PowerPC applications change display modes or enter full screen.
+* Fixed graphics flickering in iWork '09 applications (Pages, Numbers).
+* Additional fixes for [#1](https://github.com/pf67j9nwfh-web/Behistun/issues/1) (Middle Eastern language support in legacy Carbon applications).
+* Added support for dragging files onto an application's Dock icon to open them in that app (and setting default app handlers in Finder).
+* Fixed Installer VISE wizards (such as AppleWorks 6 and Macromedia FreeHand MX) hanging on full-disk scans on modern drives.
+* Fixed missing window resize outline indicator in AppleWorks 6.
+
+---
+
+## Behistun 1.0.1 (2026-12-23)
+
+* Resolved GitHub issues [#1](https://github.com/pf67j9nwfh-web/Behistun/issues/1) (Middle Eastern / non-Latin script support in FreeHand MX), [#3](https://github.com/pf67j9nwfh-web/Behistun/issues/3) (apps breaking when minimizing), [#4](https://github.com/pf67j9nwfh-web/Behistun/issues/4) (Colin McRae Rally Mac fullscreen, graphics, and audio crackling), [#5](https://github.com/pf67j9nwfh-web/Behistun/issues/5) (patched apps failing to open), and [#6](https://github.com/pf67j9nwfh-web/Behistun/issues/6) (Retina mode blowing up menu bar drawers).
+* Full **iDVD** functionality, including audio encoding and optical DVD burning.
+* Expanded and tested international keyboard input and script support across Carbon, Cocoa, Java, and X11 apps: Hebrew, Arabic, Japanese, Chinese (Simplified & Traditional), Korean, Russian, Ukrainian, Georgian, Armenian, French, German, Spanish, Portuguese, and regional dialects such as English (UK).
+* Disc images mounted through Behistun Launcher now automatically open in a Finder window.
+
+---
+
+## Behistun 1.0 (2026-12-19)
 
 Initial public release of Behistun — a native Apple Silicon (`arm64`) PowerPC translator (`ppcx`) and macOS integration layer for running 32-bit PowerPC Mac OS X applications using Mac OS X 10.6 Snow Leopard system libraries.
 
@@ -21,6 +78,6 @@ Initial public release of Behistun — a native Apple Silicon (`arm64`) PowerPC 
 
 ### Notes
 
-* No Apple software is included with Behistun; you supply your own Mac OS X 10.6 Snow Leopard install disc image (or export from a Snow Leopard Mac).
+* No Apple software is included with Behistun; you supply your own Mac OS X 10.6 Snow Leopard (or 10.4 Tiger + Mac OS 9 for Classic) install media or exports.
 * Built for Apple Silicon Macs running macOS 27 Golden Gate (macOS 11–26 may work but are untested; Intel Macs are unsupported).
 * To uninstall, choose **File › Uninstall Behistun** in Behistun Launcher or run `sudo /Library/Behistun/uninstall.sh --system`.

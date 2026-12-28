@@ -672,7 +672,7 @@ static int vrate_on(void) {
 }
 static int vrate_ok(double r) { return r == 44100 || r == 48000; }
 static int prop_israte(u32 p) { return p == 'nsrt' || p == 'asrt'; }
-static int prop_is_float64(u32 p) { return p == 'nsrt' || p == 'nsr#' || p == 'fsz#' || p == 'srat' || p == 'asrt' || p == 'vfsz'; }
+static int prop_is_float64(u32 p) { return p == 'nsrt' || p == 'nsr#' || p == 'fsz#' || p == 'bsz#' || p == 'srat' || p == 'asrt' || p == 'vfsz'; }
 static int prop_cfstr(u32 p) { return p == 'lnam' || p == 'lmak' || p == 'uid ' || p == 'muid' || p == 'modl' || p == 'lcnm' || p == 'lmkr' || p == 'lsnm'; }
 static void swap_out(u32 prop, u32 g, const u8 *nat, u32 size) {   /* host data into the guest's buffer */
     u32 i;

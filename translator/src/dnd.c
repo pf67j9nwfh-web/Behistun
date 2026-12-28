@@ -25,6 +25,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 
+extern int g_notch_top;
 static int dndlog(void) { static int v = -1; if (v < 0) v = getenv("PPCX_DNDLOG") ? 1 : 0; return v; }
 #define DL(...) do { if (dndlog()) fprintf(stderr, __VA_ARGS__); } while (0)
 int dnd_on(void) { return !getenv("PPCX_NO_DND"); }
@@ -32,6 +33,7 @@ int dnd_guest_on(void) { return dnd_on() && !getenv("PPCX_NO_DNDGUEST"); }
 int cgs_win_list(u32 *out, int max);                /* cgs_win.h: our windows (not the menu bar) */
 void cgs_ev_wake(void);
 u32 cgs_native_cid(void);
+unsigned char *pict_make(const unsigned char *data, u32 len, u32 *outlen);   /* clip.c */
 void aen_open_paths(const char *paths);             /* aen.c: odoc for each path (newline-separated) */
 
 /* ---- the host side ---- */
@@ -144,6 +146,7 @@ static int hd_recv(u32 wid, void *refcon, void *drag) {
     ev = CGEventCreate(0);                          /* the pointer: the drop location */
     pt = ev ? CGEventGetLocation(ev) : CGPointZero;
     if (ev) CFRelease(ev);
+    if (g_blue) pt.y -= g_notch_top;                /* Classic's screen starts below the camera housing (appkit.c) */
     if (g_hd.getact) g_hd.getact(drag, &act);
     hd_num(d, CFSTR("wid"), wid); hd_num(d, CFSTR("x"), pt.x); hd_num(d, CFSTR("y"), pt.y); hd_num(d, CFSTR("actions"), act);
     if (it) { CFDictionarySetValue(d, CFSTR("items"), it); CFRelease(it); }
@@ -327,6 +330,11 @@ static int dnd_give(cpu_t *c, CFDictionaryRef d) {
             release_guest_cf(c, fl); release_guest_cf(c, dd);
         }
         free(ks);
+        if (g_blue && !CFDictionaryContainsKey(it, CFSTR("com.apple.pict"))) {   /* a picture for Mac OS 9 (clip.c) */
+            static const char *pic[] = { "public.png", "public.tiff", "public.jpeg", "com.adobe.pdf" }; int t; u32 l = 0, fl, dd; unsigned char *q = 0;
+            for (t = 0; t < 4 && !q; t++) { CFStringRef k2 = CFStringCreateWithCString(0, pic[t], kCFStringEncodingUTF8); CFDataRef v = CFDictionaryGetValue(it, k2); if (v) q = pict_make(CFDataGetBytePtr(v), (u32)CFDataGetLength(v), &l); CFRelease(k2); }
+            if (q) { fl = guest_cf_string(c, "com.apple.pict"); dd = guest_cf_data(c, q, l, 0); if (fl && dd) guest_call5(c, fpbput, 5, pb, (u32)i + 1, fl, dd, 0); release_guest_cf(c, fl); release_guest_cf(c, dd); free(q); }
+        }
     }
     /* files also as NSFilenamesPboardType (a property list of paths), as 10.6's Finder put them on its drags
        (Keynote's slide refused a drop with only public.file-url); its UTI is the guest's dynamic one */
@@ -364,7 +372,8 @@ static int dnd_give(cpu_t *c, CFDictionaryRef d) {
     release_guest_cf(c, pb);
     return taken;
 }
-/* from the guest's event pull (main thread) */
+/* from the guest's event pull (main thread); in Classic from a timer: Classic pulls events with its event queue locked, and what takes
+   the drop runs a loop that needs the queue */
 void dnd_dispatch(cpu_t *c) {
     if (!g_drop_count) return;
     for (;;) {
@@ -378,7 +387,7 @@ void dnd_dispatch(cpu_t *c) {
         if (dnd_guest_on()) taken = dnd_give(c, d);
         for (k = 0; k < 8; k++) c->gpr[3 + k] = sv[k];
         ps = CFDictionaryGetValue(d, CFSTR("paths"));
-        if (!taken && ps && CFGetTypeID(ps) == CFStringGetTypeID()) {
+        if (!taken && ps && !g_blue /* (a Mac OS 9 window that refuses a file just refuses it) */ && CFGetTypeID(ps) == CFStringGetTypeID()) {
             CFIndex l = CFStringGetMaximumSizeForEncoding(CFStringGetLength(ps), kCFStringEncodingUTF8) + 1;
             char *b = malloc((size_t)l);
             if (b && CFStringGetCString(ps, b, l, kCFStringEncodingUTF8)) { DL("[dnd] files to the app as odoc: %s\n", b); aen_open_paths(b); }
@@ -451,7 +460,51 @@ static int ho_load(void) {
     if (g_ho.pbcreate && g_ho.pbclear && g_ho.pbput && g_ho.create && g_ho.start && g_ho.dispose) st = 1;
     return st > 0;
 }
+/* CoreDrag's event reader. AppKit's own takes the events from NSApp's queue, where ours never come (the event pump has them), and
+   only on the main thread: a drag from Classic, which starts on another, never saw the button go up. The first one set stays, so
+   this one is set as ppcx loads, before AppKit is. */
+static int ho_event(void *drag, uint64_t mask, uint64_t opts, int one, CGEventRef *out, void *refcon) {
+    CGEventRef e = CGEventCreate(0); CGPoint p = e ? CGEventGetLocation(e) : CGPointZero; int down = left_down();
+    struct timespec ts = { 0, 10 * 1000 * 1000 };
+    (void)drag; (void)mask; (void)opts; (void)one; (void)refcon;
+    if (e) CFRelease(e);
+    nanosleep(&ts, 0);
+    e = CGEventCreateMouseEvent(0, down ? kCGEventLeftMouseDragged : kCGEventLeftMouseUp, p, kCGMouseButtonLeft);
+    if (e) { CGEventSetIntegerValueField(e, 108, down); CGEventSetFlags(e, CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)); }   /* 108: the buttons, as CoreDrag looks at them */
+    *out = e;
+    return 0;
+}
+__attribute__((constructor)) static void ho_events_init(void) {
+    int (*set)(void *, void *);
+    *(void **)&set = dlsym(RTLD_DEFAULT, "CoreDragSetCGEventProcs");
+    if (set) set((void *)ho_event, 0);
+}
 static int dndout_on(void) { return !getenv("PPCX_NO_DNDOUT"); }
+/* 10.6 offers a Mac OS 9 picture in eleven formats, made as they are asked for (0.6 s before the drag went on) and with wrong colors: only the PNG is
+   Classic's own (tbeshim.c: cl_pict_png) */
+static int out_needless(const char *t) {
+    static const char *const no[] = { "public.tiff", "public.jpeg", "public.jpeg-2000", "com.adobe.photoshop-image", "com.compuserve.gif", "com.microsoft.bmp", "com.truevision.tga-image", "com.sgi.sgi-image", "com.ilm.openexr-image", 0 };
+    int i; for (i = 0; no[i]; i++) if (!strcmp(t, no[i])) return 1;
+    return 0;
+}
+/* A Mac OS 9 picture as a file too: this Mac's Finder keeps picture clippings of any format but opens them empty ("Clipping contents: none"),
+   and puts a file where it is dropped. TMPDIR is emptied by macOS */
+static int out_picfile(void *hpb, u32 item, CFDataRef png) {
+    char d[1024], f[1100]; size_t n = confstr(_CS_DARWIN_USER_TEMP_DIR, d, sizeof d - 32); FILE *o; int ok = 0; CFURLRef u; CFDataRef ud; time_t now; struct tm tm; char t[40];
+    if (!n || n > sizeof d - 32) return 0;
+    strcat(d, "ppcx-drag.XXXXXX");
+    if (!mkdtemp(d)) return 0;
+    now = time(0); localtime_r(&now, &tm);        /* the time in its name, as screenshots have: with one name for all, the Finder asks about replacing */
+    strftime(t, sizeof t, "%Y-%m-%d at %H.%M.%S", &tm);
+    snprintf(f, sizeof f, "%s/Picture clipping %s.png", d, t);
+    if ((o = fopen(f, "wb"))) { size_t len = (size_t)CFDataGetLength(png); ok = fwrite(CFDataGetBytePtr(png), 1, len, o) == len; ok = !fclose(o) && ok; }
+    u = ok ? CFURLCreateFromFileSystemRepresentation(0, (const UInt8 *)f, (CFIndex)strlen(f), false) : 0;
+    ud = u ? CFURLCreateData(0, u, kCFStringEncodingUTF8, true) : 0;
+    ok = ud && !g_ho.pbput(hpb, item, CFSTR("public.file-url"), ud, 0);
+    if (ud) CFRelease(ud);
+    if (u) CFRelease(u);
+    return ok;
+}
 /* the guest drag's items onto a new host pasteboard; the number of flavors put */
 static int out_copy(cpu_t *c, u32 drag, void *hpb) {
     static u32 fgetpb, fsync, fcount, fident, fflav, fdata, facount, faget, fdlen, fdptr, fsget;
@@ -466,10 +519,13 @@ static int out_copy(cpu_t *c, u32 drag, void *hpb) {
     if (!fgetpb || !fcount || !fident || !fflav || !fdata || !facount || !faget || !fdlen || !fdptr || !fsget) goto done;
     if (guest_call5(c, fgetpb, 2, drag, out, 0, 0, 0) || !(pb = ld32(out))) goto done;
     if (fsync) guest_call5(c, fsync, 1, pb, 0, 0, 0, 0);
+    if (guest_tiger()) {   /* 10.4 asks for promised data through this thread's own port, which waits here: kept beforehand */
+        static u32 fres; u32 e = guest_sym_cached("HIServices", "_PasteboardResolvePromises", &fres) ? guest_call5(c, fres, 1, pb, 0, 0, 0, 0) : 0; if (e) DL("[dnd] out: promises: %d\n", (int)e);
+    }
     if (guest_call5(c, fcount, 2, pb, out, 0, 0, 0)) goto done;
-    n = ld32(out);
+    n = ld32(out); DL("[dnd] out: %u items\n", n);
     for (i = 1; i <= n && i <= 32; i++) {
-        u32 id, fl, nf, k; int has_u8 = 0; CFDataRef roman = 0;
+        u32 id, fl, nf, k; int has_u8 = 0, has_f = 0; CFDataRef roman = 0, png = 0;
         if (guest_call5(c, fident, 3, pb, i, out, 0, 0)) continue;
         id = ld32(out);
         if (guest_call5(c, fflav, 3, pb, id, out, 0, 0) || !(fl = ld32(out))) continue;
@@ -479,7 +535,8 @@ static int out_copy(cpu_t *c, u32 drag, void *hpb) {
             if (!t || !guest_call5(c, fsget, 4, t, buf, 256, 0x08000100u, 0)) continue;
             memcpy(name, GPTR(buf), 256); name[255] = 0;
             if (!strncmp(name, "dyn.", 4) || !strncmp(name, "com.apple.pasteboard.", 21)) continue;
-            if (guest_call5(c, fdata, 4, pb, id, t, out, 0) || !(dd = ld32(out))) continue;
+            if (g_blue && out_needless(name)) continue;
+            {   u32 e = guest_call5(c, fdata, 4, pb, id, t, out, 0); if (e || !(dd = ld32(out))) { DL("[dnd] out: item %u %s: no data (%d)\n", i, name, (int)e); continue; } }
             len = guest_call5(c, fdlen, 1, dd, 0, 0, 0, 0);
             if (len <= (64u << 20) && total + len <= (64u << 20)) {
                 u32 p = guest_call5(c, fdptr, 1, dd, 0, 0, 0, 0);
@@ -492,6 +549,8 @@ static int out_copy(cpu_t *c, u32 drag, void *hpb) {
                     hs = CFStringCreateWithCString(0, name, kCFStringEncodingUTF8);
                     if (hd && hs && !g_ho.pbput(hpb, i, hs, hd, 0)) { put++; total += len; DL("[dnd] out: item %u %s (%u bytes)\n", i, name, len); }
                     if (!strcmp(name, "public.utf8-plain-text")) has_u8 = 1;
+                    if (!strcmp(name, "public.file-url")) has_f = 1;
+                    if (!strcmp(name, "public.png") && hd && !png) png = CFRetain(hd);
                     if (!strcmp(name, "com.apple.traditional-mac-plain-text") && hd && !roman) roman = CFRetain(hd);
                     if (hs) CFRelease(hs);
                     if (hd) CFRelease(hd);
@@ -500,13 +559,18 @@ static int out_copy(cpu_t *c, u32 drag, void *hpb) {
             release_guest_cf(c, dd);
         }
         if (roman && !has_u8) {                       /* Mac Roman as UTF-8 too: the type today's apps read */
-            CFStringRef s = CFStringCreateWithBytes(0, CFDataGetBytePtr(roman), CFDataGetLength(roman), kCFStringEncodingMacRoman, false);
+            CFStringRef r = CFStringCreateWithBytes(0, CFDataGetBytePtr(roman), CFDataGetLength(roman), kCFStringEncodingMacRoman, false);
+            CFMutableStringRef s = r ? CFStringCreateMutableCopy(0, 0, r) : 0;
+            if (r) CFRelease(r);
+            if (s) CFStringFindAndReplace(s, CFSTR("\r"), CFSTR("\n"), CFRangeMake(0, CFStringGetLength(s)), 0);
             CFDataRef u = s ? CFStringCreateExternalRepresentation(0, s, kCFStringEncodingUTF8, 0) : 0;
             if (u && !g_ho.pbput(hpb, i, CFSTR("public.utf8-plain-text"), u, 0)) put++;
             if (u) CFRelease(u);
             if (s) CFRelease(s);
         }
         if (roman) CFRelease(roman);
+        if (png && !has_f && g_blue) put += out_picfile(hpb, i, png);
+        if (png) CFRelease(png);
         release_guest_cf(c, fl);
     }
 done:
@@ -515,15 +579,15 @@ done:
 }
 /* the drag carried on by this Mac's CoreDrag from point p: 1 if something took it */
 static int drag_out(cpu_t *c, u32 drag, CGPoint p) {
-    void *hpb = 0, *hd = 0; int e, taken = 0; u32 act = 0;
+    void *hpb = 0, *hd = 0; int e, taken = 0; u32 act = 0; double t0 = CFAbsoluteTimeGetCurrent();
     if (!ho_load()) { DL("[dnd] out: host CoreDrag not found\n"); return 0; }
     if (g_ho.pbcreate(0 /* a unique name */, &hpb) || !hpb) return 0;
     g_ho.pbclear(hpb);
     if (!out_copy(c, drag, hpb)) { DL("[dnd] out: nothing on the drag's pasteboard\n"); CFRelease(hpb); return 0; }
     if (g_ho.create(hpb, &hd) || !hd) { DL("[dnd] out: no host drag\n"); CFRelease(hpb); return 0; }
-    if (g_ho.setact) g_ho.setact(hd, 1 | 16 | 2);  /* copy, move, link */
+    if (g_ho.setact) g_ho.setact(hd, 1 | 16 | 2 | 4);  /* copy, move, link, generic (what the Finder answers for a clipping) */
     if (g_ho.origin) g_ho.origin(hd, p);
-    DL("[dnd] out: host drag at %.0f,%.0f\n", p.x, p.y);
+    DL("[dnd] out: host drag at %.0f,%.0f, copied in %.0f ms, button %s\n", p.x, p.y, (CFAbsoluteTimeGetCurrent() - t0) * 1000, left_down() ? "down" : "up");
     e = g_ho.start(hd, p, 0, 0);
     if (g_ho.getdrop) g_ho.getdrop(hd, &act);
     taken = !e && act;
@@ -532,20 +596,23 @@ static int drag_out(cpu_t *c, u32 drag, CGPoint p) {
     CFRelease(hpb);
     return taken;
 }
+volatile int g_drag_runs;                          /* (cgs_win.h: ev_thread) */
 void dnd_fix_startdragging(cpu_t *c) {             /* CoreDragStartDragging(drag, CGPoint (r4, r5), ...) */
     u32 drag = c->gpr[3], sv[8], src, cur = 0;
     int k, taken = 0, left = 0, outside = 0;
     CGEventRef e; CGPoint p;
+    if (!drag && g_blue && c->gpr[4]) { void clip_guard(cpu_t *, int); clip_guard(c, (int)c->gpr[4]); hook_skip(0); return; }     /* tbeshim's calls about the clipboard */
+    if (!drag && g_blue) { dnd_dispatch(c); hook_skip(0); return; }   /* tbeshim's timer: Classic's place for the drops that came in */
     if (!drag) return;
     for (k = 0; k < 8; k++) sv[k] = c->gpr[3 + k];
     e = CGEventCreate(0); p = e ? CGEventGetLocation(e) : CGPointZero; if (e) CFRelease(e);
     src = cgs_window_at((float)p.x, (float)p.y);
-    g_cd_drag = drag;
+    g_cd_drag = drag; g_drag_runs = 1;
     DL("[dnd] local drag %08x from window %u\n", drag, src);
     for (;;) {
         int down = left_down(); u32 wid;
         e = CGEventCreate(0); p = e ? CGEventGetLocation(e) : p; if (e) CFRelease(e);
-        g_cd_x = float_bits((float)p.x); g_cd_y = float_bits((float)p.y);
+        g_cd_x = float_bits((float)p.x); g_cd_y = float_bits((float)(p.y - (g_blue ? g_notch_top : 0)));
         wid = cgs_window_at((float)p.x, (float)p.y);
         if (wid != src) left = 1;
         g_cd_attrs = 2 /* inside the sender application */ | (wid == src && src ? 4 /* inside the sender window */ : 0) | (left ? 1 /* has left the sender window */ : 0);
@@ -574,7 +641,7 @@ void dnd_fix_startdragging(cpu_t *c) {             /* CoreDragStartDragging(drag
         }
         track_msg(c, cur, drag, 4); track_msg(c, cur, drag, 5); track_msg(c, cur, drag, 6);
     }
-    g_cd_drag = 0;
+    g_cd_drag = 0; g_drag_runs = 0;
     for (k = 0; k < 8; k++) c->gpr[3 + k] = sv[k];
     hook_skip(taken ? 0 : (u32)-128);              /* userCanceledErr: nothing took it */
 }

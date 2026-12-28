@@ -127,13 +127,18 @@ fi
 # A path that is not there (an app moved or deleted since its Launcher wrapper was made): say so, with an
 # alert when there is no terminal, rather than ppcx's "cannot open" alone. (A bare name is left to ppcx.)
 case "$1" in
-  */*) if [ ! -e "$1" ]; then
+  */*) if [ ! -e "$1" ]; then   # (on a Mac OS 9 disk that isn't mounted, perhaps)
+    t=$1; [ -L "$t" ] && t=$(readlink "$t")
+    case "$t" in /Volumes/*) sh "$ROOT/native/Behistun Subsystem for Classic.app/Contents/Resources/classic-setup" mount "$t" >/dev/null 2>&1 ;; esac
+  fi
+  if [ ! -e "$1" ]; then
     echo "behistun: $1: no such file or application" >&2
     oah_alert "$(basename "${1%/}" .app) cannot be found" "Nothing is at $1 any more. If the application was moved or renamed, open it from its new place (and make its launcher again in Behistun Launcher)."
     exit 66
   fi;;
 esac
 # A .app bundle may be given instead of its executable.
+B=
 if [ -d "$1" ]; then
   B="${1%/}"; X=""
   # a bundle this account may not read (one with owner-only permissions in another user's home, run
@@ -170,6 +175,65 @@ if [ -d "$1" ]; then
     bad=$(/usr/bin/plutil -convert xml1 -o - "$pl" 2>/dev/null | awk '/<key>(CFBundleVersion|CFBundleShortVersionString|CFBundleIdentifier|CFBundleName|CFBundleExecutable|CFBundleDisplayName)<\/key>/{k=1;next} k{if($0 !~ /<string>/)print;k=0}')
     if [ -z "$bad" ]; then export CFProcessPath="$1"; else echo "[behistun] Info.plist has non-string standard keys; CFProcessPath not set" >&2; fi
   fi
+fi
+# CFM/PEF executables (Joy!peff) run under LaunchCFMApp, as Snow Leopard did. The fragment need not
+# start the data fork: its 'cfrg' resource can give an offset (VISE installers - Logic Platinum
+# 5.4's - keep an archive after a fragment at 0x30), so also take a file that is not Mach-O and has
+# a PEF container in its first 64 KB.
+oah_is_cfm() {
+  local m
+  [ "$(head -c 8 "$1" 2>/dev/null)" = "Joy!peff" ] && return 0
+  m=$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d " \n")
+  case "$m" in feedface|cefaedfe|cafebabe|feedfacf|cffaedfe|"") return 1;; esac
+  head -c 65536 "$1" 2>/dev/null | LC_ALL=C grep -q "Joy!peff"
+}
+# Behistun Subsystem for Classic opens it, with the documents (and says so when Classic is not set up yet); a launcher
+# (mkwrapper.sh) goes along for the settings it has for the program
+oah_to_classic() {
+  local app="$1" IFS="
+"; shift
+  oah_take_docs "$@" || true
+  set -f; set -- "${BEHISTUN_LAUNCHER:-$app}" $OAH_OPEN_DOCS; set +f
+  # open hands its environment on, and Classic has its own libraries (Tiger's): with XYLD_LIBRARY_PATH it ended while starting
+  # the launcher's own Dock icon goes: Launch Services takes Classic for its child, and it stayed next to the program's own until Classic stopped
+  local bare=(); [ -n "$BEHISTUN_LAUNCHER" ] && [ -x "$ROOT/rlaunch" ] && bare=("$ROOT/rlaunch" --no-dock-icon)
+  exec env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin ${TMPDIR:+TMPDIR="$TMPDIR"} "${bare[@]}" /usr/bin/open -a "$CLASSIC" "$@"
+}
+oah_type_appl() { [ "$(xattr -px com.apple.FinderInfo "$1" 2>/dev/null | head -1 | cut -c1-11)" = "41 50 50 4C" ]; }   # Mac OS 9 goes by it
+# What Mac OS 9 would run of a program that is also one for Mac OS X: a Carbon CFM application itself, or the one a
+# bundle has for Mac OS 9 (Contents/MacOSClassic, else its CFM executable). Mac OS X runs those unless
+# OAH_USE_CLASSIC=1 (Application Settings, "Always Open in Classic" in the Launcher), or it is not installed.
+oah_classic_part() {
+  local f
+  if [ -n "$B" ]; then
+    for f in "$B/Contents/MacOSClassic/"*; do   # (a small one only says that the program needs Mac OS X: Adobe CS2)
+      [ -f "$f" ] && [ "$(stat -f %z "$f")" -gt 65536 ] && oah_is_cfm "$f" && oah_type_appl "$f" && return 0; done
+  fi
+  [ -f "$1" ] && oah_is_cfm "$1" && oah_type_appl "$1"
+}
+CLASSIC="$ROOT/native/Behistun Subsystem for Classic.app"
+HAVE_X=; [ -d "$F/Carbon.framework" ] && HAVE_X=1
+if [ -f "$1" ] && [ -z "$OAH_ALLOW_CLASSIC" ]; then
+  # for Mac OS 9 only: a program without PowerPC code (68K: only its Finder type tells), or one that links
+  # InterfaceLib instead of CarbonLib. Mac OS X ran those only inside the Classic environment. OAH_ALLOW_CLASSIC=1 starts it here anyway.
+  only=
+  if oah_is_cfm "$1"; then
+    head -c 8388608 "$1" 2>/dev/null | LC_ALL=C grep -q InterfaceLib && ! head -c 8388608 "$1" 2>/dev/null | LC_ALL=C grep -q CarbonLib && only=1
+  elif oah_type_appl "$1"; then
+    case "$(head -c 4 "$1" | od -An -tx1 | tr -d " \n")" in feedface|cefaedfe|cafebabe|feedfacf|cffaedfe) ;; *) only=1;; esac
+  fi
+  if [ -n "$only" ] || { { [ "$OAH_USE_CLASSIC" = 1 ] || [ -z "$HAVE_X" ]; } && oah_classic_part "$1"; }; then
+    [ -d "$CLASSIC" ] && oah_to_classic "${B:-$1}" "${@:2}"
+    echo "behistun: $(basename "$1") is a Mac OS 9 application: it needs Behistun Subsystem for Classic, which is not installed." >&2
+    oah_alert "$(basename "$1") needs Behistun Subsystem for Classic" "It is a Mac OS 9 application, and Behistun Subsystem for Classic is not installed on this Mac. Please reinstall Behistun to get it."
+    exit 86
+  fi
+fi
+if [ -z "$HAVE_X" ]; then
+  n=$(basename "${B:-$1}" .app)
+  echo "behistun: $n is a Mac OS X application: it needs Behistun Subsystem for 32-bit Mac OS X PowerPC, which is not installed (Behistun Launcher, File > Behistun Setup)." >&2
+  oah_alert "$n needs Behistun Subsystem for 32-bit Mac OS X PowerPC" "It is a Mac OS X application for PowerPC Macs, and that subsystem is not installed on this Mac. To install it, open Behistun Launcher and choose Behistun Setup from the File menu."
+  exit 78
 fi
 # DYLD_* settings from the caller are meant for the PowerPC program (on Snow Leopard the same
 # process ran it; Wireshark's launcher script sets DYLD_LIBRARY_PATH to its bundled libraries):
@@ -267,29 +331,7 @@ case "$(basename "$OAH_GUEST_EXE")" in
   # connect() it gives up. OAH_NET_DENY=none (App Settings) lets it try.
   iWeb) export OAH_NET_DENY="${OAH_NET_DENY:-17.253.0.0/16}";;
 esac
-# CFM/PEF executables (Joy!peff) run under LaunchCFMApp, as Snow Leopard did. The fragment need not
-# start the data fork: its 'cfrg' resource can give an offset (VISE installers - Logic Platinum
-# 5.4's - keep an archive after a fragment at 0x30), so also take a file that is not Mach-O and has
-# a PEF container in its first 64 KB.
-oah_is_cfm() {
-  local m
-  [ "$(head -c 8 "$1" 2>/dev/null)" = "Joy!peff" ] && return 0
-  m=$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d " \n")
-  case "$m" in feedface|cefaedfe|cafebabe|feedfacf|cffaedfe|"") return 1;; esac
-  head -c 65536 "$1" 2>/dev/null | LC_ALL=C grep -q "Joy!peff"
-}
 if oah_is_cfm "$1"; then
-  # A Mac OS 9 ("Classic") application links InterfaceLib instead of CarbonLib. Mac OS X ran
-  # those only inside the Classic environment, which Intel Macs never had: say so instead of
-  # starting it and crashing on its first unresolved Toolbox import. OAH_ALLOW_CLASSIC=1 tries anyway.
-  if [ -z "$OAH_ALLOW_CLASSIC" ] && head -c 8388608 "$1" 2>/dev/null | LC_ALL=C grep -q InterfaceLib &&
-     ! head -c 8388608 "$1" 2>/dev/null | LC_ALL=C grep -q CarbonLib; then
-    echo "behistun: $(basename "$1") is a Classic Mac OS 9 application (it links InterfaceLib, not CarbonLib)." >&2
-    echo "behistun: Mac OS X ran those only in the Classic environment, which Intel Macs never had." >&2
-    echo "behistun: Use a PowerPC Mac OS 9 emulator (SheepShaver, QEMU) for it." >&2
-    oah_alert "$(basename "$1") is a Classic application" "It is a Mac OS 9 application. Mac OS X ran those only in the Classic environment, which Intel Macs never had. Use a PowerPC Mac OS 9 emulator (SheepShaver, QEMU) for it."
-    exit 86
-  fi
   # CFBundleGetMainBundle must find the app, not the translator.
   export CFProcessPath="$1"
   # a bare CFM application (Word 2004) given documents: as for a bundle above

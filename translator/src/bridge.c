@@ -442,9 +442,18 @@ static void *launch_services_sym(const char *n) {
 }
 static void get_psn(u32 ga, u32 psn[2]) { psn[0] = ga ? ld32(ga) : 0; psn[1] = ga ? ld32(ga + 4) : 0; }
 static void put_psn(u32 ga, const u32 psn[2]) { if (ga) { st32(ga, psn[0]); st32(ga + 4, psn[1]); } }
+/* 10.4 names the preferences of one computer (ByHost) after its network address; since 10.5 it is the hardware UUID. Give it that: the same
+   files as this Mac's own programs */
+static void br_CFCopyEthernetAddrString(cpu_t *c) {
+    uuid_t u; uuid_string_t s; struct timespec t = { 0, 0 };
+    R(3) = 0; if (gethostuuid(u, &t)) return;
+    uuid_unparse_upper(u, s); R(3) = guest_cf_str(c, s);
+}
 static void br_GetCurrentProcess(cpu_t *c) { int (*f)(u32 *) = process_manager_sym("GetCurrentProcess"); u32 p[2] = { 0, 0 }; int e = f ? f(p) : -50; if (!e) put_psn(R(3), p); R(3) = (u32)e; }
 static void br_GetNextProcess(cpu_t *c) { int (*f)(u32 *) = process_manager_sym("GetNextProcess"); u32 p[2]; int e; get_psn(R(3), p); e = f ? f(p) : -50; put_psn(R(3), p); R(3) = (u32)e; }
-static void br_SetFrontProcess(cpu_t *c) { int (*f)(const u32 *) = process_manager_sym("SetFrontProcess"); u32 p[2]; get_psn(R(3), p); R(3) = f ? (u32)f(p) : (u32)-50; }
+static void br_SetFrontProcess(cpu_t *c) { int (*f)(const u32 *) = process_manager_sym("SetFrontProcess"); u32 p[2], me[2] = { 0, 0 }; int (*g)(u32 *) = process_manager_sym("GetCurrentProcess"), cgs_blue_front(void); get_psn(R(3), p);
+    if (g_blue && g && !g(me) && ((!p[0] && p[1] == 2) || (p[0] == me[0] && p[1] == me[1])) && !cgs_blue_front()) { R(3) = 0; return; }
+    R(3) = f ? (u32)f(p) : (u32)-50; }
 static void br_IsProcessVisible(cpu_t *c) { unsigned char (*f)(const u32 *) = process_manager_sym("IsProcessVisible"); u32 p[2]; get_psn(R(3), p); R(3) = f ? f(p) : 1; }
 static void br_GetProcessPID(cpu_t *c) { int (*f)(const u32 *, pid_t *) = process_manager_sym("GetProcessPID"); u32 p[2]; pid_t pid = 0; int e; get_psn(R(3), p); e = f ? f(p, &pid) : -50; if (!e) put32(R(4), (u32)pid); R(3) = (u32)e; }
 static void br_GetProcessForPID(cpu_t *c) { int (*f)(pid_t, u32 *) = process_manager_sym("GetProcessForPID"); u32 p[2] = { 0, 0 }; int e = f ? f((pid_t)R(3), p) : -50; if (!e) put_psn(R(4), p); R(3) = (u32)e; }
@@ -626,6 +635,12 @@ static u32 asn_guest(cpu_t *c, u32 hi, u32 lo) {   /* a guest LSASN for a PSN */
     a[0] = 0; a[1] = hi; a[2] = lo;
     return guest_call(c, fmk, 3, a);
 }
+u32 ls_asn_from_native(cpu_t *c, CFTypeRef o) {        /* the host's LSASN -> the guest's; 0 if o is something else */
+    CFTypeID (*tid)(void) = launch_services_sym("_LSASNGetTypeID"); void (*ext)(CFTypeRef, u32 *, u32 *) = launch_services_sym("_LSASNExtractHighAndLowParts"); u32 hi = 0, lo = 0;
+    if (!tid || !ext || CFGetTypeID(o) != tid()) return 0;
+    ext(o, &hi, &lo);
+    return asn_guest(c, hi, lo);
+}
 static CFTypeRef asn_native(cpu_t *c, u32 gasn, u32 *hi, u32 *lo) {   /* guest ASN -> the host's (through its PSN) */
     static u32 fext; CFTypeRef (*mk)(CFAllocatorRef, pid_t) = launch_services_sym("_LSASNCreateWithPid");
     int (*gpid)(const u32 *, pid_t *) = process_manager_sym("GetProcessPID");
@@ -654,7 +669,8 @@ static CFDictionaryRef ls_state_only(CFDictionaryRef d) {
 static void ls_merge_guest(cpu_t *c, u32 gd, u32 gsrc) {   /* every entry of guest dictionary gsrc into gd */
     static u32 fcnt, fkv; u32 m, kv, n, i, a[3];
     if (!gd || !gsrc) return;
-    if (!fcnt) { fcnt = guest_sym("CoreFoundation", "_CFDictionaryGetCount"); fkv = guest_sym("CoreFoundation", "_CFDictionaryGetKeysAndValues"); }
+    if (!fcnt) fcnt = guest_sym("CoreFoundation", "_CFDictionaryGetCount");
+    if (!fkv) fkv = guest_sym("CoreFoundation", "_CFDictionaryGetKeysAndValues");
     if (!fcnt || !fkv) return;
     a[0] = gsrc; n = guest_call(c, fcnt, 1, a); if (n > 128) n = 128;
     m = guest_scratch_mark(); kv = guest_scratch(8 * 128);
@@ -666,6 +682,11 @@ static u32 ls_info_guest(cpu_t *c, CFTypeRef nasn, u32 hi, u32 lo, u32 gextra) {
     CFDictionaryRef (*cp)(int, CFTypeRef, CFArrayRef) = launch_services_sym("_LSCopyApplicationInformation");
     CFDictionaryRef d = 0, st; u32 gd, ga, gk;
     if (cp && nasn) d = cp(-2, nasn, 0);
+    if (!d && !gextra && cp) {      /* a program that has just ended: nothing, as from 10.6 (HIServices traps on a description without a type) */
+        int (*gcp)(u32 *) = process_manager_sym("GetCurrentProcess"); u32 me[2] = { 0, 0 };
+        if (gcp) gcp(me);
+        if (lo != me[1] && !(hi == 0 && lo == 2)) return 0;
+    }
     st = gextra ? ls_state_only(d) : (d ? CFRetain(d) : 0);
     gd = st ? guest_cf_from_native(c, st) : 0;
     if (st) CFRelease(st);
@@ -675,6 +696,14 @@ static u32 ls_info_guest(cpu_t *c, CFTypeRef nasn, u32 hi, u32 lo, u32 gextra) {
         gk = guest_cf_str(c, "LSASN");
         guest_cf_dict_set(c, gd, gk, ga);
         guest_cf_release(c, gk); guest_cf_release(c, ga);
+    }
+    if (gd && d && !gextra && !CFDictionaryGetValue(d, CFSTR("ApplicationType"))) {     /* one that is only just starting has none yet */
+        u32 gt = guest_cf_str(c, "BackgroundOnly"); gk = guest_cf_str(c, "ApplicationType"); guest_cf_dict_set(c, gd, gk, gt); guest_cf_release(c, gk); guest_cf_release(c, gt);
+    }
+    if (gd && d) {   /* 10.6 has LSLaunchTime for every application; now those that launchd starts (Finder, Dock) have only the time they checked in */
+        CFTypeRef t = CFDictionaryGetValue(d, CFSTR("LSLaunchTime")); u32 gt;
+        if (!t) t = CFDictionaryGetValue(d, CFSTR("LSCheckInTime*"));
+        if (t && (gt = guest_cf_from_native(c, t))) { gk = guest_cf_str(c, "LSLaunchTime"); guest_cf_dict_set(c, gd, gk, gt); guest_cf_release(c, gk); guest_cf_release(c, gt); }
     }
     if (d) CFRelease(d);
     return gd;
@@ -704,7 +733,8 @@ static void br_LSCopyApplicationInformationItem(cpu_t *c) {   /* (session, ASN, 
     u32 hi = 0, lo = 0, gkey = R(5); CFTypeRef asn = asn_native(c, R(4), &hi, &lo), v = 0; CFStringRef key; char kb[128] = "";
     if (g_ls_self_info && (lo == g_ls_self_lo || (hi == 0 && lo == 2)) && gkey) {   /* the app's own check-in dictionary first */
         static u32 fget, fret; u32 a[2], gv;
-        if (!fget) { fget = guest_sym("CoreFoundation", "_CFDictionaryGetValue"); fret = guest_sym("CoreFoundation", "_CFRetain"); }
+        if (!fget) fget = guest_sym("CoreFoundation", "_CFDictionaryGetValue");
+        if (!fret) fret = guest_sym("CoreFoundation", "_CFRetain");
         a[0] = g_ls_self_info; a[1] = gkey;
         if (fget && fret && (gv = guest_call(c, fget, 2, a))) { a[0] = gv; R(3) = guest_call(c, fret, 1, a); if (asn) CFRelease(asn); return; }
     }
@@ -718,6 +748,15 @@ static void br_LSCopyApplicationInformationItem(cpu_t *c) {   /* (session, ASN, 
     if (key) CFRelease(key);
     if (asn) CFRelease(asn);
 }
+/* the running applications: CPSGetNextProcess, CPSGetFrontProcess and others in the guest's CoreGraphics ask these, all with (session) */
+static void ls_copy_asns(cpu_t *c, const char *fn) {
+    CFTypeRef (*cp)(int) = launch_services_sym(fn), v = cp ? cp(-2) : 0;
+    R(3) = v ? guest_cf_from_native(c, v) : 0;
+    if (v) CFRelease(v);
+}
+static void br_LSCopyApplicationArray(cpu_t *c) { ls_copy_asns(c, "_LSCopyApplicationArray"); }
+static void br_LSCopyApplicationArrayInFrontToBackOrder(cpu_t *c) { ls_copy_asns(c, "_LSCopyApplicationArrayInFrontToBackOrder"); }
+static void br_LSCopyFrontApplication(cpu_t *c) { ls_copy_asns(c, "_LSCopyFrontApplication"); }
 static void br_LSCopyMetaApplicationInformationItem(cpu_t *c) {   /* (session, CFStringRef key) */
     CFTypeRef (*cp)(int, CFStringRef) = launch_services_sym("_LSCopyMetaApplicationInformationItem");
     CFStringRef key = guest_cfstring_native(c, R(4)); CFTypeRef v = (cp && key) ? cp(-2, key) : 0;
@@ -800,6 +839,33 @@ void br_CountVoices(cpu_t *), br_GetIndVoice(cpu_t *), br_GetVoiceDescription(cp
      br_GetSpeechPitch(cpu_t *), br_SetSpeechInfo(cpu_t *), br_GetSpeechInfo(cpu_t *), br_UseDictionary(cpu_t *), br_TextToPhonemes(cpu_t *),
      br_CopyIdentifierStringForVoiceSpec(cpu_t *), br_MakeVoiceSpecForIdentifierString(cpu_t *), br_CopySpeechProperty(cpu_t *), br_SetSpeechProperty(cpu_t *),
      br_CopyPhonemesFromText(cpu_t *), br_UseSpeechDictionary(cpu_t *);
+/* 10.4 (Classic's files): its Carbon asks its window server about processes (CPS). Without an answer a menu bar takes a process name for a string that
+   isn't there, and crashes. The Process Manager answers; keys go where the front process is. */
+static void br_cps_ok(cpu_t *c) { R(3) = 0; }
+static void cps_psn(u32 ga, u32 p[2]) {            /* { 0, 2 } is the caller */
+    get_psn(ga, p); if (!p[0] && p[1] == 2) { int (*f)(u32 *) = process_manager_sym("GetCurrentProcess"); if (f) f(p); }
+}
+static void br_CPSGetFrontProcess(cpu_t *c) { int (*f)(u32 *) = process_manager_sym("GetFrontProcess"); u32 p[2] = { 0, 0 }; int e = f ? f(p) : -50; if (!e) put_psn(R(3), p); R(3) = (u32)e; }
+static void br_CPSEqualProcess(cpu_t *c) { u32 a[2], b[2]; if (!R(3) || !R(4)) { R(3) = 0; return; } cps_psn(R(3), a); cps_psn(R(4), b); R(3) = a[0] == b[0] && a[1] == b[1]; }
+static void br_CPSGetHiddenProcessCount(cpu_t *c) { int k; for (k = 3; k < 7; k++) if (R(k)) st32(R(k), 0); R(3) = 0; }
+static void put_cstr(u32 ga, u32 max, const char *s) { u32 n = (u32)strlen(s); if (!ga || !max) return; if (n >= max) n = max - 1; mem_copyout(ga, s, n); st8(ga + n, 0); }
+static void br_CPSGetProcessInfo(cpu_t *c) {       /* (PSN *, { parent PSN, date (2), flavour, attributes, type, creator, pid } *, path, size, length *, name, size) */
+#pragma pack(push, 2)
+    struct hpi { u32 len; void *name; u32 psn[2], type, sig, mode; void *loc; u32 size, freemem, lpsn[2], ldate, atime; void *appref; } r;
+#pragma pack(pop)
+    int (*f)(const u32 *, struct hpi *) = (int (*)(const u32 *, struct hpi *))process_manager_sym("GetProcessInformation"); int (*gpid)(const u32 *, pid_t *) = process_manager_sym("GetProcessPID");
+    OSStatus (*cn)(const u32 *, CFStringRef *) = process_manager_sym("CopyProcessName"); CFStringRef s = NULL; char t[PATH_MAX] = ""; u32 p[2], w; pid_t pid = 0; int e;
+    if (!R(3) || !f) { R(3) = (u32)-50; return; }
+    cps_psn(R(3), p); memset(&r, 0, sizeof r); r.len = sizeof r;
+    if ((e = f(p, &r))) { R(3) = (u32)e; return; }
+    if (gpid) gpid(p, &pid);
+    if ((w = R(4))) { put_psn(w, r.lpsn); st32(w + 8, 0); st32(w + 12, 0); st32(w + 16, pid == getpid() ? 2 : 3); st32(w + 20, r.mode & 0x400); st32(w + 24, r.type); st32(w + 28, r.sig); st32(w + 32, (u32)pid); }
+    if (proc_pidpath(pid, t, sizeof t) <= 0) t[0] = 0;
+    if (pid == getpid() && guest_exe_real()) snprintf(t, sizeof t, "%s", guest_exe_real());
+    put_cstr(R(5), R(6), t); if (R(7)) st32(R(7), (u32)strlen(t));
+    t[0] = 0; if (cn && !cn(p, &s) && s) { CFStringGetCString(s, t, sizeof t, kCFStringEncodingUTF8); CFRelease(s); }
+    put_cstr(R(8), R(9), t); R(3) = 0;
+}
 static const struct { const char *lib, *sym; br_fn fn; } g_bridges[] = {
     { "SpeechSynthesis", "_CountVoices", br_CountVoices }, { "SpeechSynthesis", "_GetIndVoice", br_GetIndVoice },
     { "SpeechSynthesis", "_GetVoiceDescription", br_GetVoiceDescription }, { "SpeechSynthesis", "_GetVoiceInfo", br_GetVoiceInfo },
@@ -842,12 +908,23 @@ static const struct { const char *lib, *sym; br_fn fn; } g_bridges[] = {
     { "libSystem", "_mbr_check_service_membership", br_mbr_check_service_membership }, { "libSystem", "_mbr_reset_cache", br_mbr_reset_cache },
     { "CarbonCore", "_FSGetVolumeInfo", br_FSGetVolumeInfo },
     { "Security", "_SessionGetInfo", br_SessionGetInfo },
+    /* 10.4 only (bridge_patch) */
+    { "CoreGraphics", "_CPSGetProcessInfo", br_CPSGetProcessInfo }, { "CoreGraphics", "_CPSGetFrontProcess", br_CPSGetFrontProcess }, { "CoreGraphics", "_CPSGetKeyFocusProcess", br_CPSGetFrontProcess },
+    { "CoreGraphics", "_CPSEqualProcess", br_CPSEqualProcess }, { "CoreGraphics", "_CPSGetHiddenProcessCount", br_CPSGetHiddenProcessCount }, { "CoreGraphics", "_CPSSetNotifications", br_cps_ok },
+    { "CoreGraphics", "_CPSClearNotifications", br_cps_ok }, { "CoreGraphics", "_CPSSetProcessAttributes", br_cps_ok }, { "CoreGraphics", "_CPSSetProcessAttributesForPSN", br_cps_ok },
+    { "CoreGraphics", "_CPSSignalAppReady", br_cps_ok }, { "CoreGraphics", "_CPSStealKeyFocus", br_cps_ok }, { "CoreGraphics", "_CPSReleaseKeyFocus", br_cps_ok },
+    /* the check-in with the window server (the process is registered already: cgs.c make_foreground), and then its number, which HIServices names a port
+       after: without the number it was "Processes-0.0" for everyone, and the second program that showed an alert was ended by abort() */
+    { "CoreGraphics", "_CPSRegisterWithServer", br_cps_ok }, { "CoreGraphics", "_CPSGetCurrentProcess", br_GetCurrentProcess },
+    { "CoreFoundation", "___CFCopyEthernetAddrString", br_CFCopyEthernetAddrString },      /* (10.4 only) */
     { "HIServices", "_GetCurrentProcess", br_GetCurrentProcess }, { "HIServices", "_GetNextProcess", br_GetNextProcess },
     { "HIServices", "_SetFrontProcess", br_SetFrontProcess }, { "HIServices", "_IsProcessVisible", br_IsProcessVisible },
     { "HIServices", "_GetProcessPID", br_GetProcessPID }, { "HIServices", "_GetProcessForPID", br_GetProcessForPID },
     { "HIServices", "_SameProcess", br_SameProcess }, { "HIServices", "_GetProcessInformation", br_GetProcessInformation },
     { "LaunchServices", "__LSApplicationCheckIn", br_LSApplicationCheckIn },
     { "LaunchServices", "__LSCopyApplicationInformation", br_LSCopyApplicationInformation },
+    { "LaunchServices", "__LSCopyApplicationArray", br_LSCopyApplicationArray }, { "LaunchServices", "__LSCopyFrontApplication", br_LSCopyFrontApplication },
+    { "LaunchServices", "__LSCopyApplicationArrayInFrontToBackOrder", br_LSCopyApplicationArrayInFrontToBackOrder },
     { "LaunchServices", "__LSCopyApplicationInformationItem", br_LSCopyApplicationInformationItem },
     { "LaunchServices", "__LSCopyMetaApplicationInformationItem", br_LSCopyMetaApplicationInformationItem },    { "CoreGraphics", "_CGEventTapCreate", br_CGEventTapCreate }, { "CoreGraphics", "_CGEventTapCreateForPSN", br_CGEventTapCreateForPSN },   /* (tap.c) */
     { "CoreGraphics", "_CGEventTapEnable", br_CGEventTapEnable }, { "CoreGraphics", "_CGEventTapIsEnabled", br_CGEventTapIsEnabled },
@@ -927,6 +1004,7 @@ void bridge_patch(const char *file, u32 addr, u32 (*lookup)(void *ctx, const cha
     for (i = 0; i < NBR; i++) {
         u32 v;
         if (strcmp(g_bridges[i].lib, k) || !(v = lookup(ctx, g_bridges[i].sym))) continue;
+        if (!strncmp(g_bridges[i].sym, "_CPS", 4) && !guest_tiger()) continue;
         if (!strcmp(k, "SpeechRecognition") && getenv("PPCX_NO_SR")) continue;   /* (sr.c) */
         if (!strcmp(k, "CoreGraphics") && getenv("PPCX_NO_EVENTTAPS")) continue;   /* (tap.c) */
         st32(addr + v, 0x04000000u | HC_RET | (BR_BASE + i));

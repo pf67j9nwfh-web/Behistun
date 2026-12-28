@@ -87,11 +87,35 @@ static u32 nfd_conv(const u8 *s, u32 len, u8 *out, u32 osz) {
     CFRelease(cs);
     return n;
 }
+/* The script that a name is in (ATTR_CMN_SCRIPT). Up to 10.6 or so the kernel noted it for each file, from the name and the user's language; today's says 0,
+   Roman, for all on HFS+ and 0x7e, Unicode, on APFS, and Carbon's older calls (FSSpec, PBGetCatInfo) then gave "???#1F1" for a Japanese name, to Mac OS 9 too. The user's own if all
+   of the name can be written in it, else Roman. PPCX_NO_NAMESCRIPT=1: as given. */
+static int name_enc(void) { static int enc = -1; if (enc < 0) enc = getenv("PPCX_NO_NAMESCRIPT") || CFStringGetSystemEncoding() > 0x7f ? 0 : (int)CFStringGetSystemEncoding(); return enc; }
+static __thread const u8 *t_name; static __thread u32 t_namelen;     /* for a record without the name (PBGetCatInfo asks so) */
+static u32 name_script(const u8 *s, u32 len, u32 as) {
+    int enc = name_enc(); u32 i; CFStringRef cs; CFMutableStringRef m; CFIndex n;
+    for (i = 0; s && i < len && s[i] && s[i] < 0x80; i++) ;
+    if (!enc || !s || i >= len || !s[i] || !(cs = CFStringCreateWithBytes(NULL, s, (CFIndex)strnlen((const char *)s, len), kCFStringEncodingUTF8, false))) return as;
+    if ((m = CFStringCreateMutableCopy(NULL, 0, cs))) {
+        CFStringNormalize(m, kCFStringNormalizationFormC); n = CFStringGetLength(m);
+        if (CFStringGetBytes(m, CFRangeMake(0, n), (CFStringEncoding)enc, 0, false, NULL, 0, NULL) == n) as = (u32)enc;
+        else if (CFStringGetBytes(m, CFRangeMake(0, n), kCFStringEncodingMacRoman, 0, false, NULL, 0, NULL) == n) as = 0;
+        CFRelease(m);
+    }
+    CFRelease(cs); return as;
+}
 /* one record: host attribute buffer h (starting at its u32 length) to the guest at g (room gsz).
    returns the guest record's length, or 0 if it does not fit */
 /* isdir: 1 a directory, 0 not, -1 unknown (then ATTR_CMN_OBJTYPE decides, if asked for): the kernel
    returns directory attributes only for a directory and file attributes only for anything else, and
    neither with volume attributes */
+/* The file number of the top folder of a disk of another format (exFAT: 5), 0 for one that has 2 as on HFS+. 10.4's CarbonCore knows a disk connected while
+   the program runs by that 2: an exFAT one was taken for a folder of the startup disk, and Mac OS 9 didn't list it. It is given as 2 (convert_record). */
+static __thread u32 t_root;
+static u32 other_root(const char *p, int fd) {
+    struct statfs sf; struct stat st;
+    return guest_tiger() && !(p ? statfs(p, &sf) : fstatfs(fd, &sf)) && !nfd_fs(&sf) && !stat(sf.f_mntonname, &st) && st.st_ino != 2 ? (u32)st.st_ino : 0;
+}
 static u32 convert_record(const u8 *h, const struct attrlist *al, u32 g, u32 gsz, int pack_inval, int isdir) {
     u32 sets[5] = { al->commonattr, al->volattr, al->dirattr, al->fileattr, al->forkattr }, have[5];
     u32 hp = 4, gp = 4, gi, k; int grp;
@@ -122,10 +146,11 @@ static u32 convert_record(const u8 *h, const struct attrlist *al, u32 g, u32 gsz
                This macOS cannot mount HFS standard at all, so a 'BD' here is APFS: given as 'H+', as 10.6's own startup
                disk did. PPCX_NO_VOLSIGFIX=1: as given. */
             if (grp == 1 && d->bit == ATTR_VOL_SIGNATURE && v == 0x4244 && !getenv("PPCX_NO_VOLSIGFIX")) v = 0x482B;
+            if (grp == 0 && d->bit == ATTR_CMN_SCRIPT && (!v || v == 0x7e)) v = nref && (have[0] & ATTR_CMN_NAME) ? name_script(refs[0].data, refs[0].len, v) : name_script(t_name, t_namelen, v);
             st32(g + gp, v); if (grp == 0 && d->bit == ATTR_CMN_OBJTYPE && isdir < 0) isdir = v == 2 /* VDIR */; break; }
         case T_U64: { u64 v; memcpy(&v, h + hp, 8); st64(g + gp, v); break; }
         case T_TS: { s64 sec; long ns; memcpy(&sec, h + hp, 8); memcpy(&ns, h + hp + 8, 8); st32(g + gp, (u32)sec); st32(g + gp + 4, (u32)ns); break; }
-        case T_FSID: case T_OBJID: { u32 v[2]; memcpy(v, h + hp, 8); st32(g + gp, v[0]); st32(g + gp + 4, v[1]); break; }
+        case T_FSID: case T_OBJID: { u32 v[2]; memcpy(v, h + hp, 8); if (d->type == T_OBJID && t_root && v[0] == t_root) v[0] = 2; st32(g + gp, v[0]); st32(g + gp + 4, v[1]); break; }
         case T_ATTRSET: { u32 v[5]; memcpy(v, h + hp, 20); for (k = 0; k < 5; k++) st32(g + gp + 4 * k, v[k]); break; }
         case T_REF: { s32 off; u32 len; memcpy(&off, h + hp, 4); memcpy(&len, h + hp + 4, 4);
             if (grp == 0 && d->bit == ATTR_CMN_NAME && len > 11 && !memcmp(h + hp + off + len - 11, ".prebridge", 11)) {
@@ -241,7 +266,7 @@ int attr_searchfs(cpu_t *c, const char *hpath) {
         if (!getenv("PPCX_SEARCHFS_SYSVOL") && !statfs(hpath, &sf) && !strcmp(sf.f_mntonname, "/") && !statfs("/System/Volumes/Data", &sf)
             && !strcmp(sf.f_mntonname, "/System/Volumes/Data")) hpath = "/System/Volumes/Data";
     }
-    t_nfd = nfd_path(hpath);
+    t_nfd = nfd_path(hpath); t_root = other_root(hpath, -1);
     r = searchfs(hpath, &b, &n, (unsigned)c->gpr[6], (unsigned)c->gpr[7], (struct searchstate *)GPTR(stp));
     e = errno;
     TR(1, "[attr] searchfs %s (attrs %08x, params %u/%u bytes, max %u) -> %d errno %d, %lu found\n", hpath, sa.commonattr, (unsigned)b.sizeofsearchparams1, (unsigned)b.sizeofsearchparams2, maxm, r, r ? e : 0, (unsigned long)n);
@@ -281,13 +306,13 @@ int attr_get(cpu_t *c, const char *hpath, int fd) {
         extern char g_root[]; extern int sys_root_is_host(void);
         if (!rootdone) { struct stat rs; rootdone = 1; if (g_root[0] && sys_root_is_host() && !getenv("PPCX_NO_ROOTCHILDPAR") && !stat(g_root, &rs)) rootino = rs.st_ino; }
         if (!(hpath ? getattrlist(hpath, &q, &ids, sizeof ids, opts) : fgetattrlist(fd, &q, &ids, sizeof ids, opts)) &&
-            ((ids.obj.fid_objno == 2 && ids.par.fid_objno == 2) || (rootino && ids.par.fid_objno == (u32)rootino))) {
+            (ids.obj.fid_objno == ids.par.fid_objno || (rootino && ids.par.fid_objno == (u32)rootino))) {
             /* (also: a folder of the root's copy that stands for this Mac's - /Library/Behistun/Applications for
                /Applications - has "/" for its parent, as the guest knows it: InDesign CS2 walked up from its
                Applications folder by parent IDs, looked for /Library/Behistun/Applications/Adobe InDesign
                CS2/Plug-ins, loaded only its Required plug-ins and said "Cannot load Spelling Service.framework
                because it requires Text Walker". PPCX_NO_ROOTCHILDPAR=1.) */
-            u32 newpar = ids.obj.fid_objno == 2 ? 1 : 2;
+            u32 newpar = ids.obj.fid_objno == 2 || ids.obj.fid_objno == ids.par.fid_objno ? 1 : 2;
             u32 off = 4;
             if (al.commonattr & ATTR_CMN_RETURNED_ATTRS) off += sizeof(attribute_set_t);
             if (al.commonattr & ATTR_CMN_NAME) off += sizeof(attrreference_t);
@@ -306,11 +331,18 @@ int attr_get(cpu_t *c, const char *hpath, int fd) {
     {   struct stat st; isdir = -1;
         if (!(al.commonattr & ATTR_CMN_OBJTYPE) && !(hpath ? (opts & FSOPT_NOFOLLOW ? lstat(hpath, &st) : stat(hpath, &st)) : fstat(fd, &st))) isdir = S_ISDIR(st.st_mode);
     }
+    struct { u32 len; attrreference_t ref; char s[1024]; } nm;
+    if (name_enc() && (al.commonattr & (ATTR_CMN_SCRIPT | ATTR_CMN_NAME)) == ATTR_CMN_SCRIPT) {
+        struct attrlist q; memset(&q, 0, sizeof q); q.bitmapcount = ATTR_BIT_MAP_COUNT; q.commonattr = ATTR_CMN_NAME;
+        if (!(hpath ? getattrlist(hpath, &q, &nm, sizeof nm, opts & FSOPT_NOFOLLOW) : fgetattrlist(fd, &q, &nm, sizeof nm, 0))) { t_name = (const u8 *)&nm.ref + nm.ref.attr_dataoffset; t_namelen = nm.ref.attr_length; }
+    }
     t_nfd = (al.commonattr & ATTR_CMN_NAME) && (hpath ? nfd_path(hpath) : nfd_fd(fd));
+    t_root = (al.commonattr & (ATTR_CMN_OBJID | ATTR_CMN_OBJPERMANENTID | ATTR_CMN_PAROBJID)) ? other_root(hpath, fd) : 0;
     if (!convert_record(h, &al, buf, size, (opts & FSOPT_PACK_INVAL_ATTRS) != 0, isdir)) {
         /* (too small: the guest gets what fits of the length word, as the kernel truncates) */
         if (size >= 4) st32(buf, size);
     }
+    t_name = NULL;
     free(h);
     return 0;
 }
@@ -477,6 +509,7 @@ static int attr_getdirentries_sorted(cpu_t *c, s64 *res, const struct attrlist *
         if (!d->rec) d->rec = malloc(1);              /* (an empty directory is cached too) */
     }
     d = &g_sorted_dirs[slot];
+    t_root = other_root(0, fd);
     for (k = 0; k < want && d->pos < d->n; k++) {
         u32 gl; t_nfd = nfd_fd(d->fd); gl = convert_record(d->rec[d->pos], (struct attrlist *)al, buf + gp, size - gp, 0, -1);
         if (!gl) break;
@@ -603,6 +636,7 @@ int attr_getdirentries(cpu_t *c, s64 *res) {
         return attr_getdirentries_sorted(c, res, &al);
     }
     if (n < 0) { int e = errno; free(h); errno = e; return -1; }
+    t_root = other_root(0, (int)r[3]);
     for (k = 0; k < count; k++) {
         u32 hl, gl; memcpy(&hl, h + hp, 4);
         t_nfd = nfd_fd((int)r[3]); gl = convert_record(h + hp, &al, buf + gp, size - gp, 0, -1);

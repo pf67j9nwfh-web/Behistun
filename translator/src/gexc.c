@@ -99,27 +99,30 @@ void gexc_fix_task_swap(cpu_t *c) { ports_swap(c, 1); }
    into a NullPointerException (thread_get_state, thread_set_state of the faulting thread to its handler, a
    KERN_SUCCESS reply) - the fault had ended the VM. The message is the kernel's exception_raise (or, with
    MACH_EXCEPTION_CODES, mach_exception_raise): ports in host order, the body big-endian for the guest's MIG
-   server. Only EXCEPTION_DEFAULT is sent (the state behaviors would need a PowerPC state in the message).
+   server. EXCEPTION_DEFAULT, and EXCEPTION_STATE_IDENTITY with PPC_THREAD_STATE (the Classic Environment: the
+   state goes with the message and comes back in the reply).
    0: the guest handled it (resume with the thread's state, maybe changed); -1: not (a signal, or the end).
    PPCX_NO_GEXCRAISE=1: faults go to signals as before. */
 #include <mach/mach.h>
+static u32 rbe(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 static void wbe(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
 int gexc_raise(cpu_t *c, int exc, u64 code0, u64 code1) {
     ent_t e = { 0, 0, 0 }, *t; int mach_codes, k; kern_return_t kr;
-    struct { mach_msg_header_t h; mach_msg_body_t b; mach_msg_port_descriptor_t th, ta; u8 body[8 + 4 + 4 + 16]; } m;
+    struct { mach_msg_header_t h; mach_msg_body_t b; mach_msg_port_descriptor_t th, ta; u8 body[8 + 4 + 4 + 16 + 8 + 160]; } m;
     union { mach_msg_header_t h; u8 raw[512]; } r;
-    mach_port_t reply; u32 pc0 = c->pc;
+    mach_port_t reply; u32 pc0 = c->pc, len; int state;
     if (!gexc_on() || getenv("PPCX_NO_GEXCRAISE") || exc <= 0 || exc >= NTYPES) return -1;
     pthread_mutex_lock(&g_gexc_lock);
     if ((t = registration_slot(c->thread_port, 0, 0)) && t[exc].port) e = t[exc];
     else if (g_task[exc].port) e = g_task[exc];
     pthread_mutex_unlock(&g_gexc_lock);
-    if (!e.port || (e.behavior & 0xff) != 1 /* EXCEPTION_DEFAULT */) return -1;
+    state = (e.behavior & 0xff) == 3 /* EXCEPTION_STATE_IDENTITY */ && e.flavor == 1 /* PPC_THREAD_STATE */;
+    if (!e.port || ((e.behavior & 0xff) != 1 /* EXCEPTION_DEFAULT */ && !state)) return -1;
     mach_codes = (e.behavior & 0x80000000u) != 0;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply)) return -1;
     memset(&m, 0, sizeof m);
     m.h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) | MACH_MSGH_BITS_COMPLEX;
-    m.h.msgh_remote_port = e.port; m.h.msgh_local_port = reply; m.h.msgh_id = mach_codes ? 2405 : 2401;
+    m.h.msgh_remote_port = e.port; m.h.msgh_local_port = reply; m.h.msgh_id = (mach_codes ? 2405 : 2401) + (state ? 2 : 0);
     m.b.msgh_descriptor_count = 2;
     m.th.name = c->thread_port; m.th.disposition = MACH_MSG_TYPE_COPY_SEND; m.th.type = MACH_MSG_PORT_DESCRIPTOR;
     m.ta.name = mach_task_self(); m.ta.disposition = MACH_MSG_TYPE_COPY_SEND; m.ta.type = MACH_MSG_PORT_DESCRIPTOR;
@@ -127,7 +130,13 @@ int gexc_raise(cpu_t *c, int exc, u64 code0, u64 code1) {
     wbe(m.body + 8, (u32)exc); wbe(m.body + 12, 2);
     if (mach_codes) { wbe(m.body + 16, (u32)(code0 >> 32)); wbe(m.body + 20, (u32)code0); wbe(m.body + 24, (u32)(code1 >> 32)); wbe(m.body + 28, (u32)code1); }
     else { wbe(m.body + 16, (u32)code0); wbe(m.body + 20, (u32)code1); }
-    m.h.msgh_size = (mach_msg_size_t)(offsetof(__typeof__(m), body) + (mach_codes ? 32 : 24));
+    len = mach_codes ? 32 : 24;
+    if (state) {                                   /* flavor, count, srr0 srr1 r0-r31 cr xer lr ctr mq vrsave */
+        u8 *p = m.body + len; wbe(p, 1); wbe(p + 4, 40); p += 8; len += 168;
+        wbe(p, c->pc); wbe(p + 4, (c->bb ? c->msr : 0xd030) | c->exc_srr1); for (k = 0; k < 32; k++) wbe(p + 8 + 4 * k, c->gpr[k]);
+        wbe(p + 136, c->cr); wbe(p + 140, c->xer); wbe(p + 144, c->lr); wbe(p + 148, c->ctr); wbe(p + 152, 0); wbe(p + 156, c->vrsave);
+    }
+    m.h.msgh_size = (mach_msg_size_t)(offsetof(__typeof__(m), body) + len);
     c->exc_wait = 1; c->insc++;
     kr = mach_msg(&m.h, MACH_SEND_MSG, m.h.msgh_size, 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
     if (!kr) { memset(&r, 0, sizeof r); kr = mach_msg(&r.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof r, reply, 30000, MACH_PORT_NULL); }   /* (a server that never answers: a signal after 30 s) */
@@ -136,6 +145,11 @@ int gexc_raise(cpu_t *c, int exc, u64 code0, u64 code1) {
     if (kr) { if (gexclog()) fprintf(stderr, "[gexc] exception %d to port %x: mach_msg %#x\n", exc, e.port, kr); return -1; }
     {   u8 *p = r.raw + sizeof(mach_msg_header_t) + 8; u32 be = (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; u32 le; memcpy(&le, p, 4);
         k = r.h.msgh_size >= sizeof(mach_msg_header_t) + 12 && (be == 0 || le == 0) ? 0 : -1;
+        if (!k && state && r.h.msgh_size >= sizeof(mach_msg_header_t) + 20 + 160 && rbe(p + 8) == 40) {   /* RetCode, flavor, count, the new state */
+            int i; p += 12;
+            c->pc = rbe(p); c->msr = rbe(p + 4) & 0xffff; for (i = 0; i < 32; i++) c->gpr[i] = rbe(p + 8 + 4 * i);
+            c->cr = rbe(p + 136); c->xer = rbe(p + 140); c->lr = rbe(p + 144); c->ctr = rbe(p + 148); c->vrsave = rbe(p + 156);
+        }
         if (gexclog()) { u32 q; fprintf(stderr, "[gexc] reply (%u bytes):", r.h.msgh_size); for (q = 0; q < r.h.msgh_size && q < 64; q += 4) fprintf(stderr, " %02x%02x%02x%02x", r.raw[q], r.raw[q + 1], r.raw[q + 2], r.raw[q + 3]); fprintf(stderr, "\n"); }
         if (gexclog()) fprintf(stderr, "[gexc] exception %d (codes %#llx %#llx) at %08x to port %x: reply %d, RetCode %#x -> %s, pc now %08x\n", exc,
                                (unsigned long long)code0, (unsigned long long)code1, pc0, e.port, r.h.msgh_id, be, k ? "not handled" : "handled", c->pc); }

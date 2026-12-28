@@ -5,6 +5,7 @@
 #import <Cocoa/Cocoa.h>
 #import <PreferencePanes/PreferencePanes.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 @interface NSTask (PaneTaskCompatibility)
 - (void)rpp_launch;
 @end
@@ -45,6 +46,11 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     @try {
         NSBundle *bundle = [NSBundle bundleWithPath:path];
+        if ([[bundle bundleIdentifier] isEqualToString:@"com.apple.preference.classic"]) {   // Tiger's Classic pane: a library of the Classic subsystem connects it
+            const char *root = getenv("BEHISTUN_PREFPANE_ROOT");
+            NSString *lib = [NSString stringWithFormat:@"%s/native/Behistun Subsystem for Classic.app/Contents/Resources/classicpane.dylib", root ? root : "/Library/Behistun"];
+            if (!dlopen([lib fileSystemRepresentation], RTLD_NOW)) fprintf(stderr, "prefpanehost: %s\n", dlerror());
+        }
         if (!bundle || ![bundle load]) [NSException raise:@"PaneLoad" format:@"Cannot load preference pane: %@", path];
         Class cls = [bundle principalClass];
         if (!cls || ![cls isSubclassOfClass:[NSPreferencePane class]])
@@ -75,7 +81,7 @@
         [NSApp activateIgnoringOtherApps:YES];
         fprintf(stderr, "prefpanehost: selected %s\n", [path fileSystemRepresentation]);
     } @catch (NSException *exception) {
-        fprintf(stderr, "prefpanehost: %s\n%s\n", [[exception reason] UTF8String], [[[exception callStackSymbols] description] UTF8String]);
+        fprintf(stderr, "prefpanehost: %s\n%s\n", [[exception reason] UTF8String], [exception respondsToSelector:@selector(callStackSymbols)] ? [[[exception callStackSymbols] description] UTF8String] : "");
         NSRunAlertPanel(@"Cannot Open Preference Pane", @"%@", @"Quit", nil, nil, [exception reason]);
         exit(1);
     }
@@ -105,9 +111,11 @@
 int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     if (argc != 2) { fprintf(stderr, "usage: %s /path/to/Pane.prefPane\n", argv[0]); return 2; }
-    Class concrete = NSClassFromString(@"NSConcreteTask");
-    class_addMethod(concrete, @selector(rpp_launch), method_getImplementation(class_getInstanceMethod([NSTask class], @selector(rpp_launch))), "v@:");
-    method_exchangeImplementations(class_getInstanceMethod(concrete, @selector(launch)), class_getInstanceMethod(concrete, @selector(rpp_launch)));
+    if (method_exchangeImplementations) {   // not on Tiger (Classic subsystem alone), where no pane needs Java redirected
+        Class concrete = NSClassFromString(@"NSConcreteTask");
+        class_addMethod(concrete, @selector(rpp_launch), method_getImplementation(class_getInstanceMethod([NSTask class], @selector(rpp_launch))), "v@:");
+        method_exchangeImplementations(class_getInstanceMethod(concrete, @selector(launch)), class_getInstanceMethod(concrete, @selector(rpp_launch)));
+    }
     [NSApplication sharedApplication];
     NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:@"" action:NULL keyEquivalent:@""] autorelease];

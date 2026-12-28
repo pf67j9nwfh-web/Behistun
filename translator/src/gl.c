@@ -145,6 +145,7 @@ typedef struct glctx {
     int cgl_held; pthread_t cgl_owner;   /* the last read-back into its window, the last frame offered; one held back (off_readback) */
                               /* GL calls made while drawing into it (a texture taken from it is stale when this moved) */
     u32 dev;                                       /* AGL GDHandle from aglChoosePixelFormat (multi-display share) */
+    u32 fswid;                                     /* direct CGS full-screen wid (when HIToolbox is absent, e.g. Classic) */
 } glctx_t;
 typedef struct { u32 g; CGLPixelFormatObj n; int offscreen; u32 dev; } glpf_t;
 #define NCTX 64
@@ -2064,6 +2065,7 @@ static void h_CGLDescribePixelFormat(cpu_t *c) {   /* (pf, vs, attrib, GLint *va
     glpf_t *p = pixel_format_of(R(3)); GLint v = 0; CGLError e;
     if (!p) { R(3) = kCGLBadPixelFormat; return; }
     if (R(5) == 53) { v = p->offscreen; e = 0; }
+    else if (R(5) == 54) { v = !p->offscreen && !getenv("PPCX_NO_CGLFS"); e = 0; }
     else e = CGLDescribePixelFormat(p->n, (GLint)R(4), (CGLPixelFormatAttribute)R(5), &v);
     if (!e && gl_soft_host()) { if (R(5) == 70 && SOFT_RID(v)) v = 0x00022400; else if (R(5) == 73) v = 1; }
     if (R(6)) st32(R(6), (u32)v);
@@ -2142,7 +2144,9 @@ static void h_CGLCreateContext(cpu_t *c) {        /* (pf, share, CGLContextObj *
 static void fs_dispose(cpu_t *c, glctx_t *x) {     /* the full-screen window goes with its drawable (it stayed above the
                                                        shield, black, after Keynote's slideshow ended) */
     static u32 fdisp; u32 a[1];
-    if (!x || !x->fswin) return;
+    if (!x) return;
+    if (x->fswid) { extern u32 cgs_release_window(u32); cgs_release_window(x->fswid); GLTR("[cgl] direct full-screen window %u released\n", x->fswid); x->fswid = 0; }
+    if (!x->fswin) return;
     if (!fdisp) fdisp = guest_sym("HIToolbox", "_DisposeWindow");
     if (fdisp && c) { a[0] = x->fswin; guest_call(c, fdisp, 1, a); }
     GLTR("[agl] full-screen window %08x disposed\n", x->fswin);
@@ -2638,6 +2642,7 @@ static void h_CGLDescribeRenderer(cpu_t *c) {     /* (ri, idx, prop, GLint *) */
         if (v <= 0 && !CGLDescribeRenderer(ri, (GLint)R(4), (CGLRendererProperty)(R(5) == 120 ? 131 : 132), &mb) && mb > 0) v = mb >= 512 ? 0x20000000 : mb << 20;
         else v = 0x20000000;
     }
+    if (!e && R(5) == 54 && !v && !getenv("PPCX_NO_CGLFS")) v = 1;
     if (!e && R(5) == 73 && !v && (getenv("PPCX_GL_FAKEACCEL") || gl_soft_host())) v = 1;
     if (!e && R(5) == 70 && SOFT_RID(v) && gl_soft_host()) v = 0x00022400;
     GLTR("[cgl] CGLDescribeRenderer(%u, %u) -> %d (%d)\n", R(4), R(5), (int)v, (int)e);
@@ -2756,8 +2761,20 @@ static int fs_window(cpu_t *c, glctx_t *x, u32 w, u32 h) {
     if (!fnew) { fnew = guest_sym("HIToolbox", "_CreateNewWindow"); fshow = guest_sym("HIToolbox", "_ShowWindow");
                  fport = guest_sym("HIToolbox", "_GetWindowPort"); fsel = guest_sym("HIToolbox", "_SelectWindow");
                  ffront = guest_sym("HIToolbox", "_FrontWindow"); }
-    if (!fnew || !fshow || !fport) return 10006;
     if (!w || !h) { extern void cgs_fs_size(u32 *, u32 *); cgs_fs_size(&w, &h); }
+    {   extern int g_blue;
+        if (g_blue || !fnew || !fshow || !fport) {
+            extern u32 cgs_make_fs_window(u32, u32);
+            if (getenv("PPCX_GLTRACE_FS")) { g_gltrace = 1; g_gltrace_draws = 1; memset(g_trseen, 0, sizeof g_trseen); }
+            fs_dispose(c, x);
+            if (!(x->fswid = cgs_make_fs_window(w, h))) return 10006;
+            x->dport = 0; x->dwid = x->fswid; x->dx = 0; x->dy = 0; x->ow = w; x->oh = h; x->pb = 0; x->fsvp = 1;
+            {   GLint v = 0; CGLDescribePixelFormat(x->pf, 0, kCGLPFADoubleBuffer, &v); x->dbl = v != 0; }
+            if (t_cur == x) { off_fbo(x); fs_viewport(x); }
+            GLTR("[cgl] direct full-screen window %u (%ux%u)\n", x->fswid, w, h);
+            return 0;
+        }
+    }
     if (getenv("PPCX_GLTRACE_FS")) { g_gltrace = 1; g_gltrace_draws = 1; memset(g_trseen, 0, sizeof g_trseen); }
     fs_dispose(c, x);
     if (ffront) prev = guest_call(c, ffront, 0, a);

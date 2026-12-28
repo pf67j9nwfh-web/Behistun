@@ -44,7 +44,11 @@ static mach_port_t g_task, g_host, g_clock, g_calclock;
    coreservicesd agent (OAH_TASKBROKER=1; Mach service com.behistun.ppc.taskbroker, declared only in that
    agent's plist) just before it checks in, and the agent's guest task_for_pid is answered from the table.
    Only that one daemon ever holds the ports, as on Snow Leopard. */
-#define TB_SERVICE "com.behistun.ppc.taskbroker"
+/* the services' and agents' names: the two subsystems each have their own */
+const char *svc_prefix(void) { return guest_tiger() ? "com.behistun.classic" : "com.behistun.ppc"; }
+const char *svc_name(const char *n) { static __thread char b[160]; snprintf(b, sizeof b, "%s.%s", svc_prefix(), n); return b; }
+int svc_is_agent(const char *n) { const char *a = getenv("OAH_AGENT"); return a && !strcmp(a, svc_name(n)); }
+#define TB_SERVICE svc_name("taskbroker")
 #define TB_MSGID 0x0a51b000
 typedef struct { mach_msg_header_t h; mach_msg_body_t b; mach_msg_port_descriptor_t task; int pid; } tb_msg_t;
 static struct { int pid; mach_port_t task; } g_task_brokered[128];
@@ -132,11 +136,14 @@ static u32 alloc_masked(u32 addr, u32 size, u32 mask, int md) {
     return al;
 }
 static int vm_mode(u32 flags) { return (flags & 1) ? MEM_ANYWHERE : (flags & 0x4000) ? MEM_FIXED : MEM_FIXED_NOREPLACE; }
+/* memory at address 0 (the Classic Environment): mem_alloc's 0 is that address, not a failure */
+static int zero_ok(u32 addr, int md, int was) { return g_blue && !addr && md != MEM_ANYWHERE && !(was && md == MEM_FIXED_NOREPLACE) && mem_mapped(0, 1); }
 
 /* our threads' ports (MIG sent to them is answered here) */
 static mach_port_t g_thports[1024];
 static int g_nthports;
 static pthread_mutex_t g_thmu = PTHREAD_MUTEX_INITIALIZER;
+static __thread u8 *t_big; static __thread u32 t_big_rcv;   /* a message received that the guest's buffer could not hold, and where */
 static __thread mach_port_t t_kreply;           /* this thread's constructed reply port (kernel RPCs) */
 u32 mach_thread_port(void) {
     mach_port_t p = pthread_mach_thread_np(pthread_self());
@@ -567,15 +574,15 @@ static int task_msg(cpu_t *c, u32 msg, u32 id) {
     (void)c;
     switch (id) {
     case 3801: {                                           /* vm_allocate(addr, size, flags) */
-        int md = vm_mode(ARG(2)); u32 got = mem_alloc(ARG(0), ARG(1), md == MEM_ANYWHERE && !getenv("PPCX_NO_VMHPAGE") ? MEM_ANYWHERE_HPAGE : md);
+        int was0 = mem_mapped(0, 1), md = vm_mode(ARG(2)); u32 got = mem_alloc(ARG(0), ARG(1), md == MEM_ANYWHERE && !getenv("PPCX_NO_VMHPAGE") ? MEM_ANYWHERE_HPAGE : md);
         TR(1, "[mem] vm_allocate(%08x, %#x, flags %#x) -> %08x\n", ARG(0), ARG(1), ARG(2), got);
-        b[0] = got ? KERN_SUCCESS : KERN_NO_SPACE; b[1] = got; reply(rp, id, 2, b); return 0; }
+        b[0] = got || zero_ok(ARG(0), md, was0) ? KERN_SUCCESS : KERN_NO_SPACE; b[1] = got; reply(rp, id, 2, b); return 0; }
     case 3812: {                                           /* vm_map(addr, size, mask, flags, offset, copy, cur, max, inh) + object port */
-        u32 obj = ld32(msg + 28), addr = ld32(msg + 48), size = ld32(msg + 52), flags = ld32(msg + 60), off = ld32(msg + 64), got = 0;
+        u32 obj = ld32(msg + 28), addr = ld32(msg + 48), size = ld32(msg + 52), flags = ld32(msg + 60), off = ld32(msg + 64), got = 0; int was0 = mem_mapped(0, 1);
         if (!obj) got = alloc_masked(addr, size, ld32(msg + 56), vm_mode(flags));
         else got = mem_map_object(obj, addr, size, off, vm_mode(flags));
         TR(1, "[mem] vm_map(obj %#x, addr %08x, size %#x, flags %#x, off %#x) -> %08x\n", obj, addr, size, flags, off, got);
-        b[0] = got ? KERN_SUCCESS : KERN_NO_SPACE; b[1] = got; reply(rp, id, 2, b); return 0; }
+        b[0] = got || zero_ok(addr, vm_mode(flags), was0) ? KERN_SUCCESS : KERN_NO_SPACE; b[1] = got; reply(rp, id, 2, b); return 0; }
     case 3826: {                                           /* vm_map_64(addr, size, mask, flags, offset64, ...) + object port */
         u32 obj = ld32(msg + 28), addr = ld32(msg + 48), size = ld32(msg + 52), flags = ld32(msg + 60), got = 0;
         u64 off = ld64(msg + 64);
@@ -621,13 +628,21 @@ static int task_msg(cpu_t *c, u32 msg, u32 id) {
         m.cnt = __builtin_bswap32(sz);
         if ((kr = mach_msg(&m.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL))) fprintf(stderr, "ppcx: vm_read reply not sent: %#x\n", kr);
         return 0; }
+    case 3807: case 4806: {                                /* (mach_)vm_write(addr, data OOL, count): Tiger's pasteboard keeps contents over 8 KB this way */
+        u32 src = ld32(msg + 28), n = ld32(msg + 32), dst = id == 4806 ? (u32)ld64(msg + 48) : ld32(msg + 48);
+        if (!mem_mapped(src, n) || !mem_mapped(dst, n)) b[0] = KERN_INVALID_ADDRESS; else { guest_copy(dst, src, n); b[0] = 0; }
+        if (g_mem[msg + 36] && !b[0]) mem_free(src, n);
+        reply(rp, id, 1, b); return 0; }
     case 3808: {                                           /* vm_copy(src, size, dst) */
         u32 src = ARG(0), size = ARG(1), dst = ARG(2);
         if (!mem_mapped(src, size) || !mem_mapped(dst, size)) b[0] = KERN_INVALID_ADDRESS; else { guest_copy(dst, src, size); b[0] = 0; }
         reply(rp, id, 1, b); return 0; }
     case 3809: {                                           /* vm_read_overwrite(addr, size, data) -> outsize */
         u32 src = ARG(0), size = ARG(1), dst = ARG(2);
-        if (!mem_mapped(src, size) || !mem_mapped(dst, size)) { b[0] = KERN_INVALID_ADDRESS; b[1] = 0; } else { memmove(GPTR(dst), GPTR(src), size); b[0] = 0; b[1] = size; }
+        mach_vm_address_t d = 0; mach_msg_type_number_t n = 0;
+        if (!mem_mapped(src, size) || !mem_mapped(dst, size)) { b[0] = KERN_INVALID_ADDRESS; b[1] = 0; }
+        else if ((kr = mach_vm_read(mach_task_self(), (mach_vm_address_t)(uintptr_t)GPTR(src), size, (vm_offset_t *)&d, &n))) { b[0] = (u32)kr; b[1] = 0; }   /* a page that can't be read: an error, not a crash */
+        else { memmove(GPTR(dst), (void *)(uintptr_t)d, size); mach_vm_deallocate(mach_task_self(), d, n); b[0] = 0; b[1] = size; }
         reply(rp, id, 2, b); return 0; }
     case 4800: {                                           /* mach_vm_allocate(u64 addr, u64 size, flags) */
         u32 got = mem_alloc((u32)ld64(msg + 32), (u32)ld64(msg + 40), vm_mode(ld32(msg + 48)));
@@ -756,6 +771,14 @@ static int task_msg(cpu_t *c, u32 msg, u32 id) {
     case 3411: {                                           /* thread_create: a suspended thread (thread.c) */
         u32 thr_create_suspended(cpu_t *); u32 p = thr_create_suspended(c);
         if (!p) { b[0] = (u32)KERN_RESOURCE_SHORTAGE; reply(rp, id, 1, b); return 0; }
+        reply_port(rp, id, p, MACH_MSG_TYPE_COPY_SEND, 0, 0); return 0; }
+    case 3412: {                                           /* thread_create_running(flavor, count, state[]): 10.4's pthread_create */
+        u32 thr_create_suspended(cpu_t *); int thr_resume_suspended(u32); cpu_t *thr_suspended_cpu(u32), *t; u32 p, k;
+        if (ARG(0) != 1 || ARG(1) < 40) { b[0] = (u32)KERN_INVALID_ARGUMENT; reply(rp, id, 1, b); return 0; }
+        if (!(p = thr_create_suspended(c)) || !(t = thr_suspended_cpu(p))) { b[0] = (u32)KERN_RESOURCE_SHORTAGE; reply(rp, id, 1, b); return 0; }
+        t->pc = ARG(2); for (k = 0; k < 32; k++) t->gpr[k] = ARG(4 + k);
+        t->cr = ARG(36); t->xer = ARG(37); t->lr = ARG(38); t->ctr = ARG(39); t->vrsave = ARG(41);
+        thr_resume_suspended(p);
         reply_port(rp, id, p, MACH_MSG_TYPE_COPY_SEND, 0, 0); return 0; }
     case 3413: case 3415:                                  /* set / swap exception ports: accepted (libSystem's calls are answered in gexc.c) */
         b[0] = 0; reply(rp, id, 1, b); return 0;
@@ -897,12 +920,13 @@ static int thread_msg(cpu_t *c, u32 msg, u32 id) {
         cpu_t *t = cpu_of_port(ld32(msg + 8)); u32 fl = ARG(0), max = ARG(1), n = 0, k;
         if (!t) { b[0] = (u32)KERN_INVALID_ARGUMENT; reply(rp, id, 1, b); return 0; }
         if (fl == 1 && max >= 40) {                        /* PPC_THREAD_STATE: srr0 srr1 r0-r31 cr xer lr ctr mq vrsave */
-            b[2] = t->pc; b[3] = 0x0000d030; for (k = 0; k < 32; k++) b[4 + k] = t->gpr[k];
+            b[2] = t->pc; b[3] = (t->bb ? t->msr : 0x0000d030) | (t->exc_wait ? t->exc_srr1 : 0); for (k = 0; k < 32; k++) b[4 + k] = t->gpr[k];
             b[36] = t->cr; b[37] = t->xer; b[38] = t->lr; b[39] = t->ctr; b[40] = 0; b[41] = t->vrsave; n = 40;
-        } else if (fl == 3 && max >= 8) { for (k = 0; k < 8; k++) b[2 + k] = 0; n = 8; }   /* PPC_EXCEPTION_STATE */
-        else if (fl == 2 && max >= 66) {                   /* PPC_FLOAT_STATE: f0-f31, fpscr_pad, fpscr (only 78 words fit here) */
-            for (k = 0; k < 32 && 2 + 2 * k + 1 < 78; k++) { b[2 + 2 * k] = (u32)(t->fpr[k] >> 32); b[3 + 2 * k] = (u32)t->fpr[k]; }
-            n = 0;                                         /* (too big for this reply buffer: refused below) */
+        } else if (fl == 3 && max >= 8) { for (k = 0; k < 8; k++) b[2 + k] = 0; n = 8;   /* PPC_EXCEPTION_STATE: dar dsisr exception */
+            if (t->exc_wait) { b[2] = t->exc_dar; b[3] = t->exc_dsisr; b[4] = t->exc_vec; } }
+        else if (fl == 2 && max >= 66) {                   /* PPC_FLOAT_STATE: f0-f31, fpscr_pad, fpscr */
+            for (k = 0; k < 32; k++) { b[2 + 2 * k] = (u32)(t->fpr[k] >> 32); b[3 + 2 * k] = (u32)t->fpr[k]; }
+            b[66] = 0; b[67] = t->fpscr; n = 66;
         }
         if (!n) { b[0] = (u32)KERN_INVALID_ARGUMENT; reply(rp, id, 1, b); return 0; }
         b[0] = 0; b[1] = n; reply(rp, id, 2 + n, b); return 0; }
@@ -965,7 +989,10 @@ static int thread_msg(cpu_t *c, u32 msg, u32 id) {
         if (!t) { b[0] = (u32)KERN_FAILURE; reply(rp, id, 1, b); return 0; }
         if (fl == 1 && n >= 40) {                          /* PPC_THREAD_STATE: srr0 srr1 r0-r31 cr xer lr ctr mq vrsave */
             t->pc = ARG(2); for (k = 0; k < 32; k++) t->gpr[k] = ARG(4 + k);
-            t->cr = ARG(36); t->xer = ARG(37); t->lr = ARG(38); t->ctr = ARG(39); t->vrsave = ARG(41);
+            t->cr = ARG(36); t->xer = ARG(37); t->lr = ARG(38); t->ctr = ARG(39); t->vrsave = ARG(41); t->msr = ARG(3) & 0xffff;
+        } else if (fl == 2 && n >= 66) {                   /* PPC_FLOAT_STATE */
+            for (k = 0; k < 32; k++) t->fpr[k] = (u64)ARG(2 + 2 * k) << 32 | ARG(3 + 2 * k);
+            t->fpscr = ARG(67);
         }
         b[0] = 0; reply(rp, id, 1, b); return 0; }
     case 3612: {                                           /* thread_info(flavor, count) */
@@ -1067,8 +1094,9 @@ static void bs_map(const char *name, char *out, size_t outsz) {
                                           "com.apple.helpd", 0 };
     int i; size_t L = strlen(name);
     if (!getenv("OAH_BS_NOMAP")) {
-        if (!strcmp(name, "AppleSpell") || (L > 17 && !strcmp(name + L - 17, " (Apple)_OpenStep"))) { snprintf(out, outsz, "com.behistun.ppc.%s", name); return; }
-        for (i = 0; mapped[i]; i++) if (!strncmp(name, mapped[i], strlen(mapped[i]))) { snprintf(out, outsz, "com.behistun.ppc.%s", name + 10); return; }
+        if (!strcmp(name, "AppleSpell") || (L > 17 && !strcmp(name + L - 17, " (Apple)_OpenStep"))) { snprintf(out, outsz, "%s.%s", svc_prefix(), name); return; }
+        if (guest_tiger() && !strcmp(name, "com.apple.dockling.server")) { snprintf(out, outsz, "%s.%s", svc_prefix(), name + 10); return; }   /* 10.4's menu extras: today's service had the kernel kill the program (EXC_GUARD) */
+        for (i = 0; mapped[i]; i++) if (!strncmp(name, mapped[i], strlen(mapped[i]))) { snprintf(out, outsz, "%s.%s", svc_prefix(), name + 10); return; }
     }
     snprintf(out, outsz, "%s", name);
 }
@@ -1511,13 +1539,20 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
     if ((option & (MACH_SEND_MSG | MACH_RCV_MSG)) == MACH_RCV_MSG && pthread_main_np() && (!(option & MACH_RCV_TIMEOUT) || timeout > 0)) {
         extern void cgs_guest_idle(void); cgs_guest_idle();   /* the app waits: its next key-down may come (cgs_win.h) */
     }
-    if ((option & (MACH_SEND_MSG | MACH_RCV_MSG)) == MACH_RCV_MSG && pthread_main_np() && cgs_mainrl_on() &&
+    if ((option & (MACH_SEND_MSG | MACH_RCV_MSG)) == MACH_RCV_MSG && t_big && t_big_rcv == rcv_name) {   /* the one that did not fit (below) */
+        free(h); h = t_big; t_big = 0; kr = MACH_MSG_SUCCESS;
+    } else if ((option & (MACH_SEND_MSG | MACH_RCV_MSG)) == MACH_RCV_MSG && pthread_main_np() && cgs_mainrl_on() &&
         (!(option & MACH_RCV_TIMEOUT) || timeout > 50)) {
         /* a plain receive on the main thread waits in slices of 50 ms, the run loop getting its pass
            between them when another thread drew meanwhile; the guest sees one receive */
         uint64_t t0 = mach_absolute_time(); mach_timebase_info_data_t tb; mach_timebase_info(&tb);
-        u32 sl = 50;
+        extern int appkit_input_hot(void);
         for (;;) {
+            u32 sl = appkit_input_hot() ? 8 : 50;
+            if (option & MACH_RCV_TIMEOUT) {
+                uint64_t el = (mach_absolute_time() - t0) * tb.numer / tb.denom / 1000000;
+                if (el < timeout && timeout - el < sl) sl = (u32)(timeout - el);
+            }
             kr = mach_msg((mach_msg_header_t *)h, option | MACH_RCV_TIMEOUT | intr, 0, hroom, rcv_name, sl, notify);
             if (ENV_ONCE("PPCX_RCVLOG")) fprintf(stderr, "[rcv] main %#x on %#x -> %#x id %d after %.1f ms\n", option, rcv_name, kr,
                                                kr ? 0 : ((mach_msg_header_t *)h)->msgh_id, (mach_absolute_time() - t0) * tb.numer / tb.denom / 1e6);
@@ -1526,7 +1561,6 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
             if (option & MACH_RCV_TIMEOUT) {
                 uint64_t el = (mach_absolute_time() - t0) * tb.numer / tb.denom / 1000000;
                 if (el >= timeout) break;
-                sl = timeout - el < 50 ? (u32)(timeout - el) : 50;
             }
         }
     } else if ((option & MACH_SEND_MSG) && is_kobject((mach_msg_header_t *)h)) {
@@ -1583,6 +1617,9 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
         kr = to_guest(h, rmsg, rcv_size);
         TR(1, "[mach] received %d on %#x (%u bytes)%s\n", ((mach_msg_header_t *)h)->msgh_id, ((mach_msg_header_t *)h)->msgh_local_port,
            ((mach_msg_header_t *)h)->msgh_size, kr ? " - too large for the guest" : "");
+        if (kr == MACH_RCV_TOO_LARGE && (option & MACH_RCV_LARGE)) {   /* it stays queued for the next try with a larger buffer (10.4's CFRunLoop: 1 KB first) */
+            st32(rmsg + 4, ((mach_msg_header_t *)h)->msgh_size); t_big = h; t_big_rcv = rcv_name; return kr;
+        }
         if (kr) mach_msg_destroy((mach_msg_header_t *)h);
         else if (g_trace >= 2) { u32 j, gz = ld32(rmsg + 4); fprintf(stderr, "[mach]   guest:"); for (j = 0; j < gz / 4 + 2 && j < 24; j++) fprintf(stderr, " %08x", ld32(rmsg + 4 * j)); fprintf(stderr, "\n"); }
     } else if ((option & MACH_RCV_MSG) && kr == MACH_RCV_TOO_LARGE && (option & MACH_RCV_LARGE)) {
@@ -1607,6 +1644,14 @@ int mach_trap(cpu_t *c, int n) {
     case 29: return (int)g_host;
     case 31: return do_mach_msg(c, 0);
     case 32: return do_mach_msg(c, 1);
+    case 43: {                                             /* map_fd(fd, offset, &addr, findspace, size): a private copy of a file's part */
+        u32 off = c->gpr[4], va = c->gpr[5], n = c->gpr[7], at; ssize_t r; int was0 = mem_mapped(0, 1);
+        if ((off & (GPAGE - 1)) || !n || !mem_mapped(va, 4)) return KERN_INVALID_ARGUMENT;
+        if (!(at = mem_alloc(c->gpr[6] ? 0 : ld32(va), n, c->gpr[6] ? MEM_ANYWHERE : MEM_FIXED_NOREPLACE)) && !zero_ok(ld32(va), c->gpr[6] ? MEM_ANYWHERE : MEM_FIXED_NOREPLACE, was0)) return KERN_NO_SPACE;
+        r = pread((int)c->gpr[3], GPTR(at), n, off);
+        TR(1, "[mem] map_fd(%d, %#x, %#x) -> %08x (%zd bytes)\n", (int)c->gpr[3], off, n, at, r);
+        if (r < 0) { mem_free(at, n); return KERN_INVALID_ARGUMENT; }
+        st32(va, at); return KERN_SUCCESS; }
     case 45: {                                             /* task_for_pid(target, pid, &task): ourselves; others as the host allows */
         mach_port_t t = 0; kern_return_t k;
         if ((pid_t)c->gpr[4] == getpid()) { st32(c->gpr[5], g_task); return 0; }
@@ -1615,7 +1660,12 @@ int mach_trap(cpu_t *c, int n) {
         if (!k) st32(c->gpr[5], t);
         return (int)k; }
     case 46: { int pid = 0; kern_return_t k = pid_for_task(c->gpr[3], &pid); if (!k) st32(c->gpr[4], (u32)pid); return (int)k; }   /* pid_for_task */
-    case 59: case 60: case 61: sched_yield(); return 0;    /* swtch_pri, swtch, thread_switch */
+    case 61:                                       /* thread_switch(thread, option, ms) */
+        /* option 2 (WAIT) is a sleep: 10.4's sleepUntilDate: uses it. Only yielding, the thread behind a turning progress
+           indicator took a whole processor (Classic's preference pane while it looks for system folders) */
+        if (c->gpr[4] == 2) { thread_switch(MACH_PORT_NULL, SWITCH_OPTION_WAIT, c->gpr[5]); return 0; }
+        /* fall through */
+    case 59: case 60: sched_yield(); return 0;             /* swtch_pri, swtch */
     case 89: st32(c->gpr[3], 1); st32(c->gpr[3] + 4, 1); return 0;   /* mach_timebase_info: ns */
     case 90: {                                             /* mach_wait_until(u64 deadline in r3:r4) */
         u64 dl = (u64)c->gpr[3] << 32 | c->gpr[4], t = now_ns();

@@ -30,10 +30,14 @@
          • diagnostics: crash and hang reports, SIGUSR2 thread dumps, PPCX_* traces
 ```
 
-Services that macOS no longer offers in a form 10.6 code understands run as Snow Leopard daemons
+Services that macOS no longer offers in a form 10.6 or 10.4 code understands run as translated daemons
 under ppcx, started by per-user launchd agents (`com.behistun.ppc.pboard`, `.coreservicesd`,
-`.fontd`, `.fontworker`). They start when a PowerPC app looks them up and exit 30 seconds after
-the last PowerPC app quits.
+`.fontd`, `.fontworker` for Snow Leopard, and `com.behistun.classic.*` for Classic). They start on
+demand and exit 30 seconds after the last guest app quits.
+
+**Behistun Subsystem for Classic** (`classic/`) uses the same `ppcx` translator pointed at a Tiger
+10.4 guest root (`/Library/Behistun/Classic`) to run Apple's `TruBlueEnvironment`, with kernel/Blue
+Box emulation in `translator/src/bluebox.c` and user-space TCP/IP networking in `translator/src/bbnet.c`.
 
 ## Launch paths
 
@@ -91,6 +95,8 @@ safe.
 | `ls.c`, `aen.c`, `uti.c`, `clip.c`, `dnd.c`, `fse.c` | Launch Services, Apple Events, UTIs, pasteboard, drag and drop, FSEvents |
 | `svc.c` | keychain, Authorization, printing, power, Help, icons, IOKit, HID, Display Manager |
 | `src/launcher` | Behistun Launcher and Behistun Setup |
+| `translator/src/bluebox.c`, `bbnet.c` | Classic (Mac OS 9) Blue Box kernel emulation and user-space networking |
+| `classic/` | Behistun Subsystem for Classic app, Tiger importer, Classic setup, and shims |
 | `src/rlaunch` | the native front end of launcher apps and patched apps |
 
 More: [translator/README.md](../translator/README.md).

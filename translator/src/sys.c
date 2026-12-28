@@ -66,14 +66,14 @@ static void guest_path(char *p) {
 /* Behistun's coreservicesd agent sees itself as root, as coreservicesd was: its system universe is then not
    the one of the user it serves (both were uid 501's, and FileIDTreeServerInitCallbacks locked the same
    universe twice: every client waited for ever). The host still checks the user's own rights. */
-static int csd_root(void) { static int on = -1; if (on < 0) { const char *a = getenv("OAH_AGENT"); on = a && !strcmp(a, "com.behistun.ppc.coreservicesd") && !getenv("PPCX_NO_CSD_ROOT"); } return on; }
+static int csd_root(void) { static int on = -1; if (on < 0) { const char *a = getenv("OAH_AGENT"); on = a && svc_is_agent("coreservicesd") && !getenv("PPCX_NO_CSD_ROOT"); } return on; }
 /* "/" is this Mac's root for apps and for the coreservicesd agent, not for fontd (whose fonts are the root's).
    The agent holds the session's File Manager universe: with its "/" the root's copy, both volumes were
    /Library/Behistun there, a volume's name found none (FSMakeFSSpec "Macintosh HD:" -43 in every app) and
    the open panels' Go to Folder went nowhere. */
 static int root_is_host(void) {
     static int on = -1;
-    if (on < 0) { const char *a = getenv("OAH_AGENT"); on = !getenv("PPCX_ROOTDIR_ROOT") && (!a || !strcmp(a, "com.behistun.ppc.coreservicesd")); }
+    if (on < 0) { const char *a = getenv("OAH_AGENT"); on = !getenv("PPCX_ROOTDIR_ROOT") && (!a || svc_is_agent("coreservicesd")); }
     return on;
 }
 int sys_root_is_host(void) { return root_is_host(); }
@@ -685,6 +685,31 @@ static int sysctl_route(cpu_t *c, int *mib, u32 namelen, u32 oldp, u32 oldlenp) 
     }
     free(b); return r;
 }
+/* kern.proc.*: the processes, as 10.6's 32-bit struct kinfo_proc (492 bytes; offsets from its compiler). Addresses in the kernel stay 0. */
+static int sysctl_proc(int *mib, u32 namelen, u32 oldp, u32 oldlenp) {
+    size_t len = 0, i, n; struct kinfo_proc *k; u32 cap, o; int j;
+    if (!oldlenp) { errno = EFAULT; return -1; }
+    if (sysctl(mib, namelen, 0, &len, 0, 0)) return -1;
+    len += 16 * sizeof *k; if (!(k = malloc(len))) { errno = ENOMEM; return -1; }
+    if (sysctl(mib, namelen, k, &len, 0, 0)) { free(k); return -1; }
+    n = len / sizeof *k;
+    if (!oldp) { st32(oldlenp, (u32)(n + 5) * 492); free(k); return 0; }     /* (room for some more, as the kernel says) */
+    cap = ld32(oldlenp) / 492;
+    for (i = 0; i < n && i < cap; i++) {
+        struct extern_proc *p = &k[i].kp_proc; struct eproc *e = &k[i].kp_eproc; char login[12] = "", comm[17] = "";
+        o = oldp + (u32)i * 492; memset(g_mem + o, 0, 492);
+        st32(o, (u32)p->p_starttime.tv_sec); st32(o + 4, (u32)p->p_starttime.tv_usec); st32(o + 16, (u32)p->p_flag & ~(u32)P_LP64); st8(o + 20, (u8)p->p_stat);
+        st32(o + 24, (u32)p->p_pid); st32(o + 28, (u32)p->p_oppid); st8(o + 160, p->p_priority); st8(o + 161, p->p_usrpri); st8(o + 162, (u8)p->p_nice);
+        memcpy(comm, p->p_comm, 16); mem_copyout(o + 163, comm, 17); st16(o + 188, p->p_xstat); st16(o + 190, p->p_acflag);
+        st32(o + 280, e->e_pcred.p_ruid); st32(o + 284, e->e_pcred.p_svuid); st32(o + 288, e->e_pcred.p_rgid); st32(o + 292, e->e_pcred.p_svgid);
+        st32(o + 300, (u32)e->e_ucred.cr_ref); st32(o + 304, e->e_ucred.cr_uid); st16(o + 308, (u16)e->e_ucred.cr_ngroups);
+        for (j = 0; j < 16; j++) st32(o + 312 + 4 * (u32)j, e->e_ucred.cr_groups[j]);
+        st32(o + 416, (u32)e->e_ppid); st32(o + 420, (u32)e->e_pgid); st16(o + 424, (u16)e->e_jobc); st32(o + 428, (u32)e->e_tdev); st32(o + 432, (u32)e->e_tpgid);
+        st32(o + 460, (u32)e->e_flag); memcpy(login, e->e_login, sizeof login); mem_copyout(o + 464, login, sizeof login);
+    }
+    st32(oldlenp, (u32)i * 492); free(k);        /* (a buffer that is too small: as many as fit and no error, as on 10.6) */
+    return 0;
+}
 static int do_sysctl(cpu_t *c) {
     u32 namep = A(0), namelen = A(1), oldp = A(2), oldlenp = A(3), k;
     int mib[8];
@@ -710,6 +735,7 @@ static int do_sysctl(cpu_t *c) {
     case 8: return sysctl_int(oldp, oldlenp, 262144);           /* argmax */
     case 10: { char h[256] = ""; gethostname(h, sizeof h); return sysctl_str(c, oldp, oldlenp, h); }
     case 65: return sysctl_str(c, oldp, oldlenp, "10K549");
+    case KERN_PROC: return sysctl_proc(mib, namelen, oldp, oldlenp);
     case 59: return sysctl_quad(oldp, oldlenp, 0);              /* kern.usrstack64 */
     case 35: return sysctl_int(oldp, oldlenp, 0xc0000000u);     /* kern.usrstack (32-bit): the top of the main stack */
     case 18: return sysctl_int(oldp, oldlenp, 16);              /* kern.ngroups */
@@ -825,6 +851,19 @@ static int aio_start(u32 cb, int wr) {
    events yet (nothing changes under the guest's caches). PPCX_NO_FAKE_FSEVENTS=1 disables. */
 static u8 g_fsev[4096];                            /* fds that are the stand-in device or its clones */
 static int fsev_fake(int fd) { return fd >= 0 && fd < 4096 && g_fsev[fd]; }
+/* 10.4 gave every file a resource fork, an empty one too; today's has none until it is created (10.6's File Manager
+   asks for that, 10.4's reported the file missing: SimpleText could save nothing). Read only: an empty file's. */
+static int empty_rsrc(const char *path, int flags) {
+    static const char sfx[] = "/..namedfork/rsrc"; size_t n = strlen(path), k = sizeof sfx - 1; char f[PATH_MAX]; struct stat st; int r;
+    if (n <= k || n >= sizeof f || strcmp(path + n - k, sfx)) { errno = ENOENT; return -1; }
+    snprintf(f, sizeof f, "%.*s", (int)(n - k), path);
+    if (stat(f, &st)) return -1;
+    if (!S_ISREG(st.st_mode)) { errno = ENOENT; return -1; }
+    if ((flags & O_ACCMODE) != O_RDONLY) return open(path, flags | O_CREAT, 0666);
+    snprintf(f, sizeof f, "%s/ppcx-rsrc.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    if ((r = mkstemp(f)) >= 0) unlink(f);
+    return r;
+}
 static int fsev_open(void) { int fd = open("/dev/null", O_RDONLY); if (fd >= 0 && fd < 4096) g_fsev[fd] = 1; return fd; }
 static int fsev_ioctl(int fd, u32 cmd, u32 arg) {
     if (cmd == 0x80107301u) {                      /* FSEVENTS_CLONE(event_list, num_events, depth, int *fd) */
@@ -1550,6 +1589,16 @@ static void fix_browse(struct statfs *f) {
    gives one of them. PPCX_NO_ROOTMERGE: as is. */
 static int g_datafsid_ok; static fsid_t g_datafsid;
 static int root_merge_on(void) { static int on = -1; if (on < 0) { struct statfs d; on = !getenv("PPCX_NO_ROOTMERGE") && !statfs("/System/Volumes/Data", &d) && !strcmp(d.f_mntonname, "/System/Volumes/Data"); if (on) { g_datafsid = d.f_fsid; g_datafsid_ok = 1; } } return on; }
+/* /home -> /System/Volumes/Data/home becomes a self-loop once root_merge merges /System/Volumes/Data into /,
+   causing Tiger CarbonCore's FSResolveAliasFile to recurse until stack overflow when switching to Macintosh HD. */
+static int is_data_self_link(const char *hp) {
+    char t[PATH_MAX]; ssize_t n;
+    if (!hp || hp[0] != '/' || !root_merge_on()) return 0;
+    n = readlink(hp, t, sizeof t - 1);
+    if (n <= 20) return 0;
+    t[n] = 0;
+    return !strncmp(t, "/System/Volumes/Data/", 21) && !strcmp(t + 20, hp);
+}
 static void root_merge(struct statfs *f) {
     if (!root_merge_on()) return;
     if (!strcmp(f->f_mntonname, "/System/Volumes/Data")) { snprintf(f->f_mntonname, sizeof f->f_mntonname, "/"); f->f_flags &= ~(u32)MNT_DONTBROWSE; }
@@ -1563,6 +1612,7 @@ static const char *fstype_10_6(const struct statfs *f, u32 *type) {
     static int off = -1; if (off < 0) off = getenv("PPCX_NO_APFS_HFS") ? 1 : 0;
     *type = f->f_type;
     if (!off && !strcmp(f->f_fstypename, "apfs")) { *type = 17; return "hfs"; }   /* (17: hfs's type number) */
+    if (!off && guest_tiger() && !strcmp(f->f_fstypename, "exfat")) return "msdos";   /* 10.4 didn't know exFAT: its disks were missing in Mac OS 9 */
     return f->f_fstypename;
 }
 /* struct statfs64 (the 64-bit-inode statfs, 2168 bytes), big-endian; paths are guest paths */
@@ -1794,6 +1844,7 @@ static void sys_call_x(cpu_t *c) {
     }
     if (num == 0x7ff1) { c->cthread = A(0); c->pc += 4; return; }   /* thread_fast_set_cthread_self */
     if (num == 0x7ff2) { c->gpr[3] = c->cthread; c->pc += 4; return; }
+    if (bb_syscall(c, (u32)num)) return;
     if (num == 0) {                                                 /* syscall(n, ...): shift */
         int k; num = (s32)A(0);
         for (k = 0; k < 7; k++) A(k) = A(k + 1);
@@ -1851,7 +1902,13 @@ static void sys_call_x(cpu_t *c) {
         {   int seed_skip(const char *); char sp[PATH_MAX];
             if (seed_skip(sys_path(GSTR(0), sp, sizeof sp))) { TR(1, "[sys] open %s: a privacy-protected folder, skipped by the seeding scan\n", sp); errno = EPERM; ret(c, -1); return; } }
         if (!strcmp(GSTR(0), "/dev/fsevents") && !getenv("PPCX_NO_FAKE_FSEVENTS")) { r = fsev_open(); TR(1, "[sys] open /dev/fsevents -> %d (stand-in)\n", r); ret(c, r); return; }
-        {   const char *hp = sys_path(GSTR(0), p1, sizeof p1); media_fetch(hp); r = open(hp, (int)A(1), (int)A(2));
+        {   const char *hp = sys_path(GSTR(0), p1, sizeof p1); media_fetch(hp);
+            /* CarbonCore locks the "._" file (O_EXLOCK) that holds a resource fork on FAT, exFAT or a network disk. Today's macOS reads the attributes in there itself,
+               under the same lock, whenever the file is opened for writing or listed: the program waited for itself for ever, in the kernel, and so did ls.
+               ponytail: no lock on it at all; two programs writing one resource fork there are not kept apart */
+            {   const char *bn = strrchr(hp, '/'); if (!strncmp(bn ? bn + 1 : hp, "._", 2)) A(1) &= ~(u32)(O_EXLOCK | O_SHLOCK); }
+            r = open(hp, (int)A(1), (int)A(2));
+            if (r < 0 && errno == ENOENT && guest_tiger()) r = empty_rsrc(hp, (int)A(1));
             if (r < 0 && errno == EROFS && hp[0] == '/' && hp[1] && !strchr(hp + 1, '/')) {
                 char d[PATH_MAX], rp[PATH_MAX], bd[PATH_MAX];
                 if (ro_root_dir(d, sizeof d)) {
@@ -2036,8 +2093,8 @@ static void sys_call_x(cpu_t *c) {
         char nm[64]; const char *pre = getenv("PPCX_SHM_PREFIX"); int fd;
         if (getenv("PPCX_NO_SHM")) { ret_err(c, ENOSYS); return; }
         /* (the pasteboard's segments, CFPBS:<uid>:, are shared by pboard and its clients: unprefixed, as the
-           first engine named them) */
-        snprintf(nm, sizeof nm, "%s%s", !strncmp(GSTR(0), "CFPBS:", 6) && !getenv("PPCX_SHM_PREFIX") ? "" : pre ? pre : "pX", GSTR(0));
+           first engine named them. 10.4's have a layout of their own) */
+        snprintf(nm, sizeof nm, "%s%s", !strncmp(GSTR(0), "CFPBS:", 6) && !guest_tiger() && !getenv("PPCX_SHM_PREFIX") ? "" : pre ? pre : "pX", GSTR(0));
         if (strlen(nm) > 31) nm[31] = 0;            /* (PSHMNAMLEN) */
         if (num == 267) { ret(c, shm_unlink(nm)); return; }
         office_stale(GSTR(0));
@@ -2150,7 +2207,7 @@ static void sys_call_x(cpu_t *c) {
                 memcpy(GPTR(A(1)), o, (size_t)n); ret(c, n); return;
             }
         }
-        ret(c, readlink(sys_lpath(gp, p1, sizeof p1), (char *)GPTR(A(1)), A(2))); return; }
+        { const char *lp = sys_lpath(gp, p1, sizeof p1); if (is_data_self_link(lp)) { ret_err(c, EINVAL); return; } ret(c, readlink(lp, (char *)GPTR(A(1)), A(2))); return; } }
     case 60: ret_ok(c, (u32)umask((mode_t)A(0))); return;
     case 73: mem_free(A(0), A(1)); ret_ok(c, 0); return;            /* munmap */
     case 74: {                                                      /* mprotect (mem.c: enforced for data pages) */
@@ -2186,6 +2243,17 @@ static void sys_call_x(cpu_t *c) {
             }
             st64(a + 24, (u64)fs.fst_bytesalloc);
             ret(c, r);
+        }
+        else if (cmd == 46 || cmd == 47) {          /* F_READBOOTSTRAP, F_WRITEBOOTSTRAP of an HFS disk's first 1024 bytes (offset (8), length, buffer), gone
+                                                       from today's kernel. Apple's Mac OS 9 installers in Classic write the boot blocks last, and removed everything
+                                                       again as that failed (-20). No Mac that runs this starts from them: kept for reading back only.
+                                                       ponytail: of one disk, until this program ends */
+            static u8 bb[1024]; static dev_t dev; struct stat st; u32 a = A(2), n = ld32(a + 8), p = ld32(a + 12); u64 o = ld64(a);
+            if (fstat((int)A(0), &st)) { ret(c, -1); return; }
+            if (o > sizeof bb || n > sizeof bb - o || !mem_mapped(p, n)) { ret_err(c, EINVAL); return; }
+            if (st.st_dev != dev) { dev = st.st_dev; memset(bb, 0, sizeof bb); }
+            if (cmd == 47) memcpy(bb + o, GPTR(p), n); else mem_copyout(p, bb + o, n);
+            ret_ok(c, 0);
         }
         else if (cmd == F_NOCACHE || cmd == F_RDAHEAD || cmd == 44 /* F_ADDFILESIGS */ || cmd == 59 || cmd == 61) ret_ok(c, 0);
         else { TR(1, "[sys] fcntl cmd %d\n", cmd); ret_err(c, EINVAL); }
@@ -2261,7 +2329,7 @@ static void sys_call_x(cpu_t *c) {
         if (A(1) == 4) { ret_err(c, EPERM); return; }               /* CS_OPS_PIDPATH (10.6: EPERM) */
         if (A(1) == 5) { ret_err(c, EBADEXEC); return; }            /* CS_OPS_CDHASH of an unsigned program */
         ret_err(c, EINVAL); return;
-    case 188: case 190: if ((num == 188 ? stat : lstat)(media_fetch_p((num == 188 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1)), &st)) ret(c, -1); else { put_stat(A(1), &st); ret_ok(c, 0); } return;
+    case 188: case 190: { const char *hp = media_fetch_p((num == 188 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1)); if (((num == 188 || is_data_self_link(hp)) ? stat : lstat)(hp, &st)) ret(c, -1); else { put_stat(A(1), &st); ret_ok(c, 0); } return; }
     case 189: if (fstat((int)A(0), &st)) ret(c, -1); else { put_stat(A(1), &st); ret_ok(c, 0); } return;
     /* The *_extended calls (10.6's, with a kauth filesec for ACLs): copyfile(3) begins with stat64_extended /
        lstat64_extended, which had no case (ENOSYS) - NSFileManager's copyItemAtPath and every copyfile failed
@@ -2314,7 +2382,7 @@ static void sys_call_x(cpu_t *c) {
     case 278: ret_ok(c, (u32)umask((mode_t)A(0))); return;          /* umask_extended(newmask, xsec) */
     case 291: ret(c, mkfifo(ab_path(GSTR(0), p1, sizeof p1), (mode_t)(A(3) & 07777))); return;   /* mkfifo_extended(path, uid, gid, mode, xsec) */
     case 292: ret(c, mkdir(ab_path(GSTR(0), p1, sizeof p1), (mode_t)(A(3) & 07777))); return;    /* mkdir_extended(path, uid, gid, mode, xsec) */
-    case 338: case 340: if ((num == 338 ? stat : lstat)(media_fetch_p((num == 338 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1)), &st)) { int e_ = errno; TR(1, "[sys] stat64 %s -> errno %d\n", p1, e_); errno = e_; ret(c, -1); } else { put_stat64(A(1), &st); ret_ok(c, 0); } return;
+    case 338: case 340: { const char *hp = media_fetch_p((num == 338 ? sys_path : sys_lpath)(GSTR(0), p1, sizeof p1)); if (((num == 338 || is_data_self_link(hp)) ? stat : lstat)(hp, &st)) { int e_ = errno; TR(1, "[sys] stat64 %s -> errno %d\n", p1, e_); errno = e_; ret(c, -1); } else { put_stat64(A(1), &st); ret_ok(c, 0); } return; }
     case 339: if (fstat((int)A(0), &st)) ret(c, -1); else { put_stat64(A(1), &st); ret_ok(c, 0); } return;
     case 194: { struct rlimit rl; if (getrlimit((int)A(0), &rl)) { ret(c, -1); return; }
         if (rl.rlim_cur > 0x7fffffffffffffffull) rl.rlim_cur = 0x7fffffffffffffffull;
@@ -2388,7 +2456,7 @@ static void sys_call_x(cpu_t *c) {
     case 16: ret(c, chown(sys_path(GSTR(0), p1, sizeof p1), (uid_t)A(1), (gid_t)A(2))); return;
     case 142: { uuid_t u; struct timespec ts = { 0, 0 }; if (gethostuuid(u, &ts)) { ret(c, -1); return; } mem_copyout(A(0), u, 16); ret_ok(c, 0); return; }
     case 220:                                                                         /* getattrlist */
-        if (A(4) & 1 /* FSOPT_NOFOLLOW */) { ret(c, attr_get(c, sys_lpath(GSTR(0), p1, sizeof p1), -1)); return; }
+        if (A(4) & 1 /* FSOPT_NOFOLLOW */) { const char *hp = sys_lpath(GSTR(0), p1, sizeof p1); if (is_data_self_link(hp)) c->gpr[7] &= ~1u; ret(c, attr_get(c, hp, -1)); return; }
         ret(c, attr_get(c, sys_path(GSTR(0), p1, sizeof p1), -1)); return;
     case 221: ret(c, attr_set(c, sys_path(GSTR(0), p1, sizeof p1), -1)); return;   /* setattrlist */
     case 223: {                                                                       /* exchangedata(path1, path2, options) */
@@ -2417,6 +2485,8 @@ static void sys_call_x(cpu_t *c) {
         {   int o = 0;
             for (k = 0; k < m; k++) {
                 if (root_merge_on() && !strcmp(f[k].f_mntonname, "/System/Volumes/Data")) continue;
+                /* 10.4 knows no hidden volumes: its programs listed macOS's own ("VM", "Preboot") as disks */
+                if (guest_tiger() && (f[k].f_flags & MNT_DONTBROWSE) && !strncmp(f[k].f_mntonname, "/System/", 8)) continue;
                 if ((u32)(o + 1) * 272 > A(1)) break;
                 fix_rdonly(&f[k], 0); fix_browse(&f[k]); root_merge(&f[k]); put_statfs32(A(0) + 272 * (u32)o, &f[k]); o++;
             }

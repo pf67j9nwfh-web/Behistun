@@ -7,6 +7,8 @@
 # the Command Line Tools.
 #
 # usage: ./install.sh SL-EXPORT.tar.gz [--root DIR] [--no-agents] [--no-apps]
+#        ./install.sh --base              (only what both subsystems share, and Behistun Subsystem for Classic,
+#                                         which needs no Snow Leopard; its own Setup takes Tiger and Mac OS 9)
 #        ./install.sh --update            (re-install this repository's files into an existing root)
 #        sudo ./install.sh SL-EXPORT --system    (for every user account; the installer package does this)
 #
@@ -22,18 +24,21 @@
 # Without --system nothing here needs administrator rights. Everything goes into one folder plus
 # ~/Library/LaunchAgents/com.behistun.ppc.*.plist; uninstall.sh removes both.
 set -e
+# (set -e ends the script without a word: say where, the log is all a user can send)
+trap 'echo "error: install.sh stopped at line $LINENO (status $?): $BASH_COMMAND" >&2' ERR
 umask 022   # (sudo can run this with 077: the apps and links must be readable by everyone)
 REPO="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$HOME/Library/Behistun"
-EXPORT=""; AGENTS=1; APPS=1; UPDATE=0; SYSTEM=0
+EXPORT=""; AGENTS=1; APPS=1; UPDATE=0; SYSTEM=0; BASE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="$2"; shift;;
     --no-agents) AGENTS=0;;
     --no-apps) APPS=0;;
     --update) UPDATE=1;;
+    --base) BASE=1;;
     --system) SYSTEM=1; ROOT=/Library/Behistun;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0;;
     *) [ -z "$EXPORT" ] || { echo "error: one Snow Leopard export only ($EXPORT, $1)" >&2; exit 1; }
        EXPORT="$1";;
   esac
@@ -86,7 +91,13 @@ setup_python() {
   "$PY" -c 'import sys, struct, gzip, plistlib' || die "Python 2 ($PY) does not run"
 }
 
-if [ $UPDATE = 0 ]; then
+if [ $BASE = 1 ]; then
+  [ -z "$EXPORT" ] && [ $UPDATE = 0 ] || die "--base takes no Snow Leopard export"
+  # (with Snow Leopard's files there, --update is the one that keeps them in step)
+  [ ! -d "$ROOT/System/Library/Frameworks/Carbon.framework" ] || die "$ROOT has the Mac OS X subsystem already: use --update"
+  mkdir -p "$ROOT"
+  install_ppcx
+elif [ $UPDATE = 0 ]; then
   [ -n "$EXPORT" ] || die "give the Snow Leopard export: ./install.sh Behistun-SL-export.tar.gz"
   [ -e "$EXPORT" ] || die "$EXPORT not found"
   mkdir -p "$ROOT"
@@ -241,7 +252,7 @@ if [ -d "$ROOT/Library/Fonts" ] && [ -d /Library/Fonts ]; then
 fi
 # current time zone rules for ICU 4.0 (CFTimeZone, NSTimeZone): Snow Leopard's icudt40b.dat has
 # tzdata 2008c, and ICU prefers a loose zoneinfo.res next to it (tools/tz/build.sh)
-if [ -f "$REPO/tools/tz/zoneinfo.res" ]; then
+if [ $BASE = 0 ] && [ -f "$REPO/tools/tz/zoneinfo.res" ]; then
   mkdir -p "$ROOT/usr/share/icu/icudt40b"
   install -m 644 "$REPO/tools/tz/zoneinfo.res" "$ROOT/usr/share/icu/icudt40b/zoneinfo.res"
 fi
@@ -261,7 +272,7 @@ done
 # Intel-only, so ours (src/ilmbplugins, built on Snow Leopard) go in the root's Plug-Ins folder, which PowerPC apps
 # see in place of this Mac's. They read iPhoto's and iTunes' library XML, which Behistun Media writes from Photos and
 # Music (src/mediabridge; ppcx starts it: translator/src/media.c).
-if [ -d "$REPO/bin/ilmbplugins" ]; then
+if [ $BASE = 0 ] && [ -d "$REPO/bin/ilmbplugins" ]; then
   ILMB="$ROOT/Library/Application Support/iLifeMediaBrowser/Plug-Ins"
   mkdir -p "$ILMB"
   rm -rf "$ILMB"/Behistun\ *.ilmbplugin
@@ -274,6 +285,13 @@ fi
 if [ -d "$REPO/bin/Behistun Panel.app" ]; then
   rm -rf "$ROOT/native/Behistun Panel.app"
   cp -R "$REPO/bin/Behistun Panel.app" "$ROOT/native/Behistun Panel.app"
+fi
+# Behistun Subsystem for Classic (Mac OS 9 programs): does nothing until its own Setup, which it opens when it is first
+# used, has put Tiger's files into ROOT/Classic and a Mac OS 9 into the user's Library/Application Support/Behistun
+# Subsystem for Classic (classic/README.md)
+if [ -d "$REPO/bin/Behistun Subsystem for Classic.app" ]; then
+  rm -rf "$ROOT/native/Behistun Subsystem for Classic.app"
+  cp -R "$REPO/bin/Behistun Subsystem for Classic.app" "$ROOT/native/Behistun Subsystem for Classic.app"
 fi
 if [ -d "$REPO/bin/versioncue" ]; then
   mkdir -p "$ROOT/versioncue"
@@ -288,6 +306,7 @@ fi
 # Behistun Preference Pane Viewer is part of Behistun Launcher now (File > Preference Panes)
 rm -rf "${APPDIR:?}/Behistun Preference Pane Viewer.app"
 
+if [ $BASE = 0 ]; then   # (what needs Snow Leopard)
 say "Building the guest-toolbox overlay and bridge marks..."
 ( cd "$ROOT" && export PYTHON="$PY" && "$PY" genbridges.py bridges.spec >/dev/null && bash mkgtb.sh >/dev/null &&
   grep ' gtb/' bridges_patch.sh > .gtb_patch.sh && bash .gtb_patch.sh >/dev/null && rm -f .gtb_patch.sh ) ||
@@ -306,7 +325,14 @@ if [ -f "$REPO/import/expected.sha1" ]; then
       while IFS= read -r a; do (cd "$ROOT" && echo "$a" | shasum -c -s) && echo ok; done | grep -q ok && ok=1
     [ $ok = 1 ] || echo "$l"
   done || true)
-  [ -z "$bad" ] || { echo "$bad"; die "verification failed: the files above differ from this release"; }
+  if [ -n "$bad" ]; then
+    echo "$bad"
+    # An update doesn't touch Snow Leopard's own files: one that differs did so before, and stopping here left
+    # the permissions and the agents undone as well.
+    [ $UPDATE = 1 ] || die "verification failed: the files above differ from this release"
+    echo "WARNING: the files above differ from this release. If PowerPC apps don't work, run Behistun Setup again with the Snow Leopard files."
+  fi
+fi
 fi
 
 if [ $SYSTEM = 1 ]; then
@@ -314,11 +340,13 @@ if [ $SYSTEM = 1 ]; then
   # readable and runnable by everyone
   say "Setting permissions for all users..."
   mkdir -p "$ROOT/apps"
-  chown -R root:admin "$ROOT"
-  chmod -R u+rwX,g+rwX,o+rX,o-w "$ROOT"
+  # (a locked file, or one a helper removes meanwhile, is named in the log; it doesn't fail the install)
+  chflags -R nouchg "$ROOT" 2>/dev/null || true
+  chown -R root:admin "$ROOT" || say "The owner of some files could not be set (see above)."
+  chmod -R u+rwX,g+rwX,o+rX,o-w "$ROOT" || say "The permissions of some files could not be set (see above)."
   if [ -d /Applications/Behistun ]; then
-    chown -R root:admin /Applications/Behistun
-    chmod -R u+rwX,g+rwX,o+rX,o-w /Applications/Behistun
+    chown -R root:admin /Applications/Behistun || say "The owner of some launchers could not be set (see above)."
+    chmod -R u+rwX,g+rwX,o+rX,o-w /Applications/Behistun || say "The permissions of some launchers could not be set (see above)."
   fi
 fi
 # Behistun Setup ran Snow Leopard's Python as root with the user's HOME, and ppcx made its wrapper bundle there:
@@ -349,13 +377,13 @@ if [ $AGENTS = 1 ]; then
       if [ -e "$a" ]; then
         if [ $SYSTEM = 1 ]; then
           u=$(console_user); uid=$(id -u "$u" 2>/dev/null || echo)
-          [ -n "$uid" ] && [ "$uid" != 0 ] && launchctl bootout "gui/$uid/$(basename "$t" .plist)" 2>/dev/null
+          [ -n "$uid" ] && [ "$uid" != 0 ] && launchctl bootout "gui/$uid/$(basename "$t" .plist)" 2>/dev/null || true   # (not loaded: fine)
         else
-          launchctl unload "$a" 2>/dev/null
+          launchctl unload "$a" 2>/dev/null || true
         fi
         rm -f "$a"
       fi
-      say "Not installing $(basename "$t" .plist): $prog is not in this Snow Leopard import (import it again with Behistun Setup)."
+      [ $BASE = 1 ] || say "Not installing $(basename "$t" .plist): $prog is not in this Snow Leopard import (import it again with Behistun Setup)."
       continue
     fi
     if [ $SYSTEM = 1 ]; then
@@ -373,16 +401,18 @@ if [ $AGENTS = 1 ]; then
       mv -f "$a.new" "$a"
       if [ -n "$uid" ] && [ "$uid" != 0 ]; then
         for i in 1 2 3 4 5 6 7 8 9 10; do
-          launchctl bootstrap "gui/$uid" "$a" 2>/dev/null
+          # (|| true: set -e ended the whole install here, and the installer package with it, when an agent was
+          # still stopping or the person had turned Behistun off in System Settings > Login Items)
+          launchctl bootstrap "gui/$uid" "$a" 2>/dev/null || true
           launchctl print "gui/$uid/$(basename "$t" .plist)" >/dev/null 2>&1 && break
           sleep 0.5
         done
-        launchctl print "gui/$uid/$(basename "$t" .plist)" >/dev/null 2>&1 || say "Could not load $(basename "$t" .plist); it is loaded at the next login."
+        launchctl print "gui/$uid/$(basename "$t" .plist)" >/dev/null 2>&1 || say "Could not load $(basename "$t" .plist); it is loaded at the next login (if Behistun is allowed in System Settings > General > Login Items)."
       fi
     else
       launchctl unload "$a" 2>/dev/null || true
       mv -f "$a.new" "$a"
-      launchctl load "$a"
+      launchctl load "$a" || true
     fi
   done
 fi
@@ -417,12 +447,13 @@ fi
 # Framework links the manifest does not carry (Versions/Current, Resources, the binary): without them
 # 10.6's CFBundle made no bundle of Quartz's QuickLookUI, and Open dialog previews said "Can't load
 # Display Bundles" (tools/fix_fwlinks.sh)
-[ -f "$REPO/tools/fix_fwlinks.sh" ] && bash "$REPO/tools/fix_fwlinks.sh" "$ROOT" | tail -1
+[ $BASE = 0 ] && [ -f "$REPO/tools/fix_fwlinks.sh" ] && bash "$REPO/tools/fix_fwlinks.sh" "$ROOT" | tail -1
 # An export from a source without iWork '09 (an install DVD) carried its manifest links only: a folder of
 # dangling links that hid the real iWork installed later (export_from_sl.py no longer makes them).
 IW="$ROOT/Library/Application Support/iWork '09"
 if [ -d "$IW" ] && [ -z "$(find "$IW" -type f -print -quit)" ]; then rm -rf "$IW"; say "Removed an empty iWork '09 folder (links only) from the Snow Leopard files"; fi
 say "Done."
+[ $BASE = 1 ] && { echo "Choose the subsystem to install:   open \"$APPDIR/Behistun Launcher.app\""; exit 0; }
 echo "Run a PowerPC app:   open \"$APPDIR/Behistun Launcher.app\"   (or: $ROOT/behistun /path/App.app)"
 echo "Command-line tools:  $ROOT/behistun /path/to/tool ARGS"
 echo "Patch an app so a double-click just works:   $ROOT/rpython $ROOT/behistun_patch.py /path/App.app"

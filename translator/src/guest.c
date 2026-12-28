@@ -73,7 +73,7 @@ u32 guest_call(cpu_t *c, u32 fn, int n, const u32 *args) {
         int stop = c->stop, code = c->exit_code;
         u64 ninsn = c->ninsn;
         *c = save;
-        c->ninsn = ninsn; c->stop = stop; c->exit_code = code;
+        c->ninsn = ninsn; c->stop = stop; bb_rekick(c); c->exit_code = code;
         c->ret_r4 = r4; c->ret_f1 = f1;
         return r3;
     }
@@ -432,6 +432,15 @@ static CFDictionaryRef clv_gestalt(const char *plist) {
     return out;
 }
 extern char g_root[];
+/* the system in the root is Tiger (the Classic subsystem's), not Snow Leopard: fixes for what 10.6 dropped or changed don't apply */
+int guest_tiger(void) {
+    static int v = -1; char p[1100], b[2048]; int fd; ssize_t n = 0;
+    if (v >= 0) return v;
+    snprintf(p, sizeof p, "%s/System/Library/CoreServices/SystemVersion.plist", g_root);
+    if ((fd = open(p, O_RDONLY)) >= 0) { n = read(fd, b, sizeof b - 1); close(fd); }
+    b[n > 0 ? n : 0] = 0;
+    return v = strstr(b, "<string>10.4") != 0;
+}
 static void gestalt_register_missing(cpu_t *c) {
     static int done;
     static const char *umbrellas[] = { "", "Carbon.framework/Versions/A/Frameworks/", "CoreServices.framework/Versions/A/Frameworks/",
@@ -440,7 +449,7 @@ static void gestalt_register_missing(cpu_t *c) {
     char dir[2048], gp[2048], key[16];
     u32 fget, fnew, fsel, args[2], m, resp;
     int u, added = 0;
-    if (done || getenv("PPCX_NO_GESTALTCLV")) return;
+    if (done || guest_tiger() || getenv("PPCX_NO_GESTALTCLV")) return;
     fget = guest_sym("CarbonCore", "_Gestalt"); fnew = guest_sym("CarbonCore", "_NewGestaltValue"); fsel = guest_sym("CarbonCore", "_NewGestalt");
     if (!fget || !fnew) return;
     done = 1;
@@ -657,7 +666,7 @@ void appkit_host_menubar(int hide);
 static void fix_hidembar(cpu_t *c) { (void)c; if (g_appkit_on) appkit_host_menubar(1); }
 static void fix_showmbar(cpu_t *c) { (void)c; if (g_appkit_on) appkit_host_menubar(0); }
 void appkit_set_ui_mode(u32 mode, u32 opts);
-static void fix_setuimode(cpu_t *c) { if (g_appkit_on) appkit_set_ui_mode(c->gpr[3], c->gpr[4]); }
+static void fix_setuimode(cpu_t *c) { if (g_appkit_on || g_blue) appkit_set_ui_mode(c->gpr[3], c->gpr[4]); }
 static void fix_showhide_mbar(cpu_t *c) { u32 r3 = c->gpr[3], r4 = c->gpr[4]; if (r4 & 0xff) mbar_nudge(c, r3); c->gpr[3] = r3; c->gpr[4] = r4; }
 static void fix_transwin_mbar(cpu_t *c) {
     u32 r[6], i; for (i = 0; i < 6; i++) r[i] = c->gpr[3 + i];
@@ -1966,21 +1975,22 @@ void guest_init(void) {
 /* ================= CF objects across the boundary (liboah oah_cf_to_guest, oah_guest_str_native) =================
    The guest has its own CoreFoundation: a native CF object is rebuilt with the guest's CF functions
    (strings, numbers, booleans, arrays, dictionaries; anything else becomes NULL). */
-enum { G_DICT_NEW, G_DICT_SET, G_ARR_NEW, G_ARR_ADD, G_NUM_NEW, G_STR_NEW, G_RELEASE, G_DKEYCB, G_DVALCB, G_ACB, G_TRUE, G_FALSE, G_NCF };
+enum { G_DICT_NEW, G_DICT_SET, G_ARR_NEW, G_ARR_ADD, G_NUM_NEW, G_STR_NEW, G_RELEASE, G_DKEYCB, G_DVALCB, G_ACB, G_TRUE, G_FALSE, G_DATE_NEW, G_NCF };
 static const char *g_cf_fn_names[G_NCF] = { "_CFDictionaryCreateMutable", "_CFDictionarySetValue", "_CFArrayCreateMutable", "_CFArrayAppendValue",
     "_CFNumberCreate", "_CFStringCreateWithCString", "_CFRelease", "_kCFTypeDictionaryKeyCallBacks", "_kCFTypeDictionaryValueCallBacks",
-    "_kCFTypeArrayCallBacks", "_kCFBooleanTrue", "_kCFBooleanFalse" };
+    "_kCFTypeArrayCallBacks", "_kCFBooleanTrue", "_kCFBooleanFalse", "_CFDateCreate" };
 static u32 g_cf_fns[G_NCF]; static int g_cf_state;
 static int gcf_load(void) {
-    int i;
+    int i, st = 1;       /* (g_cf_state last: another thread may ask meanwhile) */
     if (g_cf_state) return g_cf_state == 1;
     if (!guest_sym("CoreFoundation", "_CFRelease")) return 0;   /* not loaded yet: try again later */
-    g_cf_state = 1;
-    for (i = 0; i < G_NCF; i++) if (!(g_cf_fns[i] = guest_sym("CoreFoundation", g_cf_fn_names[i]))) g_cf_state = 2;
-    return g_cf_state == 1;
+    for (i = 0; i < G_NCF; i++) if (!(g_cf_fns[i] = guest_sym("CoreFoundation", g_cf_fn_names[i]))) st = 2;
+    __atomic_store_n(&g_cf_state, st, __ATOMIC_RELEASE);
+    return st == 1;
 }
 static u32 guest_cf_call(cpu_t *c, int f, int n, u32 a0, u32 a1, u32 a2, u32 a3) { u32 a[4] = { a0, a1, a2, a3 }; return guest_call(c, g_cf_fns[f], n, a); }
 void guest_cf_release(cpu_t *c, u32 o) { if (o && gcf_load()) guest_cf_call(c, G_RELEASE, 1, o, 0, 0, 0); }
+u32 ls_asn_from_native(cpu_t *c, CFTypeRef o);
 u32 guest_cf_from_native(cpu_t *c, CFTypeRef o) {
     CFTypeID t;
     u32 m, r = 0;
@@ -1995,6 +2005,9 @@ u32 guest_cf_from_native(cpu_t *c, CFTypeRef o) {
         u32 be = guest_scratch(8);
         if (CFNumberIsFloatType((CFNumberRef)o)) { double d; u64 u; CFNumberGetValue((CFNumberRef)o, kCFNumberFloat64Type, &d); memcpy(&u, &d, 8); st64(be, u); r = guest_cf_call(c, G_NUM_NEW, 3, 0, kCFNumberFloat64Type, be, 0); }
         else { long long v; CFNumberGetValue((CFNumberRef)o, kCFNumberSInt64Type, &v); st64(be, (u64)v); r = guest_cf_call(c, G_NUM_NEW, 3, 0, kCFNumberSInt64Type, be, 0); }
+    } else if (t == CFDateGetTypeID()) {
+        double d = CFDateGetAbsoluteTime((CFDateRef)o); u64 f1 = c->fpr[1];
+        memcpy(&c->fpr[1], &d, 8); r = guest_cf_call(c, G_DATE_NEW, 1, 0, 0, 0, 0); c->fpr[1] = f1;
     } else if (t == CFArrayGetTypeID()) {
         CFIndex i, n = CFArrayGetCount((CFArrayRef)o);
         r = guest_cf_call(c, G_ARR_NEW, 3, 0, 0, g_cf_fns[G_ACB], 0);
@@ -2019,7 +2032,7 @@ u32 guest_cf_from_native(cpu_t *c, CFTypeRef o) {
             if (gv) guest_cf_call(c, G_RELEASE, 1, gv, 0, 0, 0);
         }
         free(k);
-    }
+    } else r = ls_asn_from_native(c, o);      /* (an application's LSASN: bridge.c) */
     guest_scratch_release(m);
     return r;
 }

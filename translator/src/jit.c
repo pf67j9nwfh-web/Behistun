@@ -23,16 +23,23 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <libkern/OSCacheControl.h>
+#include <setjmp.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
 
 #define JIT_MAXB 64
-#define ARENA (1024u << 20)                        /* (blocks branch directly to the stubs, which are emitted again every 96 MB to stay in reach) */
+#define ARENA (1024u << 20)
+/* The arena is filled part by part (blocks branch directly to the stubs, so each part has its own copy in reach). When all are full the
+   oldest is emptied and filled again (evict): Mac OS 9's 68k emulator writes new code all the time, some 10 MB of translations each time a
+   program starts, and what came after the arena was full used to stay with the interpreter. PPCX_JITMB=n: an arena of n MB. */
+#define NPART 256                                  /* (many: a waiting thread keeps the parts its callers are in, and Classic has some 30 threads) */
 typedef void (*block_fn)(cpu_t *, u8 *);
 typedef struct { u32 pc; block_fn fn; } jent_t;
 #define HBITS 20
 static jent_t g_block_cache[1 << HBITS] __attribute__((aligned(16)));   /* direct-mapped by pc (16-byte entries: read with one ldp) */
 static pthread_mutex_t g_jit_lock = PTHREAD_MUTEX_INITIALIZER;
 void jit_fork(int ph) { if (ph == 0) pthread_mutex_lock(&g_jit_lock); else if (ph == 1) pthread_mutex_unlock(&g_jit_lock); else pthread_mutex_init(&g_jit_lock, 0); }
-static u8 *g_arena; static size_t g_used;
+static u8 *g_arena;
 static int g_jit_enabled = -1;
 static u32 g_code_lo = 0xffffffffu, g_code_hi;                 /* the guest code translated so far */
 static unsigned long g_nblocks, g_ninsn_native, g_ninsn_interp, g_lookups_miss, g_refound, g_invscans;
@@ -41,6 +48,7 @@ static unsigned long g_nblocks, g_ninsn_native, g_ninsn_interp, g_lookups_miss, 
    found again here instead of being translated anew (a big app has far more blocks than the cache) */
 static jent_t *g_all_blocks; static size_t g_all_blocks_cap, g_nall_blocks;
 static u8 g_codepg[1u << 20 >> 3];                 /* guest 4 KB pages that hold translated code */
+static u8 g_codeln[1u << 24];                      /* the same for each 32-byte line (zero-fill memory, mostly never touched) */
 static size_t all_slot(u32 pc) { return (size_t)((pc >> 2) * 2654435761u) & (g_all_blocks_cap - 1); }
 static block_fn all_find(u32 pc) {
     size_t i;
@@ -51,8 +59,9 @@ static block_fn all_find(u32 pc) {
 static void all_put(u32 pc, block_fn fn) {
     size_t i;
     if ((g_nall_blocks + 1) * 2 > g_all_blocks_cap) {             /* grow (deleted slots dropped) */
-        jent_t *o = g_all_blocks; size_t oc = g_all_blocks_cap, k;
-        g_all_blocks_cap = oc ? oc * 2 : 1 << 16; g_all_blocks = calloc(g_all_blocks_cap, sizeof *g_all_blocks); g_nall_blocks = 0;
+        jent_t *o = g_all_blocks; size_t oc = g_all_blocks_cap, k, live = 0;
+        for (k = 0; k < oc; k++) live += o[k].pc > 1;
+        g_all_blocks_cap = !oc ? 1 << 16 : live * 4 > oc ? oc * 2 : oc; g_all_blocks = calloc(g_all_blocks_cap, sizeof *g_all_blocks); g_nall_blocks = 0;
         for (k = 0; k < oc; k++) if (o[k].pc > 1) { for (i = all_slot(o[k].pc); g_all_blocks[i].pc; i = (i + 1) & (g_all_blocks_cap - 1)) { } g_all_blocks[i] = o[k]; g_nall_blocks++; }
         free(o);
     }
@@ -67,8 +76,10 @@ static void all_del(u32 pc) {
 }
 /* the side table: host code ranges of loads and stores -> guest pc */
 typedef struct { u32 hoff, gpc; } fmap_t;
-static fmap_t *g_fmap; static size_t g_nfmap, g_capfmap;
-static fmap_t *g_bmap; static size_t g_nbmap, g_capbmap;   /* each block's host offset -> its guest pc (in arena order), for the profiler */
+static struct { size_t used; fmap_t *fmap; size_t nfmap;
+    fmap_t *bmap; size_t nbmap; } g_parts[NPART];       /* bmap: each block's host offset -> its guest pc (in arena order), for the profiler */
+static size_t g_partsz = ARENA / NPART; static int g_part, g_nparts = NPART; static unsigned long g_evicted, g_pinned;
+#define CAPFMAP (g_partsz / 16)                    /* (a load or store takes more than 16 bytes; the memory is only used when touched) */
 
 /* Guest registers kept in host registers while guest code runs in the JIT (all blocks alike, so a chained
    jump needs no saving): r0 r1 r3-r10 r30 r31 in x21-x28, x13-x15, x17. The cpu_t copies are written at
@@ -78,9 +89,10 @@ static fmap_t *g_bmap; static size_t g_nbmap, g_capbmap;   /* each block's host 
 static const u8 g_mapg[NMAP] = { 1, 3, 4, 5, 6, 7, 8, 31, 0, 9, 10, 30 };
 static const u8 g_maph[NMAP] = { 21, 22, 23, 24, 25, 26, 27, 28, 13, 14, 15, 17 };
 static signed char g_host[32];                     /* guest register -> host register, or -1 */
+static u32 *g_go;                                  /* the newest copy of enter that is finished (other threads use it while one is being made) */
 static u32 *g_enter, *g_exit, *g_dyn, *g_pzs, *g_look, *g_link, *g_fold;   /* the stubs */
 static u32 *g_foldc, *g_rnapply;                                  /* fold with the host's rounding put back to nearest (before C); the rounding from RN again */
-static u32 *g_sc[32][8]; static int g_nsc;                      /* each copy of the stubs: where each begins (the profiler) */
+static u32 *g_sc[NPART][8];                                     /* each copy of the stubs: where each begins (the profiler) */
 static u32 *g_fptab, *g_fold_adr;                               /* FPSR flags (IOC DZC OFC UFC IXC) -> FPSCR exception bits */
 void jit_stats(void); static void stats_sig(int s);
 int jit_on(void) {
@@ -91,6 +103,8 @@ int jit_on(void) {
         if (g_jit_enabled) {
             g_arena = mmap(0, ARENA, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
             if (g_arena == MAP_FAILED) { fprintf(stderr, "ppcx: JIT code memory: off\n"); g_arena = 0; g_jit_enabled = 0; }
+            if (getenv("PPCX_JITMB")) { int mb = atoi(getenv("PPCX_JITMB")); if (mb >= 4 && mb <= 1024) { g_nparts = mb * 4 < NPART ? mb * 4 : NPART; g_partsz = ((size_t)mb << 20) / (size_t)g_nparts; } }
+            else if (g_blue) g_partsz = (128u << 20) / NPART;      /* (Classic goes round and round; in 128 MB every block can branch straight to every other) */
             if (getenv("PPCX_JITSTATS") || getenv("PPCX_JITMAP")) { atexit(jit_stats); signal(SIGTERM, stats_sig); signal(SIGALRM, stats_sig); }
         }
     }
@@ -312,6 +326,7 @@ static void logic_imm(em_t *e, u32 opc, int d, int n, u32 m) {   /* and/orr/eor 
 void jit_pz(cpu_t *c, u32 ea);                     /* cpu.c: a page-zero access at c->pc */
 static void pz_check(em_t *e, u32 gpc) {
     u32 *b;
+    if (g_blue) return;                             /* (memory at 0) */
     E(e, 0x7140041Fu | (W8 << 5));                  /* cmp w8, #0x1000 (#1, lsl #12) */
     b = bcond_here(e, CS);                          /* ea >= 0x1000: on */
     movi(e, W9, gpc); E(e, 0x94000000u | (u32)((g_pzs - e->p) & 0x3ffffff));   /* bl the page-zero stub (w9 = pc, w8 = ea) */
@@ -957,7 +972,7 @@ static void addr_x9(em_t *e, int w) { E(e, 0x8B204000u | ((u32)w << 16) | (X_MEM
 static int native_hc(em_t *e, u32 pc, u32 id) {
     u32 *b;
     switch (id) {
-    case 5: case 14: case 15: E(e, 0xD5033BBFu); return 1;                         /* barrier, flush caches: dmb ish */
+    case 5: case 14: E(e, 0xD5033BBFu); return 1;                                  /* barrier, flush the data cache: dmb ish */
     case 16: ldr_w(e, W0, CPUOFF(cthread)); store_guest_reg(e, W0, 3); return 1;              /* pthread_self */
     case 12:                                                                      /* getspecific(key, tsd offset) */
         ldr_w(e, W0, CPUOFF(cthread)); load_guest_reg(e, W1, 4); add_w(e, W0, W0, W1);
@@ -1016,13 +1031,13 @@ static int native1(em_t *e, u32 pc, u32 insn) {
     case 18: {                                                                                                      /* b */
         s32 li = (s32)(insn & 0x03fffffc); if (li & 0x02000000) li -= 0x04000000;
         if (insn & 1) {
-            u32 t = ((insn & 2) ? 0 : pc) + (u32)li;
+            u32 t = (insn & 2) ? bb_ba(pc, (u32)li) : pc + (u32)li;
             movi(e, W9, pc + 4); str_w(e, W9, CPUOFF(lr));
             if (return_stack_on() && dlink_on() && t != pc + 4) exit_call(e, t, pc + 4, 0);
             else exit_to(e, t);
             return 2;
         }
-        exit_to(e, ((insn & 2) ? 0 : pc) + (u32)li); return 2; }
+        exit_to(e, (insn & 2) ? bb_ba(pc, (u32)li) : pc + (u32)li); return 2; }
     case 19: {
         u32 xo = (insn >> 1) & 0x3ff;
         if (xo == 16) { emit_bc(e, insn, pc, 1); return 2; }                                                     /* bclr */
@@ -1628,9 +1643,11 @@ static int native_fpmem(em_t *e, u32 pc, u32 insn) {
 }
 
 
-/* direct links: each patched exit branch, to undo when its target's code is dropped */
-typedef struct { u32 *site, orig, pc; } link_t;
-static link_t *g_links; static size_t g_nlinks, g_caplinks;
+/* direct links: each patched exit branch, to undo when its target's code is dropped. In lists by the target's address (256 bytes each):
+   one icbi looked through all of them, and Mac OS 9's 68k emulator, which does many, spent nine tenths of its time there */
+typedef struct { u32 *site, orig, pc, next; } link_t;      /* next: index of the next one in the list, 0 at its end (entry 0 is unused) */
+static link_t *g_links; static u32 g_nlinks = 1, g_caplinks, g_freelink, g_linkhead[1 << 14];
+#define LINKB(a) ((a) >> 8 & ((1 << 14) - 1))
 static block_fn translate(u32 pc0);
 static void *jit_link(cpu_t *c, u32 *site) {
     u32 pc = c->pc; block_fn f; s64 d;
@@ -1644,8 +1661,10 @@ static void *jit_link(cpu_t *c, u32 *site) {
         if (all_find(pc) == f) {                    /* (not dropped meanwhile) */
             u32 cur = __atomic_load_n(site, __ATOMIC_ACQUIRE), pat = (cur & 0xfc000000u) | (u32)(d & 0x3ffffff);
             if (cur != pat) {
-                if (g_nlinks == g_caplinks) { g_caplinks = g_caplinks * 2 + 4096; g_links = realloc(g_links, g_caplinks * sizeof *g_links); }
-                g_links[g_nlinks].site = site; g_links[g_nlinks].orig = cur; g_links[g_nlinks].pc = pc; g_nlinks++;
+                u32 n = g_freelink;
+                if (n) g_freelink = g_links[n].next;
+                else { if (g_nlinks >= g_caplinks) { g_caplinks = g_caplinks * 2 + 4096; g_links = realloc(g_links, g_caplinks * sizeof *g_links); } n = g_nlinks++; }
+                g_links[n].site = site; g_links[n].orig = cur; g_links[n].pc = pc; g_links[n].next = g_linkhead[LINKB(pc)]; g_linkhead[LINKB(pc)] = n;
                 pthread_jit_write_protect_np(0);
                 __atomic_store_n(site, pat, __ATOMIC_RELEASE);   /* (b or bl) */
                 pthread_jit_write_protect_np(1);
@@ -1657,19 +1676,89 @@ static void *jit_link(cpu_t *c, u32 *site) {
     return (void *)f;
 }
 static void unlink_range(u32 lo, u32 hi) {         /* g_jit_lock held: the links into [lo, hi) go back to the linking stub */
-    size_t i, j = 0; int w = 0;
-    for (i = 0; i < g_nlinks; i++) {
-        if (g_links[i].pc >= lo && g_links[i].pc < hi) {
-            if (!w) { pthread_jit_write_protect_np(0); w = 1; }
-            __atomic_store_n(g_links[i].site, g_links[i].orig, __ATOMIC_RELEASE);
-            sys_icache_invalidate(g_links[i].site, 4);
-        } else g_links[j++] = g_links[i];
+    u32 b, nb = ((hi - 1) >> 8) - (lo >> 8) + 1, i, *pp; int w = 0;
+    if (nb > 1 << 14) nb = 1 << 14;
+    for (b = 0; b < nb; b++) for (pp = &g_linkhead[LINKB(lo + (b << 8))]; (i = *pp);) {
+        link_t *l = &g_links[i];
+        if (l->pc < lo || l->pc >= hi) { pp = &l->next; continue; }
+        if (!w) { pthread_jit_write_protect_np(0); w = 1; }
+        __atomic_store_n(l->site, l->orig, __ATOMIC_RELEASE);
+        sys_icache_invalidate(l->site, 4);
+        *pp = l->next; l->next = g_freelink; g_freelink = i;
     }
-    g_nlinks = j;
     if (w) pthread_jit_write_protect_np(1);
 }
 
-/* the stubs, once at the arena's start:
+/* which parts may a thread still be in, or come back to? All threads stop and their registers and stacks are looked through for addresses in
+   the arena (a stale one only means that the part is left alone this time). With part >= 0 also: nobody in that one, no return is expected
+   to go there any more. g_jit_lock held; no allocation or lock while they are stopped. */
+static u8 g_inuse[NPART];
+static void in_use(u64 v) { v -= (u64)(uintptr_t)g_arena; if (v < g_partsz * NPART && v % g_partsz) g_inuse[v / g_partsz] = 1; }   /* (a part's very start is only ever seen in the variables here: it is the fold stub, called from inside) */
+static void stack_uses(u64 a, u64 end) { for (a = (a + 7) & ~7ull; a + 8 <= end; a += 8) in_use(*(u64 *)(uintptr_t)a); }
+static __attribute__((noinline)) int parts_in_use(int part) {
+    int mach_cpu_list(cpu_t **, u32 *, int);
+    thread_act_array_t th; mach_msg_type_number_t n, i, k; thread_t me = pthread_mach_thread_np(pthread_self()); int nc, ci, ri, bad = 0;
+    static u64 top[1024], bot[1024]; static u8 held[1024]; static cpu_t *cs[1024]; static u32 ps[1024]; jmp_buf regs;
+    memset(g_inuse, 0, sizeof g_inuse);
+    setjmp(regs);                                  /* (this thread's own registers, onto its stack) */
+    stack_uses((u64)(uintptr_t)&regs, (u64)(uintptr_t)pthread_get_stackaddr_np(pthread_self()));
+    if (task_threads(mach_task_self(), &th, &n)) return 1;
+    if (n > 1024) bad = 1;
+    for (i = 0; i < n && !bad; i++) { pthread_t p = pthread_from_mach_thread_np(th[i]); top[i] = p ? (u64)(uintptr_t)pthread_get_stackaddr_np(p) : 0; bot[i] = p ? top[i] - pthread_get_stacksize_np(p) : 0; }
+    nc = mach_cpu_list(cs, ps, 1024);
+    for (i = 0; i < n && !bad; i++) held[i] = th[i] != me && thread_suspend(th[i]) == KERN_SUCCESS;
+    for (k = 0; k < i && !bad; k++) if (held[k]) {
+        arm_thread_state64_t st; mach_msg_type_number_t c = ARM_THREAD_STATE64_COUNT; int j; u64 sp;
+        if (thread_get_state(th[k], ARM_THREAD_STATE64, (thread_state_t)&st, &c)) { bad = 1; break; }
+        for (j = 0; j < 29; j++) in_use(st.__x[j]);
+        sp = arm_thread_state64_get_sp(st);
+        in_use(arm_thread_state64_get_pc(st)); in_use(arm_thread_state64_get_lr(st));
+        if (!top[k]) continue;                     /* (not one that runs guest code) */
+        if (sp < bot[k] || sp >= top[k]) bad = 1; else stack_uses(sp, top[k]);
+    }
+    if (part >= 0 && !bad && !g_inuse[part]) for (ci = 0; ci < nc; ci++) for (ri = 0; ri < 64; ri++) if ((cs[ci]->rs[ri].host - (u64)(uintptr_t)g_arena) / g_partsz == (u64)part) cs[ci]->rs[ri].pc = 0;
+    for (k = 0; k < i; k++) if (held[k]) { thread_resume(th[k]); held[k] = 0; }
+    for (k = 0; k < n; k++) mach_port_deallocate(mach_task_self(), th[k]);
+    vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof *th);
+    return bad || (part >= 0 && g_inuse[part]);
+}
+/* (the loops over addresses are functions of their own, so that none stays in a register or on the stack for part_in_use to find) */
+static __attribute__((noinline)) void forget_part(int part) {
+    u8 *lo = g_arena + g_partsz * (size_t)part, *hi = lo + g_partsz; size_t i;
+    for (i = 0; i < 1u << HBITS; i++) { u8 *f = (u8 *)(void *)g_block_cache[i].fn; if (f >= lo && f < hi) g_block_cache[i].pc = 0; }
+    for (i = 0; i < g_all_blocks_cap; i++) { u8 *f = (u8 *)(void *)g_all_blocks[i].fn; if (g_all_blocks[i].pc > 1 && f >= lo && f < hi) g_all_blocks[i].pc = 1; }
+}
+static __attribute__((noinline)) void unlink_part(int part, int out) {     /* out 0: undo the links into it; 1: forget those out of it */
+    u8 *lo = g_arena + g_partsz * (size_t)part, *hi = lo + g_partsz; u32 b, x, *pp;
+    if (!out) pthread_jit_write_protect_np(0);
+    for (b = 0; b < 1u << 14; b++) for (pp = &g_linkhead[b]; (x = *pp);) {
+        link_t *l = &g_links[x]; u8 *at = (u8 *)l->site;
+        if (!out) at += (s64)((s32)(*l->site << 6) >> 6) * 4;
+        if (at < lo || at >= hi) { pp = &l->next; continue; }
+        if (!out) { __atomic_store_n(l->site, l->orig, __ATOMIC_RELEASE); sys_icache_invalidate(l->site, 4); }
+        *pp = l->next; l->next = g_freelink; g_freelink = x;
+    }
+    if (!out) pthread_jit_write_protect_np(1);
+}
+static int next_part(void) {                       /* go on in another part, emptied: 0 if none can be had now */
+    static u64 failed; u64 t = mach_absolute_time(); int k, p, looked = 0;
+    if (failed && t - failed < 24000000) return 0; /* (a second) */
+    for (k = 1; k < g_nparts; k++) {
+        p = (g_part + k) % g_nparts;
+        if (g_parts[p].used) {
+            if (!looked++ && parts_in_use(-1)) break;
+            if (g_inuse[p]) { g_pinned++; continue; }
+            forget_part(p); unlink_part(p, 0);     /* no way in any more */
+            if (parts_in_use(p)) { g_pinned++; continue; }
+            unlink_part(p, 1);
+            g_parts[p].used = g_parts[p].nfmap = g_parts[p].nbmap = 0; g_evicted++;
+        }
+        g_part = p; failed = 0; return 1;
+    }
+    failed = t; return 0;
+}
+
+/* the stubs, once at each part's start:
      enter(cpu, mem, body): save the callee-saved registers, x19 = cpu, x20 = mem, load the mapped
        guest registers, jump to the body;
      exit: write the mapped guest registers, restore, return to C;
@@ -1784,13 +1873,13 @@ static void make_stubs(em_t *e) {
     g_fptab = e->p;
     for (k = 0; k < 32; k++) E(e, ((k & 4) ? 0x10000000u : 0) | ((k & 8) ? 0x08000000u : 0) | ((k & 2) ? 0x04000000u : 0) | ((k & 16) ? 0x02000000u : 0));
     {   u32 *save = e->p; e->p = g_fold_adr; adr_x(e, 11, g_fptab); e->p = save; }
-    if (g_nsc < 32) { u32 **v = g_sc[g_nsc++]; v[0] = g_fold; v[1] = g_enter; v[2] = g_exit; v[3] = g_dyn; v[4] = g_look; v[5] = g_link; v[6] = g_pzs; v[7] = e->p; }
+    {   u32 **v = g_sc[g_part]; v[0] = g_fold; v[1] = g_enter; v[2] = g_exit; v[3] = g_dyn; v[4] = g_look; v[5] = g_link; v[6] = g_pzs; v[7] = e->p; }
 }
 /* the profiler's name for a host pc in a copy of the stubs, or 0 */
 const char *jit_stub_name(u64 hp) {
     static const char *nm[7] = { "JIT stub: FPSCR fold", "JIT stub: enter", "JIT stub: exit", "JIT stub: indirect branch (dyn)", "JIT stub: look-up", "JIT stub: link", "JIT stub: page zero" };
     u32 *p = (u32 *)(uintptr_t)hp; int i, k;
-    for (i = 0; i < g_nsc; i++) if (p >= g_sc[i][0] && p < g_sc[i][7]) { for (k = 6; k > 0 && p < g_sc[i][k]; k--) continue; return nm[k]; }
+    for (i = 0; i < NPART; i++) if (p >= g_sc[i][0] && p < g_sc[i][7]) { for (k = 6; k > 0 && p < g_sc[i][k]; k--) continue; return nm[k]; }
     return 0;
 }
 /* x(rd) = an address in the arena (adrp + add) */
@@ -1842,21 +1931,23 @@ void jit_divloop(cpu_t *c) {
 }
 static block_fn translate(u32 pc0) {
     em_t e; u32 pc = pc0, n = 0; int end = 0;
-    size_t room;
+    size_t room, base0;
     memset(&e, 0, sizeof e); e.lcf = e.plcf = -1; fc_reset(&e); vc_reset(&e);
     if (g_fuse < 0) g_fuse = !getenv("PPCX_NOFUSE");
     pthread_mutex_lock(&g_jit_lock);
-    room = ARENA - g_used;
-    if (room < 64 * 1024) { pthread_mutex_unlock(&g_jit_lock); return 0; }   /* full: the interpreter from here on */
+    {   block_fn f = all_find(pc0); if (f) { pthread_mutex_unlock(&g_jit_lock); return f; } }     /* (another thread was faster) */
+    room = g_partsz - g_parts[g_part].used;
+    if (room < 80 * 1024 && !next_part()) { pthread_mutex_unlock(&g_jit_lock); return 0; }   /* full: the interpreter for now */
+    base0 = (size_t)g_part * g_partsz;
     pthread_jit_write_protect_np(0);
     u32 *stubs = 0;
-    e.start = e.p = (u32 *)(g_arena + g_used); e.end = e.start + 16384; e.gpc = pc0;
-    if (!g_enter || (u8 *)e.p - (u8 *)g_enter > (96 << 20)) { stubs = e.p; make_stubs(&e); }   /* (a nearer copy of the stubs) */
+    e.start = e.p = (u32 *)(g_arena + base0 + g_parts[g_part].used); e.end = e.start + 16384; e.gpc = pc0;
+    if (!g_parts[g_part].used) { stubs = e.p; make_stubs(&e); }   /* (this part's copy of the stubs) */
     while (((uintptr_t)e.p & 15)) E(&e, 0xD503201Fu);
     e.start = e.p;
     while (!end && n < JIT_MAXB) {
         u32 insn;
-        if (pc < 0x1000 || !mem_mapped(pc, 4)) break;
+        if ((pc < 0x1000 && !g_blue) || !mem_mapped(pc, 4)) break;
         insn = ld32(pc);
         e.plcf = e.lcf; e.plsg = e.lsg; e.lcf = -1; e.ipc = pc; e.spin = 0; e.spin2 = 0;
         if (insn == 0x7c842114u && n + 11 <= JIT_MAXB && divloop_on() && divloop_at(pc)) {   /* the division loop: in C */
@@ -1875,26 +1966,26 @@ static block_fn translate(u32 pc0) {
     }
     if (!end) { vrun_close(&e); exit_to(&e, pc); }
     if (e.p >= e.end) {                           /* too big: the interpreter here (stubs made now are kept) */
-        if (stubs) g_used = (size_t)((u8 *)e.start - g_arena);
+        if (stubs) g_parts[g_part].used = (size_t)((u8 *)e.start - g_arena) - base0;
         pthread_jit_write_protect_np(1);
-        if (stubs) sys_icache_invalidate(stubs, (size_t)((u8 *)e.start - (u8 *)stubs));
+        if (stubs) { sys_icache_invalidate(stubs, (size_t)((u8 *)e.start - (u8 *)stubs)); __atomic_store_n(&g_go, g_enter, __ATOMIC_RELEASE); }
         pthread_mutex_unlock(&g_jit_lock); return 0;
     }
     {   size_t bytes = (size_t)(e.p - e.start) * 4; int k;
         u32 base = (u32)((u8 *)e.start - g_arena);
-        if (!g_fmap) { g_capfmap = 2u << 20; g_fmap = mmap(0, g_capfmap * sizeof *g_fmap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (g_fmap == MAP_FAILED) { g_fmap = 0; g_capfmap = 0; } }
-        if (g_fmap && g_nfmap + (size_t)e.nfm <= g_capfmap) { for (k = 0; k < e.nfm; k++) { g_fmap[g_nfmap + (size_t)k].hoff = base + e.fm[k].hoff * 4; g_fmap[g_nfmap + (size_t)k].gpc = e.fm[k].gpc; } __atomic_store_n(&g_nfmap, g_nfmap + (size_t)e.nfm, __ATOMIC_RELEASE); }
-        if (!g_bmap) { g_capbmap = 1u << 20; g_bmap = mmap(0, g_capbmap * sizeof *g_bmap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (g_bmap == MAP_FAILED) { g_bmap = 0; g_capbmap = 0; } }
-        if (g_bmap && g_nbmap < g_capbmap) { g_bmap[g_nbmap].hoff = base; g_bmap[g_nbmap].gpc = pc0; __atomic_store_n(&g_nbmap, g_nbmap + 1, __ATOMIC_RELEASE); }
+        fmap_t *fm = g_parts[g_part].fmap, *bm = g_parts[g_part].bmap; size_t nf = g_parts[g_part].nfmap, nb = g_parts[g_part].nbmap;
+        if (!fm) { fm = mmap(0, CAPFMAP * 2 * sizeof *fm, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (fm == MAP_FAILED) fm = 0; else { g_parts[g_part].fmap = fm; g_parts[g_part].bmap = bm = fm + CAPFMAP; } }
+        if (fm && nf + (size_t)e.nfm <= CAPFMAP) { for (k = 0; k < e.nfm; k++) { fm[nf + (size_t)k].hoff = base + e.fm[k].hoff * 4; fm[nf + (size_t)k].gpc = e.fm[k].gpc; } __atomic_store_n(&g_parts[g_part].nfmap, nf + (size_t)e.nfm, __ATOMIC_RELEASE); }
+        if (bm && nb < CAPFMAP) { bm[nb].hoff = base; bm[nb].gpc = pc0; __atomic_store_n(&g_parts[g_part].nbmap, nb + 1, __ATOMIC_RELEASE); }
         {   static int lo = -1; static u32 dlo, dhi;      /* PPCX_JITDUMPPC=lo-hi (hex): those blocks' code in /tmp/jitblk-<pc>.bin */
             if (lo < 0) { const char *d = getenv("PPCX_JITDUMPPC"); lo = 0; if (d) { dlo = (u32)strtoul(d, 0, 16); dhi = strchr(d, '-') ? (u32)strtoul(strchr(d, '-') + 1, 0, 16) : dlo + 4; lo = 1; } }
             if (lo && pc0 >= dlo && pc0 < dhi) { char fn[64]; FILE *f; snprintf(fn, sizeof fn, "/tmp/jitblk-%08x.bin", pc0); if ((f = fopen(fn, "wb"))) { fwrite(e.start, 1, bytes, f); fclose(f); } } }
         {   static FILE *df; static int tried;           /* PPCX_JITDUMP=file: the code of each block (raw arm64) */
             if (!tried) { const char *d = getenv("PPCX_JITDUMP"); tried = 1; if (d) df = fopen(d, "wb"); }
             if (df) { fwrite(e.start, 1, bytes, df); fflush(df); } }
-        g_used = (size_t)((u8 *)e.start - g_arena) + ((bytes + 15) & ~(size_t)15);   /* (past the stubs too, when made here) */
+        g_parts[g_part].used = (size_t)((u8 *)e.start - g_arena) - base0 + ((bytes + 15) & ~(size_t)15);   /* (past the stubs too, when made here) */
         pthread_jit_write_protect_np(1);
-        if (stubs) sys_icache_invalidate(stubs, (size_t)((u8 *)e.start - (u8 *)stubs));
+        if (stubs) { sys_icache_invalidate(stubs, (size_t)((u8 *)e.start - (u8 *)stubs)); __atomic_store_n(&g_go, g_enter, __ATOMIC_RELEASE); }
         sys_icache_invalidate(e.start, bytes);
     }
     g_nblocks++;
@@ -1904,7 +1995,8 @@ static block_fn translate(u32 pc0) {
         t->pc = 0; __sync_synchronize();
         t->fn = (block_fn)(void *)e.start; __sync_synchronize(); t->pc = pc0;
         all_put(pc0, (block_fn)(void *)e.start);
-        for (pg = pc0 >> 12; pg <= (pc - 1) >> 12; pg++) g_codepg[pg >> 3] |= (u8)(1 << (pg & 7)); }
+        for (pg = pc0 >> 12; pg <= (pc - 1) >> 12; pg++) g_codepg[pg >> 3] |= (u8)(1 << (pg & 7));
+        for (pg = pc0 >> 5; pg <= (pc - 1) >> 5; pg++) g_codeln[pg >> 3] |= (u8)(1 << (pg & 7)); }
     pthread_mutex_unlock(&g_jit_lock);
     return (block_fn)(void *)e.start;
 }
@@ -1912,7 +2004,7 @@ static block_fn translate(u32 pc0) {
 int jit_step(cpu_t *c) {
     jent_t *t = &g_block_cache[(c->pc >> 2) & ((1 << HBITS) - 1)];
     block_fn f;
-    if (t->pc == c->pc && (f = t->fn)) { __sync_synchronize(); if (t->pc == c->pc) { ((void (*)(cpu_t *, u8 *, block_fn))(void *)g_enter)(c, g_mem, f); return 1; } }
+    if (t->pc == c->pc && (f = t->fn)) { __sync_synchronize(); if (t->pc == c->pc) { ((void (*)(cpu_t *, u8 *, block_fn))(void *)g_go)(c, g_mem, f); return 1; } }
     g_lookups_miss++;
     pthread_mutex_lock(&g_jit_lock);
     if ((f = all_find(c->pc))) {                   /* translated before: back into the cache */
@@ -1920,7 +2012,7 @@ int jit_step(cpu_t *c) {
     }
     pthread_mutex_unlock(&g_jit_lock);
     if (!f && !(f = translate(c->pc))) return 0;
-    ((void (*)(cpu_t *, u8 *, block_fn))(void *)g_enter)(c, g_mem, f);
+    ((void (*)(cpu_t *, u8 *, block_fn))(void *)g_go)(c, g_mem, f);
     return 1;
 }
 /* code changed (icbi, ppcx's patches): forget the blocks that start in [a, a+len) or may contain it */
@@ -1930,6 +2022,9 @@ void jit_invalidate(u32 a, u32 len) {
     if (g_jit_enabled <= 0 || !len || hi <= g_code_lo || lo >= g_code_hi) return;
     for (pg = lo >> 12; pg <= (hi - 1) >> 12 && !any; pg++) any = (g_codepg[pg >> 3] >> (pg & 7)) & 1;
     if (!any) return;
+    /* one cache line (icbi): nothing was translated from it since it was last dropped? Mac OS 9's 68k emulator writes
+       code all the time, beside code in use (half of its time went here) */
+    if (len == 32 && !((g_codeln[a >> 8] >> (a >> 5 & 7)) & 1)) return;
     pthread_mutex_lock(&g_jit_lock);
     g_invscans++;
     if ((hi - lo) / 4 <= (1u << HBITS)) {
@@ -1943,6 +2038,7 @@ void jit_invalidate(u32 a, u32 len) {
     unlink_range(lo, hi);
     {   int mach_cpu_list(cpu_t **, u32 *, int); cpu_t *cs[256]; u32 ps[256]; int nc = mach_cpu_list(cs, ps, 256), ci, ri;
         for (ci = 0; ci < nc; ci++) for (ri = 0; ri < 64; ri++) if (cs[ci]->rs[ri].pc >= lo && cs[ci]->rs[ri].pc < hi) __atomic_store_n(&cs[ci]->rs[ri].pc, 0, __ATOMIC_RELEASE); }
+    if (len == 32) g_codeln[a >> 8] &= (u8)~(1 << (a >> 5 & 7));   /* (every block with a word of it is gone) */
     for (pg = (a + 4095) >> 12; pg < hi >> 12; pg++) g_codepg[pg >> 3] &= (u8)~(1 << (pg & 7));   /* pages wholly freed */
     pthread_mutex_unlock(&g_jit_lock);
 }
@@ -1950,9 +2046,10 @@ void jit_invalidate(u32 a, u32 len) {
 /* ...and the guest registers held only in host registers there (x[21..28] of the faulting context) back into the cpu */
 int jit_fault_pc(u64 hp, u32 *gpc, const u64 *x, cpu_t *c) {
     u8 *p = (u8 *)(uintptr_t)hp; u32 off; size_t lo = 0, hi;
-    if (!g_arena || p < g_arena || p >= g_arena + g_used) return 0;
+    fmap_t *g_fmap; size_t g_nfmap; int part;
+    if (!g_arena || p < g_arena || p >= g_arena + g_partsz * NPART) return 0;
+    off = (u32)(p - g_arena); part = (int)(off / g_partsz); g_fmap = g_parts[part].fmap; hi = g_nfmap = __atomic_load_n(&g_parts[part].nfmap, __ATOMIC_ACQUIRE);
     if (!g_fmap) return 0;
-    off = (u32)(p - g_arena); hi = __atomic_load_n(&g_nfmap, __ATOMIC_ACQUIRE);
     while (lo < hi) { size_t m = (lo + hi) / 2; if (g_fmap[m].hoff < off) lo = m + 1; else hi = m; }
     if (lo < g_nfmap && g_fmap[lo].hoff == off) {
         int i;
@@ -1963,12 +2060,13 @@ int jit_fault_pc(u64 hp, u32 *gpc, const u64 *x, cpu_t *c) {
     return 0;
 }
 void jit_stats(void) {
+    int k; size_t g_used = 0; for (k = 0; k < NPART; k++) g_used += g_parts[k].used;
     if (getenv("PPCX_JITMAP")) {                   /* PPCX_JITMAP=file: "host-address guest-pc" of every block, for sample(1) */
         FILE *f = fopen(getenv("PPCX_JITMAP"), "w"); size_t i;
-        if (f) { fprintf(f, "%p stubs\n", (void *)g_arena); for (i = 0; i < g_nbmap; i++) fprintf(f, "%p %08x\n", (void *)(g_arena + g_bmap[i].hoff), g_bmap[i].gpc); fclose(f); }
+        if (f) { fprintf(f, "%p stubs\n", (void *)g_arena); for (k = 0; k < NPART; k++) for (i = 0; i < g_parts[k].nbmap; i++) fprintf(f, "%p %08x\n", (void *)(g_arena + g_parts[k].bmap[i].hoff), g_parts[k].bmap[i].gpc); fclose(f); }
     }
-    if (getenv("PPCX_JITSTATS")) fprintf(stderr, "[jit] %lu blocks, %lu instructions native, %lu by the interpreter, %lu lookups missed (%lu found again), %lu invalidation scans, %zu KB of code\n",
-                                         g_nblocks, g_ninsn_native, g_ninsn_interp, g_lookups_miss, g_refound, g_invscans, g_used / 1024);
+    if (getenv("PPCX_JITSTATS")) fprintf(stderr, "[jit] %lu blocks, %lu instructions native, %lu by the interpreter, %lu lookups missed (%lu found again), %lu invalidation scans, %zu KB of code, %lu parts emptied (%lu times one was in use)\n",
+                                         g_nblocks, g_ninsn_native, g_ninsn_interp, g_lookups_miss, g_refound, g_invscans, g_used / 1024, g_evicted, g_pinned);
 }
 static void stats_sig(int s) { (void)s; jit_stats(); _exit(143); }
 
@@ -1976,7 +2074,9 @@ static void stats_sig(int s) { (void)s; jit_stats(); _exit(143); }
 u32 jit_block_at(u64 hp) {
     u8 *p = (u8 *)(uintptr_t)hp; u32 off; size_t lo = 0, hi;
     u32 r;
-    if (!g_arena || p < g_arena || p >= g_arena + g_used || !g_nbmap) return 0;
+    fmap_t *g_bmap; size_t g_nbmap; int part;
+    if (!g_arena || p < g_arena || p >= g_arena + g_partsz * NPART) return 0;
+    part = (int)((size_t)(p - g_arena) / g_partsz); g_bmap = g_parts[part].bmap; g_nbmap = g_parts[part].nbmap; if (!g_nbmap) return 0;
     if (pthread_mutex_trylock(&g_jit_lock)) return 1;   /* (a thread stopped while translating: 1, "in the JIT") */
     off = (u32)(p - g_arena); hi = g_nbmap;
     while (hi - lo > 1) { size_t m = (lo + hi) / 2; if (g_bmap[m].hoff <= off) lo = m; else hi = m; }

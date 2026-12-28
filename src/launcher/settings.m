@@ -429,6 +429,7 @@ BOOL RLSettingsExist(NSString *key) { return [[NSFileManager defaultManager] fil
         [self load];
     }];
 }
+- (void)reloadKey:(NSString *)k { if (self.win.isVisible && [k isEqualToString:self.key]) [self load]; }
 - (void)showFiles:(id)sender {
     NSString *f = RLSFile(self.key);
     if ([[NSFileManager defaultManager] fileExistsAtPath:f]) [[NSWorkspace sharedWorkspace] selectFile:f inFileViewerRootedAtPath:@""];
@@ -439,3 +440,12 @@ BOOL RLSettingsExist(NSString *key) { return [[NSFileManager defaultManager] fil
 }
 - (void)windowWillClose:(NSNotification *)n { [self.win makeFirstResponder:nil]; [self saveOther]; }
 @end
+
+NSString *RLSettingsGet(NSString *key, NSString *name) { return RLSRead(key)[name]; }
+void RLSettingsSet(NSString *key, NSString *title, NSString *name, NSString *value) {
+    NSMutableDictionary *d = RLSRead(key);
+    d[name] = value;
+    RLSWrite(key, title, d);
+    [[RLSettingsController shared] reloadKey:key];
+    [[NSNotificationCenter defaultCenter] postNotificationName:RLSettingsChangedNotification object:nil];
+}

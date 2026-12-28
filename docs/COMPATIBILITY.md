@@ -1,8 +1,13 @@
 # Compatibility
 
-Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) using `ppcx` and Mac OS X 10.6.8 Snow Leopard system libraries. Tested on macOS 27 "Golden Gate" (both bare-metal Apple silicon Macs and virtual machines). OpenGL uses host hardware OpenGL when available, with an automatic `gl4es`/ANGLE-to-Metal path in virtual machines and environments without hardware OpenGL.
+Behistun 1.1.0 runs 32-bit PowerPC Mac OS X applications and classic Mac OS 9 applications (68K and PowerPC) on Apple silicon (`arm64`) using `ppcx`:
 
-> **Note:** Classic Mac OS 9 applications (those linking `InterfaceLib` rather than `CarbonLib`) are not supported at this time; Behistun detects them and displays a notice. Intel-only 32-bit (`i386`) applications are also not supported at this time.
+- **Behistun Subsystem for 32-bit Mac OS X PowerPC** uses Mac OS X 10.6.8 Snow Leopard system libraries.
+- **Behistun Subsystem for Classic** uses Apple's Classic Environment from Mac OS X 10.4 Tiger together with Mac OS 9.1 or later (see [CLASSIC.md](CLASSIC.md)).
+
+Neither subsystem requires the other. Tested on macOS 27 "Golden Gate" (both bare-metal Apple silicon Macs and virtual machines). OpenGL uses host hardware OpenGL when available, with an automatic `gl4es`/ANGLE-to-Metal path in virtual machines and environments without hardware OpenGL.
+
+> **Note:** Intel-only 32-bit (`i386`) applications are not supported at this time.
 
 ---
 
@@ -11,7 +16,7 @@ Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) us
 - **Works** — Core workflows, UI, input, rendering, and saving/opening work reliably.
 - **Partly works** — Launches and is usable for many tasks, with notable limitations noted below.
 - **Does not run** — Fails to start or stops before reaching a usable state.
-- **Not supported** — Outside Behistun's scope (e.g., Classic Mac OS 9 or kernel-driver-dependent DRM).
+- **Not supported** — Outside Behistun's scope (e.g., kernel-driver-dependent DRM or hardware dongles).
 
 ---
 
@@ -22,7 +27,7 @@ Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) us
 | **Pages '09** | Cocoa | Works | Editing, formatting, 3D charts, Inspector, Fonts & Colors panels, Media Browser (Photos/Music/Movies), Word `.doc`/PDF export, full-screen mode, Dock file drops, and Dock minimize/unminimize all work. Welcome screen is blank (its online content is gone). |
 | **Keynote '09** | Cocoa | Works | Theme Chooser previews, slideshows (including OpenGL transitions and Flame builds), 3D charts, Media Browser, PowerPoint `.ppt` import/export, and image copy/paste work. |
 | **Numbers '09** | Cocoa | Works | Spreadsheets, formulas, live chart recalculation, Media Browser, and Excel `.xls` import/export work. |
-| **AppleWorks 6.2.9** | Carbon CFM | Works | Word processing, drawing, painting, and spreadsheets work. Supports live window resize outlines, scroll wheel/trackpad scrolling, QuickDraw printing, Scripts menu in the menu bar, Dock file drops, and Dock minimize/unminimize. Its HFS installer disc mounts via Behistun Launcher's **Mount Disc Image** (see [HFS_DISCS.md](HFS_DISCS.md)). |
+| **AppleWorks 6.2.9** | Carbon CFM | Works | Runs in Mac OS X PowerPC or Classic. Word processing, drawing, painting, and spreadsheets work, with live window resize outlines, scroll wheel/trackpad scrolling, QuickDraw printing, Scripts menu, Dock file drops, and Dock minimize/unminimize. Its HFS installer disc mounts via Behistun Launcher's **Mount Disc Image** (see [HFS_DISCS.md](HFS_DISCS.md)). |
 | **Microsoft Word, Excel & PowerPoint 2004** | Carbon CFM | Works | Project Gallery, editing, saving/reopening, VBA macros & Visual Basic Editor, PowerPoint slideshows, **Insert › Object** (all seven OLE object types), Office Help viewer, and Finder/Dock document opening work. Requires access to `~/Documents/Microsoft User Data` when prompted by macOS. |
 | **Microsoft Entourage 2004** | Carbon CFM | Works | Mail, address book, calendar, notes, alerts, and Office Help viewer work. Live mail server sync has not been tested. |
 | **Office 2004 Equation Editor** | Carbon CFM | Works | Launches and edits equations; finds its `MT Extra` font in `~/Library/Fonts`. |
@@ -55,7 +60,7 @@ Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) us
 | **Vue 5 Esprit** | Mach-O PPC + OpenGL | Works | Installer runs; Top/Side/Front/Main textured camera views and menus work. Copy `samples 1` beside the app if opening sample scenes directly from the CD. |
 | **Kid Pix Deluxe 4** | Carbon CFM | Works | Installer runs (mount its HFS partition via Behistun Launcher). Automatically reports a 16-bit display (`OAH_GD_DEPTH=16`), bridges Speech Manager voices and Sound Manager microphone recording, and plays Flash animated stickers. |
 | **ScreenFlow 1.5.4** (Universal, PPC slice) | Cocoa (GC) | Partly works | Menus, dialogs, and `ScreenFlowHelper` launch, but recording fails (helper crashes in audio-level timer, and macOS removed full-screen OpenGL screen capture contexts in 10.7; system audio also requires the `VaraAudio` kext). |
-| **Logic Platinum 5.4** | Carbon CFM | Does not run | Installer VISE installs cleanly (leave the two driver checkboxes unticked), but the app requires the Emagic XSKey USB dongle whose PowerPC kernel driver cannot load on modern macOS. |
+| **Logic Platinum 5.4** | Carbon CFM | Not supported | Installer VISE installs cleanly (leave the two driver checkboxes unticked), but the app requires the Emagic XSKey USB dongle whose PowerPC kernel driver cannot load on modern macOS. |
 
 ---
 
@@ -67,11 +72,28 @@ Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) us
 | **SimCity 4 Rush Hour** | Carbon + OpenGL | Works | Windowed and full-screen play, region view, cities, depth-sorted props/vehicles, intro movies, sound effects, and music (`APlayer`) work on both host OpenGL and Metal. |
 | **Zoo Tycoon 2** | Carbon + OpenGL | Works | Intro movies, menus, zoo gameplay, in-game resolution switching (up to 2560×1440; 5K crashes the game's own engine), custom QuickDraw cursors, pointer warping, and clean exit work. Captures only the main display in multi-monitor setups and restores it on quit. |
 | **Colin McRae Rally Mac** | Carbon + OpenGL | Works | Windowed and full-screen play, textures, audio, and keyboard input work on both bare-metal OpenGL and Metal (up to 1920×1080; 1440p–5K crashes the game's own engine when loading a stage). |
+| **Minecraft 1.2.5 Fast SP** (PowerPC Java) | Java | Works | Runs under optional PowerPC Java 5 (compiled mixed mode) with playable gameplay and audio. |
 | **Build-a-lot 1, 2, 3 & 4** | Carbon + OpenGL | Works | Full-screen and windowed play, resolution scaling with mapped mouse input, animated transitions, and `Cmd+H` / `Cmd+Tab` hiding work. |
 | **Bejeweled 2** | Carbon | Works | Gameplay, menus, sound, and music work. Mount its hybrid HFS CD via Behistun Launcher's **Mount Disc Image**. |
 | **Quinn 3.5.7** | Cocoa | Works | Gameplay, audio, and Dock minimize/unminimize work. |
 | **G4 Quasar, Reactor, Supernova, Event Horizon & Fractal Explorer** | OpenGL | Works | Smooth rendering, menus, and window management. |
-| **Minecraft 1.8.9** (PowerPC port) | Java | Does not run | Launches under PowerPC Java 5 through login, then crashes during startup. |
+
+---
+
+## Classic Environment (Mac OS 9)
+
+Requires **Behistun Subsystem for Classic** (see [CLASSIC.md](CLASSIC.md)). Both 68K and PowerPC Mac OS 9 applications run side-by-side with macOS apps, each with its own Dock icon.
+
+| Application / Feature | Type | Status | Notes |
+|---|---|---|---|
+| **SimpleText, Key Caps, Mac OS 9 Finder & Control Panels** | Classic (68K & PPC) | Works | Runs seamlessly alongside macOS apps with Dock proxy icons, clipboard sync, and drag-and-drop. |
+| **Internet Explorer 5 (Mac OS 9) & Classic networking** | Classic PPC | Works | User-space TCP/UDP/ICMP/ARP networking shares the Mac's network connection without kernel extensions, with **File › Disable Network Access** to isolate Mac OS 9 from all network traffic. |
+| **Classic 256-color / Thousands-of-colors & full-screen games** | Classic (68K & PPC) | Works | Supports 1-bit through 32-bit color depths (automatic or manual in the Classic window), multi-display mode switching (up to 16 displays, up to 3840 px wide), held-key input, and MacBook notch-safe menu bar positioning. |
+| **Classic 3D (OpenGL & QuickDraw 3D RAVE)** | Classic PPC | Works (slow) | Renders accurately via Metal or host OpenGL, though significantly slower than native PowerPC GPU hardware. |
+| **Classic Printing (`Classic Paper`)** | Classic | Works | PostScript jobs from LaserWriter 8 are converted to PDF in `/Users/Shared/Classic Paper` and opened in Preview (works even without Snow Leopard installed). |
+| **Classic Disks & Volumes** | Classic | Works | Sees Mac OS Extended, APFS, FAT32, exFAT, read-only, and network volumes; supports live connect/eject/reconnect and saving onto FAT32/exFAT. |
+| **Tiger `Classic.prefPane`** | Preference Pane | Works | Opens via Behistun Launcher's **Preference Panes** menu to manage System Folder selection, startup options, and desktop database rebuilds. |
+| **Carbon dual-mode apps** (e.g., AppleWorks 6, Office 2004) | Carbon CFM | Works | Open in the Mac OS X PowerPC subsystem by default, or in Classic via **Open in Classic** / **Always Open in Classic** in Behistun Launcher (or automatically on Classic-only installs). |
 
 ---
 
@@ -90,9 +112,8 @@ Behistun runs 32-bit PowerPC Mac OS X applications on Apple silicon (`arm64`) us
 | **Wireshark 1.9.2** (`tshark`, `capinfos`, `editcap`, `mergecap`) | X11 (GTK) | Works (no live capture) | Auto-starts XQuartz when needed; opens and decodes `.pcap` captures with packet list, protocol tree, hex view, and display filters. Live capture requires `/dev/bpf*` access and a PowerPC capture helper. |
 | **MSN Messenger 4.0** | Carbon | Works (no service) | Setup Assistant, RTF save, and printing work; the .NET Messenger service itself is shut down. |
 | **PowerPC Screen Savers** | ScreenSaver bundle | Works | Install via Behistun Launcher or `tools/install_saver.py` (see [SAVERS_WIDGETS.md](SAVERS_WIDGETS.md)). |
-| **PowerPC Preference Panes** | PrefPane bundle | Works | Run via Behistun Panel (see [PREFERENCE_PANES.md](PREFERENCE_PANES.md)). |
+| **PowerPC Preference Panes** | PrefPane bundle | Works | Run via Behistun Launcher's **Preference Panes** menu (see [PREFERENCE_PANES.md](PREFERENCE_PANES.md)). |
 | **Installer Packages (`.pkg` / `.mpkg`)** | Installer | Works | PowerPC preflight/postflight scripts are wrapped automatically by Behistun Launcher's installer shim (`tools/ppc_pkg_install.sh`). |
-| **Classic Mac OS 9 apps** (e.g., iUnit) | Classic CFM | Not supported | Refused cleanly with an explanatory dialog; use SheepShaver or QEMU instead. |
 
 ---
 
@@ -114,7 +135,7 @@ PowerPC Java is an optional add-on installed via Behistun Setup (`import/java`) 
 ## Desktop & System Integration
 
 - **Windowing & Dock:** Mission Control, Spaces, native drop shadows, left/right/full-screen window snapping, live unsnap sizing, Dock minimize/unminimize (Cocoa and Carbon), Dock right-click window switching, Dock file drops, Hide/Unhide (`Cmd+H`), and multi-display menu bars.
-- **Input & Internationalization:** Multi-script keyboard support across Cocoa, Carbon, Java, and X11 apps (including Hebrew, Arabic, Greek, Russian, Ukrainian, Georgian, Japanese, Simplified & Traditional Chinese, Korean, and European layouts), dead-key accent composition, custom QuickDraw cursors, and global Carbon hot keys.
+- **Input & Internationalization:** Multi-script keyboard support across Cocoa, Carbon, Java, X11, and Classic apps (including Hebrew, Arabic, Greek, Russian, Ukrainian, Georgian, Japanese, Simplified & Traditional Chinese, Korean, and European layouts), dead-key accent composition, custom QuickDraw cursors, and global Carbon hot keys.
 - **Media, Printing & Networking:** Modern HTTPS (TLS 1.2/1.3) for `SecureTransport` and OpenSSL 0.9.8 clients, Photos/Music/Movies Media Browser bridge (with on-demand HEIC/HEVC export), CoreAudio & Sound Manager playback/recording, CoreMIDI, QuickTime camera capture (AVFoundation), Speech Synthesis & Recognition, optical DVD burners (`SCSITaskLib`), ColorSync display profiles, printing & **Save as PDF**, and Help books opened in your default browser.
 - **Universal (`ppc` + `i386`) apps:** Older 32-bit Universal apps can be patched and run via their PowerPC slice in Behistun Launcher.
 
@@ -127,4 +148,5 @@ PowerPC Java is an optional add-on installed via Behistun Setup (`import/java`) 
 - **Quick Look in Open dialogs:** Uses modern macOS Quick Look thumbnails; Snow Leopard's Intel-only `quicklookd` live preview generators are not available.
 - **Retina / HiDPI scaling:** Windows default to 1× scaling unless **Sharp Text on Retina Displays** (`PPCX_HIDPI`) is enabled in Behistun Launcher. With HiDPI enabled, Quartz drawing (Cocoa apps, title bars) is crisp while legacy QuickDraw drawing (some Carbon dialogs) remains pixel-doubled.
 - **Character Viewer (`Edit › Special Characters`):** Not available inside PowerPC apps (use macOS keyboard layouts/IMEs directly).
+- **Classic window & display limits:** Classic supports up to ~56 simultaneous Mac OS 9 windows, up to 3,840 px display width, and detects newly connected displays after restarting Classic.
 - **Kernel extensions & hardware dongles:** Apps that depend on PowerPC kernel extensions (e.g., Logic Platinum's XSKey dongle or ScreenFlow's `VaraAudio`) cannot load those drivers on modern macOS.

@@ -8,6 +8,7 @@
 #include "ppcx.h"
 #include <pthread.h>
 static pthread_mutex_t g_osq_mu = PTHREAD_MUTEX_INITIALIZER;   /* (OSAtomicEnqueue/Dequeue, below) */
+void jit_invalidate(u32 a, u32 len);
 int cvl_hostcall(cpu_t *c, u32 n);
 int snd_hostcall(cpu_t *c, u32 n);
 int midi_hostcall(cpu_t *c, u32 n);
@@ -42,7 +43,8 @@ static void commpage_at(u32 base);
    down 2 MB, as the commpage is, for Rosetta), and libobjc's rtp_init does not fill them on 10.6 ("no rtp
    implementation for this platform"): Rosetta did. Without GC the barriers are plain stores; objc_msgSend
    jumps to libobjc's own once libobjc is mapped (rtp_set_msgsend). */
-#define RTP_PAGE 0xffdef000u
+static u32 g_rtp = 0xffdef000u;
+#define RTP_PAGE g_rtp
 static void rtp_init(void) {
     static const u32 strongcast[] = { 0x90640000, 0x4e800020 };     /* stw r3,0(r4); blr */
     static const u32 ivar[] = { 0x7c64292e, 0x4e800020 };           /* stwx r3,r4,r5; blr */
@@ -59,6 +61,7 @@ void rtp_set_msgsend(u32 a) {
     TR(1, "[rtp] objc_msgSend at %08x\n", a);
 }
 void commpage_init(void) { commpage_at(COMMPAGE_BASE); commpage_at(0xffdf8000u); rtp_init(); }
+void rtp_move(u32 a) { g_rtp = a; rtp_init(); }     /* (bluebox.c) */
 #undef CP
 #define CP(off) (base + (off))
 static void commpage_at(u32 base) {
@@ -126,7 +129,11 @@ int commpage_call(cpu_t *c, u32 n) {
         pthread_mutex_unlock(&g_osq_mu);
         r[3] = item;
         break; }
-    case H_BARRIER: case H_FLUSHD: case H_FLUSHI: __atomic_thread_fence(__ATOMIC_SEQ_CST); break;
+    case H_BARRIER: case H_FLUSHD: __atomic_thread_fence(__ATOMIC_SEQ_CST); break;
+    case H_FLUSHI: {                                         /* (addr, len): the program has written code there: forget its translation, by whole cache lines, as icbi */
+        u32 a = r[3] & ~31u; __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (r[4]) jit_invalidate(a, (r[3] + r[4] - a + 31) & ~31u);
+        break; }
     case H_ABSTIME: { u64 t = abstime(); r[3] = (u32)(t >> 32); r[4] = (u32)t; break; }
     case H_SPINTRY: { u32 z = 0; r[3] = __atomic_compare_exchange_n((u32 *)GPTR(r[3]), &z, 0xffffffffu /* locked == -1, as xnu spinlocks.s */, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) ? 1 : 0; break; }
     case H_SPINLOCK: { u32 a = r[3], z;

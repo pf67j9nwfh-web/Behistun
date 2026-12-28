@@ -24,5 +24,6 @@ forks, type and creator codes, Finder flags and dates:
 Images it reads: raw images (.iso .toast .cdr .img .dsk ...), bare or with an Apple partition map (its HFS
 partition: a hybrid CD's Mac side), Disk Copy 4.2 floppy images, and UDIF / Disk Copy 6 images (made raw with
 `hdiutil convert` first). An HFS+ volume, or HFS+ inside an HFS wrapper, needs no conversion: macOS mounts those.
+Japanese file names are recognized and kept. The setup of Behistun Subsystem for Classic uses the converter as well, for Mac OS 9 discs.
 Checked: the AppleWorks 6.2.9 CD (146 files, identical data, resource forks and Finder info to a copy made on an
 older macOS) and Bejeweled 2's hybrid CD (795 files).

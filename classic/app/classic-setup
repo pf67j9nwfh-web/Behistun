@@ -1,0 +1,144 @@
+#!/bin/sh
+# classic-setup install <tiger|-> <os9|-> for Classic Setup
+#       [-|<gigabytes>]                                   the size of the disk image for Mac OS 9 (4)
+# classic-setup remove                                  take everything out again
+# classic-setup disk <folder>                           the disk image a folder is on: its file, volume, size and used space (KB), one per line
+# classic-setup mount [<path>]                          mount the disk that <path> is on, or else the first disk image for Mac OS 9
+# classic-setup disks                                   mount all the disk images for Mac OS 9, for the Classic pane, which lists what is mounted
+# classic-setup resize <folder> <gigabytes>             change its size and keep what is on it. Classic must not run
+#   <tiger> is a source for classic-tiger, <os9> is pkg:<package>, arc: or arcf:<archive> or folder:<System Folder to copy>
+#
+# Tiger's files go into the folder "Classic" of the Behistun folder, which an administrator can write to without a password. Everything else goes
+# to the user's own "Library/Application Support/Behistun Subsystem for Classic"; nothing in macOS is changed. Mac OS 9 gets a disk image there. Prints PROGRESS n, SAY text, ERROR text, OS9 <System Folder> and DONE lines.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+B=`cd "\`dirname "$0"\`"; pwd`; S="$HOME/Library/Application Support/Behistun Subsystem for Classic"; IMG="$S/Mac OS 9.sparseimage"
+CS="$S/Classic Startup.app"; T="$CS/Contents/Resources/TruBlueEnvironment"; W=
+ROOT="${B%/native/*}"; [ -x "$ROOT/ppcx" ] || ROOT="$HOME/Library/Behistun"; [ -x "$ROOT/ppcx" ] || ROOT=/Library/Behistun; C="$ROOT/Classic"
+tbe_running() { ps -axww -o ruid,command | awk -v u=`id -u` '$1 == u' | grep -q '[/]Resources/TruBlueEnvironment'; }
+trash() { [ -e "$1" ] || return 0; n=`basename "$1"`; [ -e "$HOME/.Trash/$n" ] && n="$n `date +%H.%M.%S`"; mv "$1" "$HOME/.Trash/$n"; }
+if [ "$1" = remove ]; then
+  tbe_running && exit 1
+  rm -f /tmp/classic-`id -u`.* "$HOME/Library/LaunchAgents/io.github.behistun.classic.plist"
+  hdiutil info | awk -v s="$S/" '/^image-path/{on=index($0,s)>0} on && /\/Volumes\//{sub(/.*\t\/Volumes/,"/Volumes");print}' | while IFS= read -r V; do
+    [ -n "$V" ] || continue
+    hdiutil detach "$V" >/dev/null 2>&1 || { sleep 3; hdiutil detach "$V" >/dev/null 2>&1; } || exit 1
+  done || exit 1
+  trash "$S"; exit 0
+fi
+# file and volume of the disk image that $1 is on
+image_of() { hdiutil info 2>/dev/null | awk -v v="`df "$1" 2>/dev/null | sed -n '2s,.*[0-9]% *\(/.*\),\1,p'`" 'sub(/^image-path *: /,""){f=$0} v!="" && substr($0,length($0)-length(v))=="\t" v{print f; print v; exit}'; }
+if [ "$1" = disk ]; then
+  r=`image_of "$2"`; [ -n "$r" ] || exit 1; echo "$r"; df -k "$2" | awk 'NR==2{print $2; print $3}'; exit 0
+fi
+if [ "$1" = mount ]; then
+  [ -n "$2" ] && [ -e "$2" ] && exit 0
+  case "$2" in /Volumes/*) v="${2#/Volumes/}"; v="${v%%/*}"      # a partition or disk that isn't mounted, or the image with its name
+    diskutil mount "$v" >/dev/null 2>&1; [ -e "$2" ] && exit 0
+    [ -f "$S/$v.sparseimage" ] && hdiutil attach -noverify "$S/$v.sparseimage" >/dev/null 2>&1; [ -e "$2" ] && exit 0 ;; esac
+  for i in "$S/Mac OS 9"*.sparseimage; do
+    [ -f "$i" ] && hdiutil attach -noverify "$i" >/dev/null 2>&1 && { [ -z "$2" ] || [ -e "$2" ]; } && exit 0
+  done; exit 1
+fi
+if [ "$1" = disks ]; then
+  for i in "$S/Mac OS 9"*.sparseimage; do case "$i" in *'*.sparseimage'|*' new.sparseimage') ;; *) hdiutil attach -noverify "$i" >/dev/null 2>&1 & ;; esac; done; wait
+  # Tiger's file service knows only the disks that were there when it started; not under a program that uses it
+  tbe_running || pgrep -U `id -u` -f '[/]Classic.prefPane$' >/dev/null || launchctl kickstart -k gui/`id -u`/com.behistun.classic.coreservicesd 2>/dev/null
+  exit 0
+fi
+if [ "$1" = resize ]; then
+  tbe_running && { echo "Classic is running."; exit 1; }
+  r=`image_of "$2"`; I=`echo "$r" | sed -n 1p`; V=`echo "$r" | sed -n 2p`; [ -f "$I" ] || [ -d "$I" ] || { echo "Mac OS 9 isn't on a disk image."; exit 1; }
+  hdiutil detach "$V" >/dev/null 2>&1 || { sleep 2; hdiutil detach "$V" >/dev/null 2>&1; } || { echo "The disk \"`basename "$V"`\" is in use. Close the files and windows that are open on it, then try again."; exit 1; }
+  hdiutil resize -size "$3g" "$I" >/dev/null 2>&1; r=$?
+  if [ $r != 0 ]; then      # smaller, and files lie beyond the new end: copy everything to a new image. The old one goes to the Trash when all of it is there
+    N="${I%.*} new.sparseimage"; m=`mktemp -d /tmp/classic-disk.XXXXXX`; mkdir "$m/a" "$m/b"; rm -f "$N"
+    list() { (cd "$1" && find . \( -name .fseventsd -o -name ".Spotlight-V100" -o -name .TemporaryItems -o -name .DS_Store \) -prune -o -type d -print -o -exec stat -f "%N %z" {} + | sort; find . -type f -exec sh -c 'for f; do [ -s "$f/..namedfork/rsrc" ] && stat -f "%N %z" "$f/..namedfork/rsrc"; done' - {} + | grep -v "^./\.[fST]" | sort); }
+    if hdiutil create -quiet -type SPARSE -size "$3g" -fs HFS+ -volname "`basename "$V"`" "$N" 2>/dev/null &&
+       hdiutil attach -noverify -nobrowse -readonly -mountpoint "$m/a" "$I" >/dev/null 2>&1 && hdiutil attach -noverify -nobrowse -mountpoint "$m/b" "$N" >/dev/null 2>&1; then
+      ditto --rsrc "$m/a" "$m/b" >/dev/null 2>&1      # (it may not get at macOS's own hidden folders: the comparison counts)
+      x=`xattr -px com.apple.FinderInfo "$m/a" 2>/dev/null | tr -d ' \n'`; [ -z "$x" ] || xattr -wx com.apple.FinderInfo "$x" "$m/b"
+      list "$m/a" > "$m/la"; list "$m/b" > "$m/lb"; [ -s "$m/la" ] && cmp -s "$m/la" "$m/lb" && r=0
+    fi
+    hdiutil detach "$m/a" >/dev/null 2>&1; hdiutil detach "$m/b" >/dev/null 2>&1 || r=1
+    if [ $r = 0 ]; then trash "$I" && mv "$N" "$I" || r=1; else rm -f "$N"; fi
+    rm -f "$m/la" "$m/lb"; rmdir "$m/a" "$m/b" "$m" 2>/dev/null
+  fi
+  hdiutil compact "$I" >/dev/null 2>&1      # give this Mac back what was deleted
+  hdiutil attach -noverify "$I" >/dev/null 2>&1 || { echo "The disk image doesn't open again: $I"; exit 1; }
+  [ $r = 0 ] || echo "What is on the disk doesn't fit in $3 GB, or this Mac doesn't have enough free space to copy it."
+  exit $r
+fi
+[ "$1" = install ] && [ $# -ge 3 ] || { echo "usage: classic-setup install <tiger|-> <os9|->" >&2; exit 2; }
+GB=${4:-4}; case $GB in *[!0-9]*|'') GB=4 ;; esac
+LANGS=${5:--}
+fail() { echo "ERROR $*"; [ -n "$W" ] && rm -rf "$W"; exit 1; }
+mkdir -p "$S" "$HOME/Library/Logs" || fail "Couldn't make the folder $S."
+W=`mktemp -d "$S/setup.XXXXXX"` || fail "There is no room for temporary files."
+main() {
+date; echo "$*"
+[ -x "$ROOT/ppcx" ] || fail "Behistun isn't installed. Install it first, then open Classic Setup again."
+tbe_running && fail "Classic is running. Stop it first, then try again."
+P0=0
+if [ "$2" != - ] || [ "$LANGS" != - ]; then
+  m=85; [ "$3" != - ] && m=45
+  # Tiger goes beside Behistun, for every user of this Mac; whether Behistun's subsystem for Mac OS X programs is there makes no difference
+  chmod -R u+rwX "$C".new* 2>/dev/null; rm -rf "$C.new" "$C".new.??????; mkdir "$C.new" 2>/dev/null || fail "Administrator permission is required to install Tiger’s files into $ROOT."
+  BASE=-; [ -d "$C/System/Library/CoreServices/Classic Startup.app" ] && BASE="$C"
+  { sh "$B/classic-tiger" get "$2" "$C.new" "$LANGS" "$BASE"; echo "EXIT $?"; } | { r=1; while read l; do
+    case $l in PROGRESS*) n=${l#PROGRESS }; echo "PROGRESS $((n * m / 100))" ;; EXIT*) r=${l#EXIT } ;; *) echo "$l" ;; esac; done; exit $r; } || { chmod -R u+rwX "$C.new"; rm -rf "$W" "$C.new"; exit 1; }
+  for i in ppcx gl native; do ln -s ../$i "$C.new/$i"; done; chmod -R g+w "$C.new" 2>/dev/null
+  rm -rf "$C.old"; { [ ! -e "$C" ] || mv "$C" "$C.old"; } && mv "$C.new" "$C" || fail "Tiger's files couldn't be put into $ROOT."
+  rm -rf "$C.old"
+  # the running services of an earlier copy
+  for i in ats coreservicesd distnoted; do launchctl kill TERM gui/`id -u`/com.behistun.classic.$i 2>/dev/null; done
+  P0=$m
+fi
+# each user has an own Classic Startup.app, with the changes that TruBlueEnvironment needs
+A="$C/System/Library"; [ -d "$A/CoreServices/Classic Startup.app" ] || fail "Classic isn't installed yet. Choose a Tiger disc first."
+rm -rf "$CS" "$S/Classic.prefPane"; ditto --rsrc "$A/CoreServices/Classic Startup.app" "$CS" && mv "$T" "$T.orig" || fail "Couldn't copy Classic Startup.app."
+ditto --rsrc "$A/PreferencePanes/Classic.prefPane" "$S/Classic.prefPane" || fail "Couldn't copy the Classic pane."
+"$B/tbepatch" "$T.orig" "$T" || fail "TruBlueEnvironment couldn't be patched."
+
+if [ "$3" != - ]; then
+  k=${3%%:*}; s=${3#*:}
+  if [ $k = arc ] || [ $k = arcf ]; then
+    echo "SAY Unpacking Mac OS 9"; mkdir "$W/arc"
+    case "$s" in *.[zZ][iI][pP]) ditto -x -k --rsrc "$s" "$W/arc" ;; *) (cd "$W/arc" && tar xf "$s") ;; esac || fail "The archive with Mac OS 9 can't be unpacked."
+    f=`/bin/bash "$B/classic-os9" find "$W/arc"`; k=${f%%:*}; s=${f#*:}
+  fi
+  case $k in pkg|folder) ;; *) fail "There is no Mac OS 9 to install in this." ;; esac
+  # another one beside it is called after its language, "Mac OS 9 (Deutsch)", if Mac OS 9 can show that (27 characters, Roman), or has a number:
+  # two disks with the same name would trade their places in /Volumes
+  VN="Mac OS 9"; taken() { [ -e "$S/$1.sparseimage" ] || [ -e "/Volumes/$1" ]; }
+  if taken "$VN"; then
+    VN=`plutil -extract IFPkgDescriptionTitle raw "$s/Contents/Resources/Description.plist" 2>/dev/null | LC_ALL=en_US.UTF-8 grep -E '^Mac OS 9 .{1,18}$'`
+    printf %s "$VN" | iconv -f UTF-8 -t MACINTOSH >/dev/null 2>&1 || VN=
+    if [ -z "$VN" ] || taken "$VN"; then i=2; while taken "Mac OS 9 $i"; do i=$((i + 1)); done; VN="Mac OS 9 $i"; fi
+  fi
+  IMG="$S/$VN.sparseimage"
+  echo "SAY Making a disk image for Mac OS 9"
+  hdiutil create -quiet -type SPARSE -size ${GB}g -fs HFS+ -volname "$VN" "$IMG" || fail "Couldn't make the disk image for Mac OS 9."
+  V=`hdiutil attach -noverify "$IMG" | sed -n 's,.*\(/Volumes/.*\),\1,p' | tail -1`; [ -d "$V" ] || fail "The Mac OS 9 disk image couldn’t be mounted."
+  P0=$((P0 + 3)); echo "PROGRESS $P0"; echo "SAY Installing Mac OS 9"
+  if [ $k = folder ]; then
+    ditto --rsrc "$s" "$V/System Folder" || fail "The System Folder couldn't be copied."
+    a="`dirname "$s"`/Applications (Mac OS 9)"; [ -d "$a" ] && ditto --rsrc "$a" "$V/Applications (Mac OS 9)"
+  else
+    # the packages in it that have a System Folder or Mac OS 9 applications; the first System Folder counts
+    if [ -d "$s" ]; then find "$s" -name "Archive.pax.gz" > "$W/list"; [ -s "$W/list" ] || find "$s" -name "*.pax.gz" > "$W/list"
+    else mkdir "$W/flat"; (cd "$W/flat" && xar -xf "$s") || fail "The Mac OS 9 package can't be read."; find "$W/flat" -name Payload > "$W/list"; fi
+    n=`grep -c . "$W/list"`; [ "$n" -gt 0 ] || fail "There is nothing to install in the Mac OS 9 package."
+    i=0; while read a; do
+      f=$((P0 + (90 - P0) * i / n)); i=$((i + 1)); t=$((P0 + (90 - P0) * i / n))
+      # ditto, not pax: a current pax leaves the resource forks behind as "._" files
+      echo "PROGRESS $f"; ditto -x -z --rsrc "$a" "$V" || fail "The Mac OS 9 package can't be unpacked."; echo "PROGRESS $t"
+    done < "$W/list"
+  fi
+  chmod -R u+rwX "$V" 2>/dev/null
+  f=`ls -tcd "$V"/*/"Mac OS ROM" "$V/System Folder/System" 2>/dev/null | head -1`
+  [ -n "$f" ] || { hdiutil detach "$V" >/dev/null; rm -f "$IMG"; fail "The package didn't install a System Folder."; }
+  echo "OS9 `dirname "$f"`"
+fi
+rm -rf "$W"; echo "PROGRESS 100"; echo DONE
+}
+main "$@" 2>&1 | tee "$HOME/Library/Logs/Classic Setup.log"

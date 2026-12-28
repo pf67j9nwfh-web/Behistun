@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>English</string>
+	<key>CFBundleExecutable</key><string>Classic</string>
+	<key>CFBundleIconFile</key><string>BehistunClassic</string>
+	<key>CFBundleIconName</key><string>BehistunClassic</string>
+	<key>CFBundleIdentifier</key><string>io.github.behistun.classic</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Classic</string>
+	<key>CFBundleDisplayName</key><string>Behistun Subsystem for Classic</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleSignature</key><string>Clsc</string>
+	<key>CFBundleShortVersionString</key><string>1.1.0</string>
+	<key>CFBundleVersion</key><string>1.1.0</string>
+	<key>NSHumanReadableCopyright</key><string>Behistun Subsystem for Classic</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>LSUIElement</key><true/>
+	<key>NSDesktopFolderUsageDescription</key><string>Mac OS 9 displays your Desktop folder and can open and save documents in it. Classic also works without access.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Mac OS 9 can open and save documents in your Documents folder. Classic also works without access.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Mac OS 9 can open and save files in your Downloads folder. Classic also works without access.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Allows Mac OS 9 applications to connect to servers and printers on your local network.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Allows Mac OS 9 applications to access removable drives and discs connected to this Mac.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Allows Mac OS 9 applications to access mounted network volumes.</string>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Mac OS 9 Application</string>
+			<key>CFBundleTypeOSTypes</key><array><string>APPL</string><string>appe</string><string>APPC</string><string>APPD</string></array>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Mac OS 9 Document</string>
+			<key>CFBundleTypeOSTypes</key><array><string>****</string></array>
+			<key>CFBundleTypeExtensions</key><array><string>*</string></array>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+		</dict>
+	</array>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>Open in Classic</string></dict>
+			<key>NSMessage</key><string>openInClassic</string>
+			<key>NSPortName</key><string>Behistun Subsystem for Classic</string>
+			<key>NSSendTypes</key><array><string>NSFilenamesPboardType</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

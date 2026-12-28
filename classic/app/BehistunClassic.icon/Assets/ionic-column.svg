@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="24 28 152 362" width="304" height="724" role="img" aria-label="Greek Ionic column">
+  <g fill="#f4efe4" stroke="#4a4238" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <!-- shaft -->
+    <path d="M70 80C70 180 66 260 64 330H136C134 260 130 180 130 80Z"/>
+    <path d="M78 106L75 318M89 106L87.5 318M100 106V318M111 106L112.5 318M122 106L125 318" fill="none" stroke="#cfc5b1" stroke-width="6"/>
+    <rect x="66" y="90" width="68" height="6" rx="3"/>
+    <!-- capital -->
+    <path d="M56 52H144V80Q100 92 56 80Z"/>
+    <g id="volute">
+      <circle cx="56" cy="71" r="19"/>
+      <path d="M56 52A19 19 0 0 0 56 90A16 16 0 0 0 56 58A13 13 0 0 0 56 84A10 10 0 0 0 56 64A7.5 7.5 0 0 0 56 79" fill="none"/>
+      <circle cx="56" cy="72" r="3" fill="#4a4238" stroke="none"/>
+    </g>
+    <use xlink:href="#volute" transform="translate(200) scale(-1 1)"/>
+    <rect x="44" y="40" width="112" height="12" rx="2"/>
+    <!-- base -->
+    <rect x="58" y="330" width="84" height="12" rx="6"/>
+    <rect x="64" y="342" width="72" height="6"/>
+    <rect x="52" y="348" width="96" height="14" rx="7"/>
+    <rect x="44" y="362" width="112" height="16"/>
+  </g>
+</svg>

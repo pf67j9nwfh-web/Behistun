@@ -94,19 +94,30 @@ static void load_btree(btree_t *t, const uint8_t *extrec, uint32_t size, uint32_
 }
 
 /* ---- the catalog ---- */
-typedef struct { uint32_t id, parent; char name[256]; int isdir; const uint8_t *rec; char *path; } ent_t;
+typedef struct { uint32_t id, parent; char name[256]; int isdir; const uint8_t *rec, *key; char *path; } ent_t;
 static ent_t *g_ents; static int g_nents, g_cap;
-static void macroman(const uint8_t *s, int n, char *out, size_t outsz) {
-    CFStringRef cs = CFStringCreateWithBytes(0, s, n, kCFStringEncodingMacRoman, false); char *p;
+static int g_japanese;
+/* HFS names are bytes in the script of the Mac that wrote them, and the volume doesn't say which (the Finder's script code is in few files). Two kana in
+   a row, which Western names don't have, tell a Japanese disc. ponytail: Japanese only; Chinese and Korean discs still get Western letters */
+static int kana2(const uint8_t *s, int n) {
+    int i, run = 0;
+    for (i = 0; i + 1 < n; i++) {
+        if ((s[i] == 0x82 && s[i + 1] >= 0x9f && s[i + 1] <= 0xf1) || (s[i] == 0x83 && s[i + 1] >= 0x40 && s[i + 1] <= 0x96)) { i++; if (++run == 2) return 1; } else run = 0;
+    }
+    return 0;
+}
+static void hfsname(const uint8_t *s, int n, char *out, size_t outsz) {
+    CFStringRef cs = g_japanese ? CFStringCreateWithBytes(0, s, n, kCFStringEncodingMacJapanese, false) : 0; char *p;
+    if (!cs) cs = CFStringCreateWithBytes(0, s, n, kCFStringEncodingMacRoman, false);
     out[0] = 0;
     if (cs) { CFStringGetCString(cs, out, (CFIndex)outsz, kCFStringEncodingUTF8); CFRelease(cs); }
     for (p = out; *p; p++) if (*p == '/') *p = ':';                 /* (":" was HFS's separator; "/" is a POSIX one) */
     if (!strcmp(out, ".") || !strcmp(out, "..")) strlcat(out, "_", outsz);
 }
 static void read_catalog(void) {
-    uint32_t node = g_cat.first; int guard = 0;
+    uint32_t node = g_cat.first; int guard = 0, i, j, high = 0, kana = 0;
     while (node && node < g_cat.nnodes && guard++ < 1000000) {
-        const uint8_t *nd = g_cat.data + (size_t)node * g_cat.nodesize; int nrec = be16(nd + 10), i;
+        const uint8_t *nd = g_cat.data + (size_t)node * g_cat.nodesize; int nrec = be16(nd + 10);
         if ((int8_t)nd[8] != -1) break;                               /* (a leaf node) */
         for (i = 0; i < nrec; i++) {
             uint16_t ro = be16(nd + g_cat.nodesize - 2 * (i + 1));
@@ -119,10 +130,14 @@ static void read_catalog(void) {
             e = &g_ents[g_nents++]; memset(e, 0, sizeof *e);
             e->parent = be32(k + 2); e->isdir = d[0] == 1; e->rec = d;
             e->id = e->isdir ? be32(d + 6) : be32(d + 20);
-            macroman(k + 7, k[6] > 31 ? 31 : k[6], e->name, sizeof e->name);
+            e->key = k;
         }
         node = be32(nd);
     }
+#define NAME(e) (e)->key + 7, (e)->key[6] > 31 ? 31 : (e)->key[6]
+    for (i = 0; i < g_nents; i++) { const uint8_t *k = g_ents[i].key; for (j = 0; j < k[6] && j < 31; j++) if (k[7 + j] > 127) { high++; kana += kana2(NAME(&g_ents[i])); break; } }
+    g_japanese = kana * 4 > high;
+    for (i = 0; i < g_nents; i++) hfsname(NAME(&g_ents[i]), g_ents[i].name, sizeof g_ents[i].name);
 }
 static ent_t *find_dir(uint32_t id) { int i; for (i = 0; i < g_nents; i++) if (g_ents[i].isdir && g_ents[i].id == id) return &g_ents[i]; return 0; }
 static const char *path_of(ent_t *e, const char *top) {
@@ -186,12 +201,12 @@ int main(int argc, char **argv) {
     if (m[0x7c] == 'H' && m[0x7d] == '+') die("an HFS+ volume in an HFS wrapper: macOS mounts it as it is");
     g_absize = be32(m + 20); g_abstart = (uint32_t)be16(m + 28) * 512;
     if (!g_absize || g_absize % 512) die("bad allocation block size");
-    macroman(m + 37, m[36] > 27 ? 27 : m[36], volname, sizeof volname);
-    if (!volname[0]) strcpy(volname, "Untitled");
     load_btree(&g_ext, m + 134, be32(m + 130), 3);
     load_btree(&g_cat, m + 150, be32(m + 146), 4);
     read_catalog();
     if (!g_nents) die("the catalog is empty");
+    hfsname(m + 37, m[36] > 27 ? 27 : m[36], volname, sizeof volname);
+    if (!volname[0]) strcpy(volname, "Untitled");
 
     if (g_list) {
         for (i = 0; i < g_nents; i++) {

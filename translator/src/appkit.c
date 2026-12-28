@@ -59,13 +59,17 @@ int appkit_is_active(void) {
     return r;
 }
 
+/* input came through AppKit's queue in the last half second: the main thread looks again after 8 ms. With 30 ms, and the
+   50 ms slices of a waiting receive (mach.c), a window dragged by its title bar trailed the pointer in steps. */
+static uint64_t g_input_t;
+int appkit_input_hot(void) { return g_input_t && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - g_input_t < 500000000ull; }
 int appkit_due(int take) {                         /* AppKit's turn on the main run loop: every 30 ms at most */
     static uint64_t last; static mach_timebase_info_data_t tb;
     uint64_t now;
     if (!g_appkit_on) return 0;
     if (!tb.denom) mach_timebase_info(&tb);
     now = mach_absolute_time() * tb.numer / tb.denom;
-    if (now - last < 30000000ull) return 0;
+    if (now - last < (appkit_input_hot() ? 7000000ull : 30000000ull)) return 0;
     if (take) last = now;
     return 1;
 }
@@ -406,6 +410,12 @@ static int appkit_load(void) {
     static int ak;
     if (!ak) {
         ak = !getenv("PPCX_NOAPPKIT") && dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW | RTLD_GLOBAL) && C("NSApplication") ? 1 : -1;
+        if (ak > 0) {   /* no window restoration: after a crash AppKit would ask about "reopening windows" and hold the guest up until the answer */
+            const void *k = CFSTR("ApplePersistenceIgnoreState"), *v = kCFBooleanTrue;
+            CFDictionaryRef d = CFDictionaryCreate(0, &k, &v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            MSG(void, id)(MSG(id)(C("NSUserDefaults"), S("standardUserDefaults")), S("registerDefaults:"), (id)d);
+            CFRelease(d);
+        }
     }
     return ak > 0;
 }
@@ -413,6 +423,7 @@ static int appkit_load(void) {
 /* make this process front again: AppKit came after the launch's SetFrontProcess and keeps itself
    inactive, so the window server kept the previous app's bar */
 static void refront(void) {
+    { int cgs_blue_front(void); if (g_blue && !cgs_blue_front()) return; }      /* (several Spaces) */
     typedef struct { u32 hi, lo; } psn_t;
     static int (*gcp)(psn_t *), (*sfpo)(const psn_t *, u32), (*sfp)(const psn_t *);
     psn_t me = { 0, 0 };
@@ -1303,11 +1314,21 @@ static void dock_open_urls(id self, SEL _c, id app, id urls) {
     dock_open_files(self, 0, app, (id)paths);
     CFRelease(paths);
 }
+static void app_did_active(id self, SEL _c, id note) { extern void cgs_blue_mb_set(int); (void)self; (void)_c; (void)note; if (g_blue) cgs_blue_mb_set(1); }
+static void app_did_resign(id self, SEL _c, id note) { extern void cgs_blue_mb_set(int); (void)self; (void)_c; (void)note; if (g_blue) cgs_blue_mb_set(0); }
+static void app_screen_changed(id self, SEL _c, id note) {
+    void appkit_notch_refresh(void);
+    (void)self; (void)_c; (void)note;
+    if (g_blue) appkit_notch_refresh();
+}
 static void dock_menu_init(void) {
     Class c = objc_allocateClassPair((Class)C("NSObject"), "PPCXAppDelegate", 0);
     id app = MSG(id)(C("NSApplication"), S("sharedApplication")), d;
     if (!c) return;
     class_addMethod(c, S("applicationDockMenu:"), (IMP)dock_menu, "@@:@");
+    class_addMethod(c, S("applicationDidBecomeActive:"), (IMP)app_did_active, "v@:@");
+    class_addMethod(c, S("applicationDidResignActive:"), (IMP)app_did_resign, "v@:@");
+    class_addMethod(c, S("applicationDidChangeScreenParameters:"), (IMP)app_screen_changed, "v@:@");
     class_addMethod(c, S("applicationShouldTerminate:"), (IMP)dock_should_terminate, "Q@:@");
     class_addMethod(c, S("application:openFiles:"), (IMP)dock_open_files, "v@:@@");
     class_addMethod(c, S("application:openFile:"), (IMP)dock_open_file, "c@:@@");
@@ -1371,6 +1392,106 @@ int appkit_menubar_height(void) {
     return h;
 }
 
+/* Classic draws its own menu bar at the very top of the main display: on a MacBook with a camera housing, behind it. macOS has every
+   resolution of such a display a second time, ending below the housing (1512 x 982 and 1512 x 945): use that one until Classic ends.
+   PPCX_NOTCH=n: a housing n points high (for tests), 0: leave the display alone.
+   ponytail: looked at once, when Classic starts; a MacBook display that becomes the main one later keeps its resolution. */
+extern volatile int g_mainrl_pending;
+int g_notch_top;
+static id g_notch_win;
+static int g_notch_shown;
+static Class ppcx_win_class(void);
+static void notch_bar_main(void *vp) {
+    int show = (int)(intptr_t)vp;
+    double cur_top = 0; CGRect sb = CGRectZero, fr;
+    id arr, scr = nil;
+    if (!g_blue || !appkit_load()) return;
+    int prev = g_notch_top;
+    if (getenv("PPCX_NOTCH")) {
+        cur_top = atoi(getenv("PPCX_NOTCH"));
+        sb = CGDisplayBounds(CGMainDisplayID());
+    } else if (CGDisplayIsBuiltin(CGMainDisplayID()) && (arr = MSG(id)(C("NSScreen"), S("screens"))) && CFArrayGetCount((CFArrayRef)arr)) {
+        scr = (id)CFArrayGetValueAtIndex((CFArrayRef)arr, 0);
+        sb = MSG(CGRect)(scr, S("frame"));
+        if (class_respondsToSelector(object_getClass(scr), S("safeAreaInsets")))
+            cur_top = MSG(insets_t)(scr, S("safeAreaInsets")).top;
+    }
+    if (cur_top < 0) cur_top = 0;
+    g_notch_top = cur_top > 0 ? (int)(cur_top + 0.5) : 0;
+    if (g_notch_top != prev) { extern void cgs_blue_reframe_all(void); cgs_blue_reframe_all(); }
+    if (!show || cur_top <= 0) {
+        if (g_notch_win) MSG(void, id)(g_notch_win, S("orderOut:"), nil);
+        return;
+    }
+    fr = CGRectMake(sb.origin.x, sb.origin.y + sb.size.height - cur_top, sb.size.width, cur_top);
+    if (!g_notch_win) {
+        id nw = MSG(id, CGRect, unsigned long, unsigned long, BOOL)(MSG(id)((id)ppcx_win_class(), S("alloc")),
+                    S("initWithContentRect:styleMask:backing:defer:"), fr, 0, 2, NO);
+        if (nw) {
+            MSG(void, BOOL)(nw, S("setOpaque:"), YES);
+            MSG(void, id)(nw, S("setBackgroundColor:"), MSG(id)(C("NSColor"), S("blackColor")));
+            MSG(void, BOOL)(nw, S("setHasShadow:"), NO);
+            MSG(void, long)(nw, S("setLevel:"), 25);
+            MSG(void, unsigned long)(nw, S("setCollectionBehavior:"), 1 | 8 | 16 | 64);
+            MSG(void, BOOL)(nw, S("setReleasedWhenClosed:"), NO);
+            g_notch_win = nw;
+        }
+    }
+    if (!g_notch_win) return;
+    MSG(void, id)(g_notch_win, S("orderOut:"), nil);
+    MSG(void, CGRect, BOOL)(g_notch_win, S("setFrame:display:"), fr, YES);
+    MSG(void)(g_notch_win, S("orderFrontRegardless"));
+}
+void appkit_notch_bar(int show) {
+    if (!g_blue) return;
+    show = show ? 1 : 0;
+    if (!show && !g_notch_shown) return;
+    g_notch_shown = show;
+    if (pthread_main_np()) notch_bar_main((void *)(intptr_t)show);
+    else { dispatch_async_f(dispatch_get_main_queue(), (void *)(intptr_t)show, notch_bar_main); g_mainrl_pending = 1; }
+}
+static void notch_bar_refresh_cb(void *vp) { (void)vp; notch_bar_main((void *)(intptr_t)g_notch_shown); }
+static void notch_wake_main(void *vp) {
+    (void)vp;
+    dispatch_async_f(dispatch_get_main_queue(), 0, notch_bar_refresh_cb);
+    g_mainrl_pending = 1;
+}
+static void notch_disp_cb(CGDirectDisplayID d, CGDisplayChangeSummaryFlags f, void *u) {
+    (void)d; (void)u;
+    if (!(f & kCGDisplayBeginConfigurationFlag) && g_blue) {
+        notch_wake_main(0);
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 350000000LL), dispatch_get_global_queue(0, 0), 0, notch_wake_main);
+    }
+}
+void appkit_notch_refresh(void) {
+    static int reg;
+    if (!g_blue) return;
+    if (!reg) { reg = 1; CGDisplayRegisterReconfigurationCallback(notch_disp_cb, 0); }
+    /* Defer to the next main-queue turn, plus a 350ms global-queue wakeup that sets g_mainrl_pending
+       so TruBlueEnvironment drains the main queue even after WindowServer finishes re-laying out windows. */
+    notch_wake_main(0);
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 350000000LL), dispatch_get_global_queue(0, 0), 0, notch_wake_main);
+}
+void appkit_notch_check(void) {
+    static int (*gb)(u32, u32, CGRect *); extern u32 cgs_native_cid(void);
+    CGRect b; long wn;
+    if (!g_blue || !g_notch_shown || !g_notch_win || g_notch_top <= 0) return;
+    if (!gb) *(void **)&gb = dlsym(RTLD_DEFAULT, "CGSGetWindowBounds");
+    wn = MSG(long)(g_notch_win, S("windowNumber"));
+    if (gb && wn > 0 && gb(cgs_native_cid(), (u32)wn, &b) == 0 && fabs(b.origin.y) > 1.0)
+        notch_bar_main((void *)1);
+}
+void appkit_below_notch(void) {
+    CGDirectDisplayID d = CGMainDisplayID(); double top = 0; id arr, scr;
+    if (getenv("PPCX_NOTCH")) top = atoi(getenv("PPCX_NOTCH"));
+    else if (CGDisplayIsBuiltin(d) && dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY) && (arr = MSG(id)(C("NSScreen"), S("screens"))) && CFArrayGetCount((CFArrayRef)arr)) {
+        scr = (id)CFArrayGetValueAtIndex((CFArrayRef)arr, 0);
+        if (class_respondsToSelector(object_getClass(scr), S("safeAreaInsets"))) top = MSG(insets_t)(scr, S("safeAreaInsets")).top;
+    }
+    g_notch_top = top > 0 ? (int)(top + 0.5) : 0;
+    if (g_notch_top > 0) { fprintf(stderr, "[notch] camera housing of %d points: overlay mode (display mode unchanged)\n", g_notch_top); }
+}
+
 /* HideMenuBar / ShowMenuBar from the guest (Kid Pix at launch): the guest's bar is not on screen
    (AppKit's is), so hide and show this Mac's bar and Dock with the host's own calls, on the main
    thread, as Rosetta's did (rhost: the host's HideMenuBar). PPCX_NO_HOSTHIDEMB=1: the bar stays. */
@@ -1402,6 +1523,9 @@ void appkit_set_ui_mode(u32 mode, u32 opts) {
     unsigned long po = 0;
     int autoshow = (opts & 1u) != 0; /* kUIOptionAutoShowMenuBar */
     if (getenv("PPCX_NO_HOSTHIDEMB") || getenv("PPCX_NOAPPKIT")) return;
+    if (g_blue) {      /* Classic: NSApp doesn't know that it is in front, and keeps the options for later */
+        int (*f)(u32, u32) = (int (*)(u32, u32))dlsym(RTLD_DEFAULT, "SetSystemUIMode"); int e = f ? f(mode, opts) : -1;
+        fprintf(stderr, "ppcx: [cgs] SetSystemUIMode(%u, %u) = %d\n", mode, opts, e); return; }
     if (mode == 1) po = 1;                                    /* kUIModeContentSuppressed */
     else if (mode == 2) po = 2;                               /* kUIModeContentHidden */
     else if (mode == 3) po = autoshow ? (1 | 4) : (2 | 8);    /* kUIModeAllHidden */
@@ -1449,7 +1573,7 @@ int appkit_take_events(void (*put)(CGEventRef)) {
                 }
                 CGEventSetIntegerValueField(cg, kCGEventSourceUserData, 0x7458544eLL);   /* (text: textin_cgkey) */
             }
-            CFRetain(cg); put(cg);
+            CFRetain(cg); put(cg); g_input_t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
             if (getenv("PPCX_EVTRACE")) fprintf(stderr, "[ev] taken from AppKit's queue: type %ld\n", ty);
         } else {
             if (getenv("PPCX_EVTRACE")) fprintf(stderr, "[ev] AppKit event type %ld (subtype %d) sent on\n", ty, ty == 14 ? (int)MSG(short)(ev, S("subtype")) : -1);
@@ -1504,6 +1628,8 @@ int appkit_nswin_on(void) { static int v = -1; if (v < 0) { const char *e = gete
 static double ak_screen0_h(void) { return (double)CGDisplayBounds(CGMainDisplayID()).size.height; }
 static CGRect ppcx_constrain(id self, SEL _c, CGRect r, id scr) { (void)self; (void)_c; (void)scr; return r; }
 static BOOL ppcx_yes(id self, SEL _c) { (void)self; (void)_c; return YES; }
+static void ppcx_nothing(id self, SEL _c) { (void)self; (void)_c; }
+static id ppcx_nil(id self, SEL _c) { (void)self; (void)_c; return 0; }
 static Class ppcx_win_class(void) {
     static Class cls;
     if (!cls) {
@@ -1512,23 +1638,37 @@ static Class ppcx_win_class(void) {
             class_addMethod(cls, S("constrainFrameRect:toScreen:"), (IMP)ppcx_constrain, "{CGRect={CGPoint=dd}{CGSize=dd}}@:{CGRect={CGPoint=dd}{CGSize=dd}}@");
             class_addMethod(cls, S("canBecomeKeyWindow"), (IMP)ppcx_yes, "B@:");
             class_addMethod(cls, S("canBecomeMainWindow"), (IMP)ppcx_yes, "B@:");
+            /* drags belong to dnd.c. AppKit's own handlers (for each window, and one for spring-loading) ran as well, on dnd.c's thread, and that ended the process */
+            Method sl = class_getClassMethod((Class)C("_NSWindowSpringLoadingController"), S("_sharedSpringLoadingController")); if (sl) method_setImplementation(sl, (IMP)ppcx_nil);
+            class_addMethod(cls, S("_registerDragTypes:"), (IMP)ppcx_nothing, "v@:@"); class_addMethod(cls, S("_registerDragTypesLater"), (IMP)ppcx_nothing, "v@:"); class_addMethod(cls, S("_registerDragTypesIfNeeded"), (IMP)ppcx_nothing, "v@:");
             objc_registerClassPair(cls);
         } else cls = (Class)C("NSWindow");
     }
     return cls;
 }
-int appkit_new_window(float x, float y, float w, float h, u32 *wid_out, void **win_out, void **layer_out) {
-    id nw, cv, ly; double sh; CGRect fr; long wn;
-    if (!appkit_nswin_on() || !pthread_main_np() || !appkit_load()) return -1;
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
+typedef struct { float x, y, w, h; u32 wid; void *nw, *ly; int rc; } ak_new_t;
+/* Classic's process is called that for macOS too (Mission Control, Activity Monitor), not "ppcx" */
+static void blue_name(void) {
+    static int done; CFTypeRef (*cur)(void); int (*set)(int, CFTypeRef, CFStringRef, CFTypeRef, void *); CFTypeRef asn;
+    if (done++) return;
+    *(void **)&cur = dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN"); *(void **)&set = dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
+    if (cur && set && (asn = cur())) { set(-2, asn, CFSTR("LSDisplayName"), CFSTR("Classic"), 0); set(-2, asn, CFSTR("CFBundleName"), CFSTR("Classic"), 0); }
+}
+static void ak_new_main(void *vp) {
+    ak_new_t *a = vp; id nw, cv, ly; double sh; CGRect fr; long wn;
+    a->rc = -1;
+    if (!appkit_load()) return;
+    if (a->w < 1) a->w = 1;
+    if (a->h < 1) a->h = 1;
     sh = ak_screen0_h();
-    fr = CGRectMake(x, sh - (double)y - (double)h, w, h);
+    fr = CGRectMake(a->x, sh - (double)(a->y + (g_blue ? g_notch_top : 0)) - (double)a->h, a->w, a->h);
     nw = MSG(id, CGRect, unsigned long, unsigned long, BOOL)(MSG(id)((id)ppcx_win_class(), S("alloc")), S("initWithContentRect:styleMask:backing:defer:"), fr, 0, 2, NO);
-    if (!nw) return -1;
+    if (!nw) return;
     MSG(void, BOOL)(nw, S("setOpaque:"), NO);
     MSG(void, id)(nw, S("setBackgroundColor:"), MSG(id)(C("NSColor"), S("clearColor")));
-    MSG(void, BOOL)(nw, S("setHasShadow:"), YES);
+    MSG(void, BOOL)(nw, S("setHasShadow:"), g_blue ? NO : YES);
+    if (g_blue) blue_name();
+    if (g_blue) MSG(void, unsigned long)(nw, S("setCollectionBehavior:"), 4);   /* NSWindowCollectionBehaviorManaged: participate in Mission Control & Show Desktop even as Accessory app */
     if (!getenv("PPCX_DARK_SHADOW")) {
         id aq = MSG(id, id)(C("NSAppearance"), S("appearanceNamed:"),
                             MSG(id, const char *)(C("NSString"), S("stringWithUTF8String:"), "NSAppearanceNameAqua"));
@@ -1539,8 +1679,17 @@ int appkit_new_window(float x, float y, float w, float h, u32 *wid_out, void **w
     if (cv) MSG(void, BOOL)(cv, S("setWantsLayer:"), YES);
     ly = cv ? MSG(id)(cv, S("layer")) : 0;
     wn = MSG(long)(nw, S("windowNumber"));
-    if (wn <= 0 || !ly) { MSG(void)(nw, S("release")); return -1; }
-    *wid_out = (u32)wn; *win_out = nw; *layer_out = ly;
+    if (wn <= 0 || !ly) { MSG(void)(nw, S("release")); return; }
+    a->wid = (u32)wn; a->nw = nw; a->ly = ly; a->rc = 0;
+}
+int appkit_new_window(float x, float y, float w, float h, u32 *wid_out, void **win_out, void **layer_out) {
+    ak_new_t a = { x, y, w, h, 0, 0, 0, -1 };
+    if (!appkit_nswin_on()) return -1;
+    if (pthread_main_np()) ak_new_main(&a);
+    else if (g_blue) dispatch_sync_f(dispatch_get_main_queue(), &a, ak_new_main);
+    else return -1;
+    if (a.rc) return -1;
+    *wid_out = a.wid; *win_out = a.nw; *layer_out = a.ly;
     return 0;
 }
 void appkit_win_blit(void *layer, CGImageRef img) {
@@ -1571,7 +1720,7 @@ void appkit_win_setframe(void *nw, float x, float y, float w, float h) {
     double sh; CGRect fr;
     if (!nw) return;
     sh = ak_screen0_h();
-    fr = CGRectMake(x, sh - (double)y - (double)h, w < 1 ? 1 : w, h < 1 ? 1 : h);
+    fr = CGRectMake(x, sh - (double)(y + (g_blue ? g_notch_top : 0)) - (double)h, w < 1 ? 1 : w, h < 1 ? 1 : h);
     if (pthread_main_np()) MSG(void, CGRect, BOOL)((id)nw, S("setFrame:display:"), fr, NO);
     else { ak_fr_t *a = malloc(sizeof *a); if (a) { a->nw = nw; a->fr = fr; dispatch_async_f(dispatch_get_main_queue(), a, ak_setframe_main); g_mainrl_pending = 1; } }
 }
@@ -1581,15 +1730,33 @@ static void ak_order_apply(id nw, long mode, long rel) {
     if (mode > 0 && rel == 0 && MSG(long)(nw, S("level")) >= 100) MSG(void)(nw, S("orderFrontRegardless"));
     else MSG(void, long, long)(nw, S("orderWindow:relativeTo:"), mode, rel);
 }
+static int g_ords;                                 /* orders on their way to the main thread */
 static void ak_order_main(void *p) {
     ak_ord_t *a = p;
     ak_order_apply((id)a->nw, a->mode, a->rel);
+    __sync_sub_and_fetch(&g_ords, 1);
     free(a);
 }
+/* wait until they are done (at most 0.1 s: the main thread may be busy), so the window server's list is up to date */
+void appkit_win_order_wait(void) { int i; if (!pthread_main_np()) for (i = 0; i < 100 && g_ords > 0; i++) usleep(1000); }
 void appkit_win_order(void *nw, int mode, u32 rel) {
     if (!nw) return;
     if (pthread_main_np()) ak_order_apply((id)nw, (long)mode, (long)rel);
-    else { ak_ord_t *a = malloc(sizeof *a); if (a) { a->nw = nw; a->mode = mode; a->rel = rel; dispatch_async_f(dispatch_get_main_queue(), a, ak_order_main); g_mainrl_pending = 1; } }
+    else { ak_ord_t *a = malloc(sizeof *a); if (a) { a->nw = nw; a->mode = mode; a->rel = rel; __sync_add_and_fetch(&g_ords, 1); dispatch_async_f(dispatch_get_main_queue(), a, ak_order_main); g_mainrl_pending = 1; } }
+}
+typedef struct { void *p, *k; long how; } ak_child_t;
+static void ak_child_main(void *v) {               /* p 0: out of its parent */
+    ak_child_t *a = v; id cur = MSG(id)((id)a->k, S("parentWindow"));
+    if (cur && cur != (id)a->p) MSG(void, id)(cur, S("removeChildWindow:"), (id)a->k);
+    if (a->p && cur != (id)a->p) MSG(void, id, long)((id)a->p, S("addChildWindow:ordered:"), (id)a->k, a->how);
+    if (getenv("PPCX_CGSTRACE")) fprintf(stderr, "[cgs] child window %ld of %ld: parent now %ld\n", MSG(long)((id)a->k, S("windowNumber")), a->p ? MSG(long)((id)a->p, S("windowNumber")) : 0, (id)MSG(id)((id)a->k, S("parentWindow")) ? MSG(long)(MSG(id)((id)a->k, S("parentWindow")), S("windowNumber")) : 0);
+    free(a);
+}
+void appkit_win_child(void *p, void *k, int how) {
+    ak_child_t *a = malloc(sizeof *a);
+    if (!a) return;
+    a->p = p; a->k = k; a->how = how;
+    if (pthread_main_np()) ak_child_main(a); else { dispatch_async_f(dispatch_get_main_queue(), a, ak_child_main); g_mainrl_pending = 1; }
 }
 typedef struct { void *nw; long lvl; } ak_lvl_t;
 static void ak_level_apply(id nw, long lvl) {
@@ -1598,6 +1765,7 @@ static void ak_level_apply(id nw, long lvl) {
     /* Popup menus (level 101) and overlays must join all Spaces so menus opened on a secondary
        display appear when "Displays have separate Spaces" is enabled. */
     if (lvl >= 100) MSG(void, unsigned long)(nw, S("setCollectionBehavior:"), 1 | 16 | 64);
+    else if (g_blue) MSG(void, unsigned long)(nw, S("setCollectionBehavior:"), lvl > 0 ? (1 | 8 | 64) : 4);
 }
 static void ak_level_main(void *p) { ak_lvl_t *a = p; ak_level_apply((id)a->nw, a->lvl); free(a); }
 void appkit_win_setlevel(void *nw, int lvl) {
@@ -1625,6 +1793,12 @@ void appkit_win_setshadow(void *nw, int on) {
     if (!nw) return;
     if (pthread_main_np()) MSG(void, BOOL)((id)nw, S("setHasShadow:"), on ? YES : NO);
     else { ak_shd_t *a = malloc(sizeof *a); if (a) { a->nw = nw; a->on = on; dispatch_async_f(dispatch_get_main_queue(), a, ak_shd_main); g_mainrl_pending = 1; } }
+}
+static void ak_ign_main(void *p) { ak_shd_t *a = p; if (a->nw) { MSG(void, BOOL)((id)a->nw, S("setIgnoresMouseEvents:"), a->on ? YES : NO); if (a->on) MSG(void, unsigned long)((id)a->nw, S("setCollectionBehavior:"), 1 | 16 | 64); } free(a); }
+void appkit_win_setignoresmouse(void *nw, int on) {
+    if (!nw) return;
+    if (pthread_main_np()) { MSG(void, BOOL)((id)nw, S("setIgnoresMouseEvents:"), on ? YES : NO); if (on) MSG(void, unsigned long)((id)nw, S("setCollectionBehavior:"), 1 | 16 | 64); }
+    else { ak_shd_t *a = malloc(sizeof *a); if (a) { a->nw = nw; a->on = on; dispatch_async_f(dispatch_get_main_queue(), a, ak_ign_main); g_mainrl_pending = 1; } }
 }
 int appkit_win_on_active_space(void *nw) {
     if (!nw || !pthread_main_np()) return 1;

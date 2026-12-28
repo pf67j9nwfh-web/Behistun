@@ -1,0 +1,145 @@
+#!/bin/sh
+# classic-tiger check <source>                                says what a source is (one line)
+# classic-tiger get <source|-> <folder> [<languages|-> [<base>]]
+#                                                             puts Apple's Classic, and the Mac OS X 10.4 it runs on, into <folder>
+# classic-tiger export / <archive>                            the same from this Mac with Tiger into an archive (.cpgz), for the Tiger Export Kit
+#
+# A source is: a Mac OS X 10.4 install disc (mounted: a DVD, Disc 1 of the CDs, or a disc image), a disk with Mac OS X 10.4 installed ("/" for
+# this Mac), or an archive made by the Tiger Export Kit. Classic is the same in every PowerPC 10.4 (10.4.0 to 10.4.11);
+# discs that came with Intel Macs don't have it.
+# <languages> is the disc of the CD set (Disc 2) that has Classic's other languages: Disc 1 has only stubs of their packages.
+# <base> is an already-installed Classic root whose existing language files are kept (and with "-" as <source>, <languages> are added to it).
+# "get" prints PROGRESS n, SAY text and ERROR text lines for Classic Setup. "check" answers
+#   disc <version>    an install disc with Classic (a DVD: in all languages)      disc1 <version>   the same, but the languages are on another disc
+#   langs             the disc of the CD set with Classic's other languages       cdset             another disc of the CD set, with nothing for Classic
+#   disk <version>    a disk with a system that has Classic                       nodisk <version>  one without it
+#   export            an archive of the Tiger Export Kit                          intel, wrongdisc <version>, unknown
+PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+TBE_MD5=65ddf692585f939b174c7df0f1251e86
+B=`dirname "$0"`
+P="System/Installation/Packages"
+fail() { echo "ERROR $*"; [ -n "$W" ] && wipe "$W"; exit 1; }
+wipe() { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"; }     # Tiger has folders that not even their owner may write to
+tbe_of() { t="$1/System/Library/CoreServices/Classic Startup.app/Contents/Resources/TruBlueEnvironment"; [ -e "$t.orig" ] && t="$t.orig"; echo "$t"; }
+good_tbe() { [ -e "$1" ] && [ "`md5 -q "$1"`" = $TBE_MD5 ]; }
+version_of() { defaults read "$1/System/Library/CoreServices/SystemVersion" ProductVersion 2>/dev/null; }
+
+# The packages of a 10.4 disc with Classic in other languages than English, which is in Essentials. All of them: Classic doesn't start if it lacks
+# the files for the language of Mac OS 9, and that needn't be a language of this Mac.
+LANGUAGES="French German Spanish Italian Dutch Japanese Korean Swedish Norwegian Danish Finnish BrazilianPortuguese SimplifiedChinese TraditionalChinese"
+language_packages() {     # disc: those of its packages, in Packages on a CD, that have files for Classic
+  for l in $LANGUAGES; do p="$1/Packages/$l.pkg/Contents"
+    [ -f "$p/Archive.pax.gz" ] && lsbom -s "$p/Archive.bom" 2>/dev/null | grep -q "/Classic Startup.app/" && echo $l; done
+}
+
+check() {
+  S=${1%/}
+  if [ -f "$1" ]; then
+    n=`gzip -dc "$1" 2>/dev/null | cpio -it 2>/dev/null | grep -c "Classic Startup.app/Contents/Resources/TruBlueEnvironment$"`
+    [ "$n" -gt 0 ] && echo export || echo unknown; return
+  fi
+  v=`version_of "$S"`
+  if [ -d "$S/$P/Essentials.pkg" ]; then
+    case "$v" in 10.4|10.4.*) ;; *) echo "wrongdisc $v"; return ;; esac
+    if lsbom -s "$S/$P/Essentials.pkg/Contents/Archive.bom" 2>/dev/null | grep -q "/TruBlueEnvironment$"; then
+      for l in $LANGUAGES; do [ -d "$S/$P/$l.pkg" ] && [ ! -f "$S/$P/$l.pkg/Contents/Archive.pax.gz" ] && { echo "disc1 $v"; return; }; done; echo "disc $v"
+    else echo "intel $v"; fi
+    return
+  fi
+  if [ -n "`language_packages "$S"`" ]; then echo langs; return; fi
+  for i in "$S/Packages/"*.pkg/Contents/Archive.pax.gz; do [ -f "$i" ] && [ ! -d "$S/System" ] && { echo cdset; return; }; break; done
+  if good_tbe "`tbe_of "$S"`"; then echo "disk $v"; return; fi
+  [ -n "$v" ] && echo "nodisk $v" || echo unknown
+}
+
+# the parts of a disk with Tiger that Classic needs: its system, without what is only for that Mac
+copy_disk() {   # from to
+  i=0
+  for d in "$1"/System/Library/* "$1"/usr/* "$1"/Library/Audio "$1"/Library/ColorSync "$1"/Library/Fonts "$1"/Library/QuickTime; do
+    i=$((i + 1)); r=${d#"$1"/}
+    case "$r" in System/Library/Caches|System/Library/Extensions*|"System/Library/User Template"|usr/bin|usr/libexec|usr/local|usr/X11R6) continue ;; esac
+    [ -e "$d" ] || continue
+    [ $((i % 4)) = 0 ] && [ $i -lt 340 ] && echo "PROGRESS $((i / 4))"
+    mkdir -p "$2/`dirname "$r"`"
+    # a few of Tiger's tools (sudo and such) only root may read, and Classic has no use for them
+    e=`ditto --rsrc "$d" "$2/$r" 2>&1 | grep -v "Permission denied"`; [ -z "$e" ] || fail "Couldn't copy $r: $e"
+  done
+}
+unpack_languages() {     # folder with the packages, dest root, from, to
+  echo "SAY Unpacking Classic's files for other languages"; n=0; i=0
+  for l in $LANGUAGES; do [ -f "$1/$l.pkg/Contents/Archive.pax.gz" ] && n=$((n + 1)); done
+  [ "$n" -gt 0 ] || return 0
+  for l in $LANGUAGES; do
+    [ -f "$1/$l.pkg/Contents/Archive.pax.gz" ] || continue
+    gzip -dc "$1/$l.pkg/Contents/Archive.pax.gz" 2>/dev/null | (cd "$2" && pax -r -p p './System/Library/CoreServices/Classic Startup.app*' './System/Library/PreferencePanes/Classic.prefPane*' >/dev/null 2>&1)
+    i=$((i + 1)); echo "PROGRESS $(($3 + ($4 - $3) * i / n))"
+  done
+}
+good_root() {   # what Setup needs afterwards
+  # without Tiger's commands (programs under ppcx would find those before this Mac's own: Tiger's "open" can't open anything here) and what is for its kernel
+  (cd "$1" && mv usr/sbin/distnoted usr/distnoted && rm -rf bin usr/bin usr/sbin usr/libexec usr/lib/php System/Library/Extensions* System/Library/Perl System/Library/Tcl "System/Library/User Template" \
+    && mkdir usr/sbin && mv usr/distnoted usr/sbin/) || fail "Tiger's files are incomplete."
+  r="$1/System/Library/CoreServices/Classic Startup.app/Contents/Resources"
+  [ -e "$r/TruBlueEnvironment.orig" ] && mv -f "$r/TruBlueEnvironment.orig" "$r/TruBlueEnvironment"; rm -f "$r/TBETrace"
+  for p in "$1/System/Library/PreferencePanes/Classic.prefPane/Contents/MacOS/Classic.classicus-orig" "${r%Resources}MacOS/Classic Startup.orig"; do [ -e "$p" ] && mv -f "$p" "${p%.*orig}"; done     # a Tiger with Classicus
+  good_tbe "$r/TruBlueEnvironment" || fail "This is a different version of Classic than the one in Mac OS X 10.4 for PowerPC."
+  for i in "$1/System/Library/PreferencePanes/Classic.prefPane" "$1/System/Library/Frameworks/Carbon.framework" "$1/usr/lib/dyld" "$1/System/Library/CoreServices/SystemVersion.plist"; do
+    [ -e "$i" ] || fail "`basename "$i"` is missing there."
+  done
+}
+
+get() {
+  S=${1%/}; O=$2; G=${3:--}; N=${4:--}; [ "$1" = - ] && k=add || k=`check "$1"`
+  if [ "$G" != - ]; then G=${G%/}; [ -n "`language_packages "$G"`" ] || fail "The Tiger languages disc (Disc 2) is no longer available."; fi
+  mkdir -p "$O" || fail "Couldn't make the folder $O."
+  case "$k" in
+  add)
+    [ "$N" != - ] && [ -d "$N/System/Library/CoreServices/Classic Startup.app" ] || fail "Classic isn't installed yet. It is on Disc 1 of the Mac OS X Tiger installation CDs or DVD."
+    echo "SAY Copying installed Tiger files"
+    for d in System usr Library; do [ -d "$N/$d" ] && { ditto --rsrc "$N/$d" "$O/$d" || fail "Couldn't copy $d."; }; done
+    echo "PROGRESS 30" ;;
+  export)
+    echo "SAY Unpacking the Tiger export"
+    { "$B/gzfeed" 0 80 "$1" 2>&3 | ditto -x --rsrc - "$O" 2>/dev/null; } 3>&1; [ -d "$O/System" ] || fail "The export can't be unpacked." ;;
+  disc*)
+    W=`mktemp -d "$O.XXXXXX"` || fail "There is no room for temporary files."
+    echo "SAY Copying Tiger from the disc"
+    mkdir "$O/System"; ditto --rsrc "$S/System/Library" "$O/System/Library" 2>/dev/null; echo "PROGRESS 25"     # (parts of a disc can be unreadable for a user)
+    ditto --rsrc "$S/usr" "$O/usr" 2>/dev/null; chmod -R u+w "$O"; echo "PROGRESS 35"
+    echo "SAY Unpacking Classic and the rest of Tiger"
+    { "$B/gzfeed" 35 75 "$S/$P/Essentials.pkg/Contents/Archive.pax.gz" 2>&3 | ditto -x --rsrc - "$W" 2>/dev/null; } 3>&1; chmod -R u+rwX "$W"
+    for d in System/Library usr Library; do ditto --rsrc "$W/$d" "$O/$d" || fail "Couldn't unpack Tiger."; done; echo "PROGRESS 80"
+    [ "${k%% *}" = disc ] && unpack_languages "$S/$P" "$O" 80 95 ;;
+  disk*) echo "SAY Copying Tiger from the disk"; copy_disk "$S" "$O" ;;
+  langs) fail "The disc only has Classic's additional language support on it. Classic itself is on Disc 1." ;;
+  intel*) fail "This Tiger disc came with an Intel Mac. It doesn't have Classic." ;;
+  *) fail "No Classic installation files were found in the selected location." ;;
+  esac
+  if [ "$G" != - ]; then
+    chmod -R u+w "$O/System/Library/CoreServices/Classic Startup.app" "$O/System/Library/PreferencePanes/Classic.prefPane" 2>/dev/null
+    unpack_languages "$G/Packages" "$O" 80 95
+  fi
+  # keep language files that were already installed in <base>
+  if [ "$N" != - ] && [ "$k" != add ]; then
+    for sub in "System/Library/CoreServices/Classic Startup.app/Contents/Resources" "System/Library/PreferencePanes/Classic.prefPane/Contents/Resources"; do
+      for lp in "$N/$sub"/*.lproj; do
+        [ -d "$lp" ] || continue; b=`basename "$lp"`
+        [ -e "$O/$sub/$b" ] || [ ! -d "$O/$sub" ] || ditto --rsrc "$lp" "$O/$sub/$b"
+      done
+    done
+  fi
+  chmod -R u+rwX,go+rX,go-w "$O" 2>/dev/null; good_root "$O"
+  [ -n "$W" ] && wipe "$W"; W=; echo "PROGRESS 100"
+}
+export_disk() {   # on the Mac with Tiger: everything into one file, for the Mac with Behistun
+  S=${1%/}; case "`check "$1"`" in disk*) ;; *) fail "This Mac's Classic is missing or isn't the version Behistun knows." ;; esac
+  W=`mktemp -d "$2.XXXXXX"` || fail "There is no room for temporary files."
+  copy_disk "$S" "$W"; good_root "$W"
+  ditto -c -z --rsrc "$W" "$2" || fail "Couldn't write the export."; wipe "$W"; W=
+}
+case "$1" in
+  check) check "$2" ;;
+  get) get "$2" "$3" "$4" "$5" ;;
+  export) export_disk "$2" "$3" ;;
+  *) echo "usage: classic-tiger check <source> | get <source|-> <folder> [<languages|-> [<base>]] | export <disk> <archive>" >&2; exit 2 ;;
+esac

@@ -44,7 +44,7 @@ static void clearQuarantine(NSString *p, BOOL always);
 @interface RLItem : NSObject
 @property (copy) NSString *path, *name, *status;
 @property RLKind kind;
-@property BOOL patched, running, flat;   // flat: single-file Classic Carbon app (no bundle)
+@property BOOL patched, running, flat, classic;   // flat: single-file app; classic: Classic Mac OS only
 @property BOOL universal;                // Intel + PowerPC: runs natively; Open runs its PowerPC slice
 @property BOOL wasUniversal;             // a Universal app patched in place (now runs its PowerPC slice)
 @property BOOL readOnly, roKnown;        // on a read-only disk (or not ours to change): nothing to patch
@@ -53,6 +53,44 @@ static void clearQuarantine(NSString *p, BOOL always);
 @end
 @implementation RLItem
 @end
+// A disk that Classic can mount by itself when it is needed: a disk image that Classic Setup made, or the disk of the chosen
+// System Folder. What is on it stays in the list while it isn't mounted, kept in this file with its icons.
+static BOOL rlOnClassicDisk(NSString *p) {
+    NSArray *c = p.pathComponents; if (c.count < 4 || ![c[1] isEqualToString:@"Volumes"]) return NO;
+    NSString *d = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/" kSubsystemClassic];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:[NSString stringWithFormat:@"%@/%@.sparseimage", d, c[2]]]) return YES;
+    NSDictionary *f = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("SystemFolder"), CFSTR("com.apple.Classic"), kCFPreferencesCurrentUser, kCFPreferencesCurrentHost));
+    NSString *s = [f isKindOfClass:[NSDictionary class]] ? f[@"FullPath"] : nil;
+    return [s isKindOfClass:[NSString class]] && [s hasPrefix:[NSString stringWithFormat:@"/Volumes/%@/", c[2]]];
+}
+static BOOL rlDiskAway(NSString *p) {
+    NSArray *c = p.pathComponents;
+    return c.count > 3 && [c[1] isEqualToString:@"Volumes"] && ![[NSFileManager defaultManager] fileExistsAtPath:[@"/Volumes" stringByAppendingPathComponent:c[2]]];
+}
+static NSString *rlAwayFile(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Behistun/Mac OS 9 Items.plist"]; }
+static void rlSaveAway(NSArray *items) {
+    NSMutableArray *a = [NSMutableArray array];
+    for (RLItem *i in items) if (rlOnClassicDisk(i.path)) {
+        NSMutableDictionary *d = [@{ @"path": i.path, @"name": i.name ?: @"", @"status": i.status ?: @"", @"kind": @(i.kind), @"patched": @(i.patched), @"flat": @(i.flat), @"classic": @(i.classic), @"universal": @(i.universal) } mutableCopy];
+        NSRect b = NSMakeRect(0, 0, 32, 32); CGImageRef g = [i.icon CGImageForProposedRect:&b context:nil hints:nil];
+        NSData *png = g ? [[[NSBitmapImageRep alloc] initWithCGImage:g] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
+        if (png) d[@"icon"] = png;
+        [a addObject:d];
+    }
+    [[NSFileManager defaultManager] createDirectoryAtPath:rlAwayFile().stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    [a writeToFile:rlAwayFile() atomically:YES];
+}
+static NSArray *rlLoadAway(void) {      // those whose disk isn't mounted
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSDictionary *d in [NSArray arrayWithContentsOfFile:rlAwayFile()]) {
+        if (!rlDiskAway(d[@"path"]) || !rlOnClassicDisk(d[@"path"])) continue;
+        RLItem *i = [RLItem new]; i.path = d[@"path"]; i.name = d[@"name"]; i.status = d[@"status"]; i.kind = [d[@"kind"] integerValue];
+        i.patched = [d[@"patched"] boolValue]; i.flat = [d[@"flat"] boolValue]; i.classic = [d[@"classic"] boolValue]; i.universal = [d[@"universal"] boolValue];
+        i.icon = d[@"icon"] ? [[NSImage alloc] initWithData:d[@"icon"]] : [[NSWorkspace sharedWorkspace] iconForFileType:NSFileTypeForHFSTypeCode('APPL')]; i.icon.size = NSMakeSize(32, 32);
+        [a addObject:i];
+    }
+    return a;
+}
 static BOOL rlHasSettings(RLItem *it) {     // apps and tools run through the behistun script
     return it.kind == RLKindMachO || it.kind == RLKindCFM || it.kind == RLKindTool;
 }
@@ -77,6 +115,15 @@ static BOOL rlReadOnly(RLItem *it) {
 }
 // Items taken off the list (File > Remove from List): kept out of later scans and searches until
 // added again by hand, or File > Show Removed Items brings them all back.
+static BOOL rlHasPEF(NSString *f) {      // a PEF container in the first 64 KB, not a Mach-O file (as oah_is_cfm)
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:f];
+    NSData *d = [h readDataOfLength:65536];
+    [h closeFile];
+    if (d.length < 8) return NO;
+    const uint8_t *b = d.bytes; uint32_t m = (uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
+    if (m == 0xfeedface || m == 0xcefaedfe || m == 0xcafebabe || m == 0xfeedfacf || m == 0xcffaedfe) return NO;
+    return [d rangeOfData:[@"Joy!peff" dataUsingEncoding:NSASCIIStringEncoding] options:0 range:NSMakeRange(0, d.length)].location != NSNotFound;
+}
 static NSArray<NSString *> *rlRemoved(void) { return [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"RLRemovedItems"] ?: @[]; }
 static BOOL rlIsRemoved(NSString *p) { return [rlRemoved() containsObject:p]; }
 static void rlSetRemoved(NSString *p, BOOL removed) {
@@ -84,6 +131,27 @@ static void rlSetRemoved(NSString *p, BOOL removed) {
     [a removeObject:p];
     if (removed) [a addObject:p];
     [[NSUserDefaults standardUserDefaults] setObject:a forKey:@"RLRemovedItems"];
+}
+
+// A Carbon application that Mac OS 9 can run too: a single file of type APPL that uses CarbonLib, or a bundle with a program
+// for Mac OS 9 in it (scripts/behistun, oah_classic_part, decides the same way)
+static BOOL rlRunsInBoth(NSString *p) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL dir = NO;
+    if (![fm fileExistsAtPath:p isDirectory:&dir]) return NO;
+    BOOL (^cfm)(NSString *) = ^BOOL(NSString *f) { return [fm attributesOfItemAtPath:f error:nil].fileHFSTypeCode == 'APPL' && rlHasPEF(f); };
+    if (!dir) {
+        NSData *d = [NSData dataWithContentsOfFile:p options:NSDataReadingMappedAlways error:nil];
+        return cfm(p) && [d rangeOfData:[@"CarbonLib" dataUsingEncoding:NSASCIIStringEncoding] options:0 range:NSMakeRange(0, MIN(d.length, 8388608))].location != NSNotFound;
+    }
+    NSString *c = [p stringByAppendingPathComponent:@"Contents"], *mc = [c stringByAppendingPathComponent:@"MacOSClassic"];
+    for (NSString *n in [fm contentsOfDirectoryAtPath:mc error:nil]) {
+        NSString *f = [mc stringByAppendingPathComponent:n];      // (a small one only says that the program needs Mac OS X: Adobe CS2)
+        if ([fm attributesOfItemAtPath:f error:nil].fileSize > 65536 && cfm(f)) return YES;
+    }
+    NSDictionary *i = [NSDictionary dictionaryWithContentsOfFile:[c stringByAppendingPathComponent:@"Info.plist"]] ?: [NSDictionary dictionaryWithContentsOfFile:[c stringByAppendingPathComponent:@"Info-macos.plist"]];
+    NSString *x = i[@"BehistunOriginalExecutable"] ?: i[@"CFBundleExecutable"] ?: p.lastPathComponent.stringByDeletingPathExtension;
+    return [x isKindOfClass:[NSString class]] && cfm([[c stringByAppendingPathComponent:@"MacOS"] stringByAppendingPathComponent:x]);
 }
 
 static NSString *RLRoot(void) {
@@ -191,41 +259,131 @@ static NSString *universalStatus(NSString *p) {
     return [[NSFileManager defaultManager] fileExistsAtPath:wrapperForU(p, YES)] ? @"Universal, not patched - its PowerPC launcher is in Applications/Behistun"
                                                                                 : @"Universal, not patched";
 }
-// A single-file Carbon app's own icon from its resource fork: the custom icon ('icns' -16455) or else its
-// first 'icns'. macOS draws a flat app's icon only when the Finder's custom-icon flag is set (Word's is;
-// Office 2004's Database Utility, Clip Gallery and Project Gallery Launcher showed a blank page).
-static NSImage *rsrcIcon(NSString *p) {
-    NSData *rf = [NSData dataWithContentsOfFile:[p stringByAppendingPathComponent:@"..namedfork/rsrc"]];
+// Fast check for a Mac OS Classic/Carbon application file (HFS Finder type APPL, via FinderInfo xattr).
+static BOOL isClassicAPPL(NSString *p) {
+    uint8_t fi[32];
+    return getxattr(p.fileSystemRepresentation, "com.apple.FinderInfo", fi, sizeof fi, 0, XATTR_NOFOLLOW) >= 4 && !memcmp(fi, "APPL", 4);
+}
+static NSData *rsrcGet(NSData *rf, const char *type4, int32_t wantId, BOOL anyFirst) {
     if (rf.length < 32) return nil;
     const uint8_t *b = rf.bytes; NSUInteger len = rf.length;
     uint32_t dataoff = rd32(b, YES), mapoff = rd32(b + 4, YES), maplen = rd32(b + 12, YES);
     if ((uint64_t)mapoff + maplen > len || maplen < 30) return nil;
-    const uint8_t *m = b + mapoff;
-    uint16_t tl = (uint16_t)(m[24] << 8 | m[25]);
+    const uint8_t *m = b + mapoff; uint16_t tl = (uint16_t)(m[24] << 8 | m[25]);
     if ((uint32_t)tl + 2 > maplen) return nil;
     int ntypes = (m[tl] << 8 | m[tl + 1]) + 1;
-    NSData *best = nil;
+    NSData *first = nil;
     for (int i = 0; i < ntypes; i++) {
         const uint8_t *t = m + tl + 2 + i * 8;
         if ((uint32_t)(t - m) + 8 > maplen) break;
-        if (memcmp(t, "icns", 4)) continue;
+        if (memcmp(t, type4, 4)) continue;
         int n = (t[4] << 8 | t[5]) + 1; uint16_t ref = (uint16_t)(t[6] << 8 | t[7]);
         for (int k = 0; k < n; k++) {
             const uint8_t *r = m + tl + ref + k * 12;
             if ((uint32_t)(r - m) + 12 > maplen) break;
-            int16_t id = (int16_t)(r[0] << 8 | r[1]);
+            int16_t rid = (int16_t)(r[0] << 8 | r[1]);
             uint32_t off = ((uint32_t)r[5] << 16 | (uint32_t)r[6] << 8 | r[7]) + dataoff;
             if ((uint64_t)off + 4 > len) continue;
             uint32_t sz = rd32(b + off, YES);
             if ((uint64_t)off + 4 + sz > len) continue;
             NSData *d = [rf subdataWithRange:NSMakeRange(off + 4, sz)];
-            if (id == -16455) { best = d; break; }
-            if (!best) best = d;
+            if (rid == wantId) return d;
+            if (anyFirst && !first) first = d;
         }
     }
-    if (!best) return nil;
-    NSImage *im = rlModernIcon([[NSImage alloc] initWithData:best]);
-    return im.representations.count ? im : nil;
+    return first;
+}
+static int16_t rsrcAppIconID(NSData *rf) {
+    NSData *bndl = rsrcGet(rf, "BNDL", 0, YES);
+    if (!bndl || bndl.length < 8) return 128;
+    const uint8_t *b = rf.bytes; NSUInteger len = rf.length;
+    uint32_t dataoff = rd32(b, YES), mapoff = rd32(b + 4, YES), maplen = rd32(b + 12, YES);
+    const uint8_t *m = b + mapoff; uint16_t tl = (uint16_t)(m[24] << 8 | m[25]);
+    int ntypes = (m[tl] << 8 | m[tl + 1]) + 1; int32_t local = -1;
+    for (int i = 0; i < ntypes && local < 0; i++) {
+        const uint8_t *t = m + tl + 2 + i * 8;
+        if ((uint32_t)(t - m) + 8 > maplen || memcmp(t, "FREF", 4)) continue;
+        int n = (t[4] << 8 | t[5]) + 1; uint16_t ref = (uint16_t)(t[6] << 8 | t[7]);
+        for (int k = 0; k < n && local < 0; k++) {
+            const uint8_t *r = m + tl + ref + k * 12;
+            if ((uint32_t)(r - m) + 12 > maplen) break;
+            uint32_t off = ((uint32_t)r[5] << 16 | (uint32_t)r[6] << 8 | r[7]) + dataoff;
+            if ((uint64_t)off + 10 > len) continue;
+            uint32_t sz = rd32(b + off, YES);
+            if (sz < 6 || (uint64_t)off + 4 + sz > len) continue;
+            const uint8_t *f = b + off + 4;
+            if (!memcmp(f, "APPL", 4) || !memcmp(f, "APPD", 4) || !memcmp(f, "APPC", 4))
+                local = (int16_t)(f[4] << 8 | f[5]);
+        }
+    }
+    if (local < 0) return 128;
+    const uint8_t *p = bndl.bytes, *end = p + bndl.length;
+    int nt = (int16_t)(p[6] << 8 | p[7]) + 1; p += 8;
+    for (int t = 0; t < nt && p + 6 <= end; t++) {
+        BOOL isICN = !memcmp(p, "ICN#", 4);
+        int cnt = (int16_t)(p[4] << 8 | p[5]) + 1; p += 6;
+        for (int k = 0; k < cnt && p + 4 <= end; k++, p += 4)
+            if (isICN && (int16_t)(p[0] << 8 | p[1]) == local) return (int16_t)(p[2] << 8 | p[3]);
+    }
+    return 128;
+}
+static NSData *icnsPart(NSData *fam, const char *want4) {
+    if (!fam || fam.length < 16) return nil;
+    const uint8_t *p = fam.bytes; NSUInteger len = fam.length;
+    for (NSUInteger i = 8; i + 8 <= len; ) {
+        uint32_t n = rd32(p + i + 4, YES);
+        if (n < 8 || i + n > len) break;
+        if (!memcmp(p + i, want4, 4)) return [fam subdataWithRange:NSMakeRange(i + 8, n - 8)];
+        i += n;
+    }
+    return nil;
+}
+static void macPal8(uint8_t idx, uint8_t *rgb) {
+    static const uint8_t ramp[10] = { 238, 221, 187, 170, 136, 119, 85, 68, 34, 17 };
+    if (idx == 0) { rgb[0] = rgb[1] = rgb[2] = 255; return; }
+    if (idx == 255) { rgb[0] = rgb[1] = rgb[2] = 0; return; }
+    if (idx < 215) { rgb[0] = (uint8_t)(255 - idx / 36 * 51); rgb[1] = (uint8_t)(255 - idx / 6 % 6 * 51); rgb[2] = (uint8_t)(255 - idx % 6 * 51); return; }
+    int k = (idx - 215) / 10; uint8_t v = ramp[(idx - 215) % 10];
+    rgb[0] = (k == 0 || k == 3) ? v : 0; rgb[1] = (k == 1 || k == 3) ? v : 0; rgb[2] = (k >= 2) ? v : 0;
+}
+static NSImage *classicBitmapIcon(NSData *mono, NSData *col8, NSData *col4) {
+    static const uint8_t pal4[16] = { 0, 5, 11, 35, 211, 180, 210, 174, 185, 200, 144, 170, 247, 250, 253, 255 };
+    if (!mono || mono.length < 256) return nil;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:32 bitsPerSample:8
+        samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:128 bitsPerPixel:32];
+    const uint8_t *mb = mono.bytes, *c8 = (col8 && col8.length >= 1024) ? col8.bytes : NULL, *c4 = (col4 && col4.length >= 512) ? col4.bytes : NULL;
+    uint8_t *dst = rep.bitmapData;
+    for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+        uint8_t *px = dst + (y * 32 + x) * 4;
+        if (!((mb[128 + y * 4 + (x >> 3)] >> (7 - (x & 7))) & 1)) { px[0] = px[1] = px[2] = px[3] = 0; continue; }
+        if (c8) macPal8(c8[y * 32 + x], px);
+        else if (c4) macPal8(pal4[(c4[y * 16 + (x >> 1)] >> (x & 1 ? 0 : 4)) & 15], px);
+        else { uint8_t v = ((mb[y * 4 + (x >> 3)] >> (7 - (x & 7))) & 1) ? 0 : 255; px[0] = px[1] = px[2] = v; }
+        px[3] = 255;
+    }
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(32, 32)];
+    [img addRepresentation:rep];
+    return img;
+}
+// A single-file Carbon or Classic Mac OS app's own icon from its resource fork:
+// modern 'icns' (-16455, BNDL/FREF id, or first), or Classic Mac OS 9 'ICN#' + 'icl8'/'icl4'.
+static NSImage *rsrcIcon(NSString *p) {
+    NSData *rf = [NSData dataWithContentsOfFile:[p stringByAppendingPathComponent:@"..namedfork/rsrc"]];
+    if (rf.length < 32) return nil;
+    int16_t rid = rsrcAppIconID(rf);
+    NSData *fam = rsrcGet(rf, "icns", -16455, NO) ?: rsrcGet(rf, "icns", rid, NO) ?: rsrcGet(rf, "icns", 0, YES);
+    if (fam && (icnsPart(fam, "il32") || icnsPart(fam, "ih32") || icnsPart(fam, "it32") ||
+                icnsPart(fam, "ic07") || icnsPart(fam, "ic08") || icnsPart(fam, "ic09") || icnsPart(fam, "ic10"))) {
+        NSImage *im = rlModernIcon([[NSImage alloc] initWithData:fam]);
+        if (im.representations.count) return im;
+    }
+    NSData *mono = rsrcGet(rf, "ICN#", rid, NO), *col8 = rsrcGet(rf, "icl8", rid, NO), *col4 = rsrcGet(rf, "icl4", rid, NO);
+    if (!mono && fam) { mono = icnsPart(fam, "ICN#"); col8 = icnsPart(fam, "icl8"); col4 = icnsPart(fam, "icl4"); }
+    if (!mono) { mono = rsrcGet(rf, "ICN#", 0, YES); col8 = rsrcGet(rf, "icl8", 0, YES); col4 = rsrcGet(rf, "icl4", 0, YES); }
+    NSImage *cls = classicBitmapIcon(mono, col8, col4);
+    if (cls) return cls;
+    if (fam) { NSImage *im = rlModernIcon([[NSImage alloc] initWithData:fam]); if (im.representations.count) return im; }
+    return nil;
 }
 static BOOL isFlatCarbonApp(NSString *p) {      // Office 2004 style: one PEF file of type APPL
     NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:p error:nil];
@@ -303,15 +461,18 @@ static RLItem *itemForPathU(NSString *p, BOOL allowUniversal) {
                 r = 2;
         }
     }
-    if (r == 2 && isFlatCarbonApp(p)) {
-        it.kind = RLKindCFM; it.flat = YES;
-        {   NSImage *own = rsrcIcon(p); if (own) { own.size = NSMakeSize(32, 32); it.icon = own; } }
+    BOOL m68k = r < 0 && isClassicAPPL(p);   // no PowerPC code: Classic's (68K)
+    if (m68k || (r == 2 && isFlatCarbonApp(p))) {
+        it.kind = RLKindCFM; it.flat = YES; it.classic = m68k || !rlRunsInBoth(p);
+        {   NSImage *own = rsrcIcon(p);
+            if (!own && it.classic) own = [[NSWorkspace sharedWorkspace] iconForFileType:NSFileTypeForHFSTypeCode('APPL')];
+            if (own) { own.size = NSMakeSize(32, 32); it.icon = own; } }
         if ([[NSFileManager defaultManager] fileExistsAtPath:wrapperFor(p)]) {
             it.patched = YES; it.status = @"Launcher in ~/Applications/Behistun";
             NSImage *im = [[NSWorkspace sharedWorkspace] iconForFile:wrapperFor(p)];   // carries the app's own icon
             if (im) { im.size = NSMakeSize(32, 32); it.icon = im; }
         }
-        else it.status = @"PowerPC (Classic Carbon, single file)";
+        else it.status = m68k ? @"Mac OS 9 (68K)" : (it.classic ? @"Classic Mac OS (PowerPC)" : @"PowerPC (Classic Carbon, single file)");
         return it;
     }
     if (r == 1 || r == 2) { it.kind = RLKindTool; it.status = @"PowerPC command-line tool"; return it; }
@@ -387,7 +548,8 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
 - (void)refresh:(id)sender {
     if (!self.paths) self.paths = [NSMutableArray array];
     [self.paths removeAllObjects];
-    for (NSString *dir in @[ [NSHomeDirectory() stringByAppendingPathComponent:@"Library/PreferencePanes"], @"/Library/PreferencePanes", @"/Network/Library/PreferencePanes" ])
+    for (NSString *dir in @[ [NSHomeDirectory() stringByAppendingPathComponent:@"Library/PreferencePanes"], @"/Library/PreferencePanes", @"/Network/Library/PreferencePanes",
+                             [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Behistun Subsystem for Classic"] ])   // Tiger's Classic pane
         for (NSString *e in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
             NSString *p = [dir stringByAppendingPathComponent:e];
             if ([e.pathExtension caseInsensitiveCompare:@"prefPane"] == NSOrderedSame && rlPaneIsPowerPC(p)) [self.paths addObject:p];
@@ -471,10 +633,23 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
     [fm createFileAtPath:log contents:nil attributes:nil];
     NSFileHandle *out = [NSFileHandle fileHandleForWritingAtPath:log];
     if (!out) { [self showError:@"Cannot create the preference pane log in ~/Library/Logs/Behistun."]; return; }
+    // Tiger's Classic pane runs on the Tiger it came from; the others need the subsystem for Mac OS X
+    NSString *tiger = [root stringByAppendingPathComponent:@"Classic"];
+    BOOL classic = [path.stringByDeletingLastPathComponent.lastPathComponent isEqualToString:kSubsystemClassic] && [fm fileExistsAtPath:[tiger stringByAppendingPathComponent:@"System"]];
+    if (!classic && ![fm fileExistsAtPath:[root stringByAppendingPathComponent:@"System/Library/Frameworks/Carbon.framework"]]) {
+        [out closeFile];
+        [self showError:@"This is a pane for Mac OS X. It needs " kSubsystemMacOSX ", which is not installed. To install it, choose Behistun Setup from the File menu."]; return;
+    }
     NSTask *t = [NSTask new]; t.launchPath = launcher; t.arguments = @[ host, path ];
     NSMutableDictionary *env = [[NSProcessInfo processInfo].environment mutableCopy];
     env[@"BEHISTUN_PREFPANE_ROOT"] = root;
     if (!env[@"OAH_NO_CPPATCH"]) env[@"OAH_NO_CPPATCH"] = @"1";   // panes with background workers: no concurrent commpage rewriting
+    if (classic) {
+        t.launchPath = @"/bin/sh";      // first mount the Mac OS 9 disk images: the pane lists the System Folders on mounted disks
+        t.arguments = @[ @"-c", @"sh \"$0\" disks; exec \"$@\"", [root stringByAppendingPathComponent:@"native/" kSubsystemClassic @".app/Contents/Resources/classic-setup"],
+            [root stringByAppendingPathComponent:@"ppcx"], [NSBundle bundleWithPath:host].executablePath, path ];
+        env[@"PPCX_ROOT"] = tiger; env[@"OAH_GTB"] = @"1";
+    }
     t.environment = env;
     t.standardOutput = out; t.standardError = out; t.standardInput = [NSFileHandle fileHandleWithNullDevice];
     @try { [t launch]; self.status.stringValue = [NSString stringWithFormat:@"Opening %@…", path.lastPathComponent]; }
@@ -734,7 +909,7 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
     self.root = RLRoot();
     [self buildMenu];
     // ---- the window: toolbar (find and add programs, filter), status banner, list, action bar ----
-    self.win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 820, 560)
+    self.win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 880, 560)
                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                                                      NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
                                              backing:NSBackingStoreBuffered defer:NO];
@@ -784,6 +959,9 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
         NSMenuItem *m2 = [cm addItemWithTitle:@"Show in Finder" action:@selector(revealClicked:) keyEquivalent:@"r"];
         m2.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
         [cm addItemWithTitle:@"App Settings…" action:@selector(appSettingsClicked:) keyEquivalent:@"e"]; }
+    [cm addItem:[NSMenuItem separatorItem]];
+    [cm addItemWithTitle:@"Open in Classic" action:@selector(openInClassic:) keyEquivalent:@""];
+    [cm addItemWithTitle:@"Always Open in Classic" action:@selector(alwaysClassic:) keyEquivalent:@""];
     [cm addItem:[NSMenuItem separatorItem]];
     [cm addItemWithTitle:@"Remove from List" action:@selector(removeClicked:) keyEquivalent:[NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter]];
     self.table.menu = cm;
@@ -864,9 +1042,10 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
     self.listTopBanner = [sv.topAnchor constraintEqualToAnchor:self.banner.bottomAnchor constant:6];
     self.listTop.active = YES;
 
-    [self.win setContentSize:NSMakeSize(820, 600)];   // room for a long list; the user size is remembered
+    [self.win setContentSize:NSMakeSize(880, 600)];   // room for a long list; the user size is remembered
     [self.win center];
     [self.win setFrameAutosaveName:@"BehistunLauncherMain"];
+    if (self.win.frame.size.width == 820) { NSRect f = self.win.frame; f.size.width = 880; [self.win setFrame:f display:NO]; }   // the earlier default has no room for the Classic button
     [self.win makeKeyAndOrderFront:nil];
     [[BHUpdater sharedUpdater] checkForUpdatesAtLaunch];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(tableSel:) name:NSTableViewSelectionDidChangeNotification object:self.table];
@@ -876,14 +1055,18 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
     [[NSWorkspace sharedWorkspace].notificationCenter addObserver:self selector:@selector(volumeGone:) name:NSWorkspaceDidUnmountNotification object:nil];
     [self rescan:nil];
     [self refreshBanner];
-    if (RLSetupNeeded()) [self openSetup:nil];      // first run: the setup assistant
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openMacOSXSetup:) name:@"io.github.behistun.launcher.setup" object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openSetupChooser:) name:@"io.github.behistun.launcher.chooser" object:nil];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"-chooser"]) [self openSetupChooser:nil];
+    else if ([NSProcessInfo.processInfo.arguments containsObject:@"-setup"]) [self openMacOSXSetup:nil];
+    else if (RLSetupNeeded()) [self openSetup:nil];      // first run: the setup assistant
     for (NSString *p in self.pendingOpen) [self openPath:p];
     [self.pendingOpen removeAllObjects];
 }
 
 // ---- toolbar ----
 static NSToolbarItemIdentifier const kTBSearch = @"search", kTBAdd = @"add", kTBInstaller = @"installer",
-    kTBPanes = @"panes", kTBPanel = @"panel", kTBPatchAll = @"patchAll", kTBFilter = @"filter", kTBSettings = @"settings", kTBMount = @"mount";
+    kTBPanes = @"panes", kTBPanel = @"panel", kTBClassic = @"classic", kTBPatchAll = @"patchAll", kTBFilter = @"filter", kTBSettings = @"settings", kTBMount = @"mount";
 static BOOL showPanelButtonOn(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     return [ud objectForKey:@"ShowPanelButton"] ? [ud boolForKey:@"ShowPanelButton"] : YES;
@@ -891,10 +1074,11 @@ static BOOL showPanelButtonOn(void) {
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)t {
     NSMutableArray *a = [NSMutableArray arrayWithArray:@[ kTBSearch, kTBAdd, kTBMount, kTBInstaller, kTBPanes ]];
     if (showPanelButtonOn()) [a addObject:kTBPanel];
+    if (RLHaveClassic()) [a addObject:kTBClassic];
     [a addObjectsFromArray:@[ NSToolbarFlexibleSpaceItemIdentifier, kTBPatchAll, kTBSettings, kTBFilter ]];
     return a;
 }
-- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)t { return @[ kTBSearch, kTBAdd, kTBMount, kTBInstaller, kTBPanes, kTBPanel, NSToolbarFlexibleSpaceItemIdentifier, kTBPatchAll, kTBSettings, kTBFilter ]; }
+- (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)t { return @[ kTBSearch, kTBAdd, kTBMount, kTBInstaller, kTBPanes, kTBPanel, kTBClassic, NSToolbarFlexibleSpaceItemIdentifier, kTBPatchAll, kTBSettings, kTBFilter ]; }
 - (NSButton *)toolButton:(NSString *)symbol title:(NSString *)title action:(SEL)a tip:(NSString *)tip {
     NSButton *b = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title] target:self action:a];
     b.bezelStyle = NSBezelStyleTexturedRounded;
@@ -924,6 +1108,7 @@ static BOOL showPanelButtonOn(void) {
                              @"Run a PowerPC installer (or program) once without adding it to the list." ],
             kTBPanes: @[ @"switch.2", @"Preference Panes", @"openPaneViewer:", @"PowerPC preference panes on this Mac" ],
             kTBPanel: @[ @"gauge.with.dots.needle.67percent", @"Behistun Panel", @"openPanel:", @"Open Behistun Panel (Dashboard Widget Viewer)" ],
+            kTBClassic: @[ @"9.square", @"Classic", @"openClassic:", @"Open " kSubsystemClassic ],
             kTBSettings: @[ @"slider.horizontal.3", @"Settings", @"allSettings:", @"Settings for all PowerPC apps." ] };
         if ((d = icons[ident])) {
             it.image = [NSImage imageWithSystemSymbolName:d[0] accessibilityDescription:d[1]] ?:
@@ -962,7 +1147,8 @@ static BOOL showPanelButtonOn(void) {
     NSString *vol = [n.userInfo[NSWorkspaceVolumeURLKey] path] ?: n.userInfo[@"NSDevicePath"];
     if (!vol.length) return;
     NSString *pre = [vol hasSuffix:@"/"] ? vol : [vol stringByAppendingString:@"/"];
-    NSIndexSet *gone = [self.items indexesOfObjectsPassingTest:^BOOL(RLItem *i, NSUInteger k, BOOL *stop) { return [i.path hasPrefix:pre] && !i.running; }];
+    NSIndexSet *gone = [self.items indexesOfObjectsPassingTest:^BOOL(RLItem *i, NSUInteger k, BOOL *stop) { return [i.path hasPrefix:pre] && !i.running && !rlOnClassicDisk(i.path); }];
+    rlSaveAway(self.items);      // (the others stay: opening one mounts the disk)
     if (!gone.count) return;
     [self.items removeObjectsAtIndexes:gone];
     [self reloadList];
@@ -1003,11 +1189,14 @@ static BOOL showPanelButtonOn(void) {
         self.bannerButton.title = @"Open Setup…";
     }
     self.banner.hidden = !show;
+    [self showTool:kTBClassic on:RLHaveClassic() after:@[ kTBPanes, kTBPanel ]];     // Classic can be set up or removed while this is open
     self.listTopBanner.active = NO; self.listTop.active = NO;
     (show ? self.listTopBanner : self.listTop).active = YES;
     [self updateButtons];
 }
 - (void)bannerAction:(id)sender { [self openSetup:nil]; }
+- (void)openSetupChooser:(id)sender { [self openSetup:nil]; [NSApp activateIgnoringOtherApps:YES]; }
+- (void)openMacOSXSetup:(id)sender { [self openSetup:nil]; [[RLSetup shared] showMacOSX]; [NSApp activateIgnoringOtherApps:YES]; }
 - (void)openSetup:(id)sender {
     [[RLSetup shared] showWithCompletion:^(BOOL installed) {
         [self refreshBanner];
@@ -1028,6 +1217,7 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
     NSMenu *am = [NSMenu new];
     keyed([am addItemWithTitle:@"About Behistun Launcher" action:@selector(showAbout:) keyEquivalent:@""], @"a", CMD | SHIFT);
     [am addItemWithTitle:@"Behistun on GitHub\u2026" action:@selector(openGitHub:) keyEquivalent:@""];
+    [am addItemWithTitle:@"View Latest Release on GitHub\u2026" action:@selector(openLatestRelease:) keyEquivalent:@""];
     [am addItemWithTitle:@"Check for Updates\u2026" action:@selector(checkForUpdates:) keyEquivalent:@""];
     NSMenuItem *au = [am addItemWithTitle:@"Check for Updates Automatically" action:@selector(toggleAutoUpdates:) keyEquivalent:@""];
     au.state = [[BHUpdater sharedUpdater] autoCheckEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1061,6 +1251,7 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
     keyed([fm addItemWithTitle:@"Patch All…" action:@selector(patchAll:) keyEquivalent:@""], @"p", CMD | SHIFT);
     keyed([fm addItemWithTitle:@"Preference Panes…" action:@selector(openPaneViewer:) keyEquivalent:@""], @"p", CMD | OPT);
     keyed([fm addItemWithTitle:@"Behistun Panel" action:@selector(openPanel:) keyEquivalent:@""], @"d", CMD | OPT);
+    [fm addItemWithTitle:kSubsystemClassic @"…" action:@selector(openClassic:) keyEquivalent:@""];
     NSMenuItem *pb = [fm addItemWithTitle:@"Show Behistun Panel Button" action:@selector(togglePanelButton:) keyEquivalent:@""];
     pb.state = showPanelButtonOn() ? NSControlStateValueOn : NSControlStateValueOff;
     NSMenuItem *ap = [fm addItemWithTitle:@"Patch New PowerPC Applications Automatically" action:@selector(toggleAutoPatch:) keyEquivalent:@""];
@@ -1110,12 +1301,21 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
     for (RLItem *i in self.items) if ([[NSFileManager defaultManager] fileExistsAtPath:i.path]) [keep addObject:i.path];
     [self.items removeAllObjects];
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray *dirs = @[ @"/Applications", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
+    NSMutableArray *dirs = [NSMutableArray arrayWithObjects:@"/Applications", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
                        [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"],
-                       [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Screen Savers"], @"/Library/Screen Savers" ];
+                       [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Screen Savers"], @"/Library/Screen Savers", nil];
+    if (RLHaveClassic()) {
+        for (NSString *v in [fm contentsOfDirectoryAtPath:@"/Volumes" error:nil]) {
+            NSString *vp = [@"/Volumes" stringByAppendingPathComponent:v];
+            NSNumber *local = nil; [[NSURL fileURLWithPath:vp] getResourceValue:&local forKey:NSURLVolumeIsLocalKey error:nil];
+            if (local && !local.boolValue) continue;
+            NSString *a9 = [vp stringByAppendingPathComponent:@"Applications (Mac OS 9)"];
+            if ([fm fileExistsAtPath:a9]) [dirs addObject:a9];
+        }
+    }
     NSSet *exts = [NSSet setWithArray:@[ @"app", @"pkg", @"mpkg", @"saver" ]];
     for (NSString *d in dirs) {
-        NSDirectoryEnumerator *en = [fm enumeratorAtURL:[NSURL fileURLWithPath:d] includingPropertiesForKeys:nil
+        NSDirectoryEnumerator *en = [fm enumeratorAtURL:[NSURL fileURLWithPath:d] includingPropertiesForKeys:@[ NSURLIsRegularFileKey ]
                                                 options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil];
         for (NSURL *u in en) {
             NSString *ext = u.pathExtension.lowercaseString;
@@ -1127,10 +1327,14 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
                 if (rlIsRemoved(u.path)) continue;
                 RLItem *it = itemForPath(u.path);
                 if (it) { [self.items addObject:it]; clearQuarantine(u.path, NO); }
-            } else if (!ext.length && !rlIsRemoved(u.path) && [fm isExecutableFileAtPath:u.path] && exeKind(u.path) == 2) {
-                RLItem *it = itemForPath(u.path);          // single-file Carbon app
-                if (it && it.kind == RLKindCFM) [self.items addObject:it];
-            } else if (en.level >= 3) [en skipDescendants];
+            } else {
+                NSNumber *reg = nil; [u getResourceValue:&reg forKey:NSURLIsRegularFileKey error:nil];
+                if (reg.boolValue && !rlIsRemoved(u.path) &&
+                    (isClassicAPPL(u.path) || (!ext.length && [fm isExecutableFileAtPath:u.path] && exeKind(u.path) == 2))) {
+                    RLItem *it = itemForPath(u.path);          // Classic Mac OS or single-file Carbon app
+                    if (it && it.kind == RLKindCFM) [self.items addObject:it];
+                } else if (!reg.boolValue && en.level >= 3) [en skipDescendants];
+            }
         }
     }
     for (NSString *p in keep) if (!rlIsRemoved(p)) [self addPath:p];
@@ -1140,6 +1344,8 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
         for (RLItem *i in self.items) if ([i.path isEqualToString:p]) { have = YES; break; }
         if (!have && !rlIsRemoved(p) && [fm fileExistsAtPath:p]) { RLItem *it = itemForPath(p); if (it) { [self.items addObject:it]; clearQuarantine(p, NO); } }
     }
+    for (RLItem *a in rlLoadAway()) if (!rlIsRemoved(a.path)) [self.items addObject:a];
+    rlSaveAway(self.items);
     [self.items sortUsingComparator:rlOrder];
     for (NSString *p in self.children.allValues) for (RLItem *i in self.items) if ([i.path isEqualToString:p]) i.running = YES;
     [self reloadList];
@@ -1192,11 +1398,11 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
         ]];
     } else for (NSView *x in v.subviews) if ([x.identifier isEqual:@"pill"]) { pill = x; badge = (NSTextField *)x.subviews.firstObject; }
     NSTextField *sub = nil; for (NSView *x in v.subviews) if ([x.identifier isEqual:@"sub"]) sub = (NSTextField *)x;
-    v.textField.stringValue = it.name.stringByDeletingPathExtension.length ? it.name.stringByDeletingPathExtension : it.name;
+    v.textField.stringValue = (!it.flat && it.name.stringByDeletingPathExtension.length) ? it.name.stringByDeletingPathExtension : it.name;
     v.imageView.image = it.icon; v.toolTip = it.path;
     // second line: what it is, its status in words, where it lives
     NSString *kind = it.kind == RLKindPackage ? @"Installer Package" : it.kind == RLKindSaver ? @"Screensaver" :
-                     it.kind == RLKindCFM ? (it.flat ? @"Classic Carbon App" : @"Carbon App (CFM)") :
+                     it.kind == RLKindCFM ? (it.classic ? @"Classic Mac OS App" : (it.flat ? @"Classic Carbon App" : @"Carbon App (CFM)")) :
                      it.kind == RLKindTool ? @"Tool" : it.universal || it.wasUniversal ? @"Universal App" : @"PowerPC App";
     NSString *where = [it.path stringByDeletingLastPathComponent];
     NSString *home = NSHomeDirectory();
@@ -1214,18 +1420,34 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
     else if (it.universal) { b = it.patched ? @"Not Patched \u00b7 Launcher" : @"Not Patched"; c = it.patched ? [NSColor systemPurpleColor] : [NSColor systemGrayColor]; }
     else if (it.patched && it.flat) { b = @"Launcher"; c = [NSColor systemBlueColor]; }
     else if (it.patched) { b = @"Patched"; c = [NSColor systemGreenColor]; }
+    else if (it.classic) { b = @""; c = [NSColor systemGrayColor]; }      // (for Mac OS 9 only: nothing to patch)
     else { b = @"Not Patched"; c = [NSColor systemGrayColor]; }
+    pill.hidden = !b.length;
     badge.stringValue = b;
     badge.textColor = c;
     pill.layer.backgroundColor = [c colorWithAlphaComponent:0.15].CGColor;
     return v;
 }
 - (NSDragOperation)tableView:(NSTableView *)tv validateDrop:(id<NSDraggingInfo>)info proposedRow:(NSInteger)row proposedDropOperation:(NSTableViewDropOperation)op {
+    if (op == NSTableViewDropOn && [self docsIn:info forRow:row]) return NSDragOperationGeneric;      // documents on a program: opened with it
     [tv setDropRow:-1 dropOperation:NSTableViewDropOn];
     return NSDragOperationCopy;
 }
+// what is dragged, if it is to be opened with the program in that row (and isn't something for the list)
+- (NSArray *)docsIn:(id<NSDraggingInfo>)info forRow:(NSInteger)row {
+    if (row < 0 || row >= (NSInteger)self.shown.count) return nil;
+    RLItem *it = self.shown[row]; if (it.kind != RLKindMachO && it.kind != RLKindCFM) return nil;
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSURL *u in [info.draggingPasteboard readObjectsForClasses:@[ [NSURL class] ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }]) {
+        if ([@[ @"app", @"pkg", @"mpkg", @"saver", @"prefpane" ] containsObject:u.pathExtension.lowercaseString] || isClassicAPPL(u.path)) return nil;
+        [a addObject:u.path];
+    }
+    return a.count ? a : nil;
+}
 - (BOOL)tableView:(NSTableView *)tv acceptDrop:(id<NSDraggingInfo>)info row:(NSInteger)row dropOperation:(NSTableViewDropOperation)op {
     NSArray *urls = [info.draggingPasteboard readObjectsForClasses:@[ [NSURL class] ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
+    NSArray *docs = op == NSTableViewDropOn ? [self docsIn:info forRow:row] : nil;
+    if (docs) { [self launchItem:self.shown[row] docs:docs]; return YES; }
     RLItem *last = nil;
     for (NSURL *u in urls) { rlSetRemoved(u.path, NO); RLItem *i = [self addPath:u.path]; if (i) last = i; }
     [self reloadList];
@@ -1242,7 +1464,7 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
     self.openB.title = (it.kind == RLKindPackage || it.kind == RLKindSaver) ? @"Install" : @"Open";
     // (a Universal app with only 32-bit Intel code is patched like a PowerPC one: macOS runs no i386 code; one
     //  that has a "(PowerPC)" launcher shows Remove instead)
-    self.patchB.enabled = ok && (it.kind == RLKindMachO || it.kind == RLKindCFM) && !it.patched;
+    self.patchB.enabled = ok && (it.kind == RLKindMachO || it.kind == RLKindCFM) && !it.patched && !it.classic;
     // Patch or Unpatch, whichever applies (neither on a read-only disk: Open or Make Launcher)
     self.patchB.hidden = (it && it.patched) || (it && rlReadOnly(it)) || it.kind == RLKindPackage || it.kind == RLKindSaver;
     self.unpatchB.hidden = !(it && it.patched);
@@ -1250,11 +1472,11 @@ static NSString *keyChar(unichar c) { return [NSString stringWithCharacters:&c l
     self.patchAllB.enabled = self.root && !self.searching;
     self.searchB.enabled = !self.searching;
     self.unpatchB.enabled = ok && it.patched;
-    self.unpatchB.title = it.universal ? @"Remove" : @"Unpatch";
-    self.unpatchB.toolTip = it.universal ? @"Move this app's PowerPC launcher to the Trash" : nil;
+    self.unpatchB.title = it.universal || it.classic ? @"Remove" : @"Unpatch";
+    self.unpatchB.toolTip = it.universal ? @"Move this app's PowerPC launcher to the Trash" : it.classic ? @"Move this app's launcher to the Trash" : nil;
     self.launcherB.toolTip = it.universal ? @"A Universal app patched with the launcher will always run its PowerPC version, since Behistun does not support 32-bit Intel applications (at the moment)."
                                           : @"Make a separate launcher app in ~/Applications/Behistun and leave the original app unchanged.";
-    self.launcherB.enabled = ok && (it.kind == RLKindMachO || it.kind == RLKindCFM) && !it.patched && !it.flat;
+    self.launcherB.enabled = ok && (it.kind == RLKindMachO || it.kind == RLKindCFM) && !it.patched && (!it.flat || it.classic);
     self.logB.enabled = it != nil;
     if (it && !self.searching) self.info.stringValue = it.path;
     else if (!self.searching) self.info.stringValue = self.root ? @"Select an app to open or add more."
@@ -1296,11 +1518,32 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
         includingPropertiesForKeys:nil options:0 errorHandler:^BOOL(NSURL *u, NSError *err) { return YES; }];
     for (NSURL *u in e) removexattr(u.fileSystemRepresentation, q, XATTR_NOFOLLOW);
 }
-- (void)launchItem:(RLItem *)it {
+- (void)needsMacOSX:(NSString *)name {
+    NSAlert *a = [NSAlert new];
+    a.messageText = [NSString stringWithFormat:@"“%@” needs %@", name, kSubsystemMacOSX];
+    a.informativeText = @"That subsystem is not installed on this Mac. You need a Mac OS X 10.6 Snow Leopard installation disc, or a disc image of one, to install it.";
+    [a addButtonWithTitle:@"Open Setup"]; [a addButtonWithTitle:@"Cancel"];
+    [a beginSheetModalForWindow:self.win completionHandler:^(NSModalResponse r) { if (r == NSAlertFirstButtonReturn) [self openSetup:nil]; }];
+}
+// the item's Mac OS 9 disk, if it isn't mounted
+// ponytail: waits for it (a second or two), a thread if disks turn up that take longer
+- (void)mountFor:(RLItem *)it {
+    int st; if (rlDiskAway(it.path)) runCapture(@[ @"/bin/sh", [self.root stringByAppendingPathComponent:@"native/" kSubsystemClassic @".app/Contents/Resources/classic-setup"], @"mount", it.path ], &st);
+}
+- (void)launchItem:(RLItem *)it { [self launchItem:it docs:@[]]; }
+- (void)launchItem:(RLItem *)it docs:(NSArray *)docs {
     if (!self.root) return;
+    [self mountFor:it];
+    if (it.kind != RLKindCFM && !RLHaveMacOSX() && !rlRunsInBoth(it.path)) { [self needsMacOSX:it.name]; return; }
     clearQuarantine(it.path, YES);
     if (it.patched && (it.flat || it.universal)) clearQuarantine(wrapperOf(it), YES);
-    if (it.patched) { rlOpenApp((it.flat || it.universal) ? wrapperOf(it) : it.path); return; }
+    if (it.patched) {
+        NSString *a = (it.flat || it.universal) ? wrapperOf(it) : it.path;
+        if (!docs.count) { rlOpenApp(a); return; }
+        NSMutableArray *u = [NSMutableArray array]; for (NSString *d in docs) [u addObject:[NSURL fileURLWithPath:d]];
+        [[NSWorkspace sharedWorkspace] openURLs:u withApplicationAtURL:[NSURL fileURLWithPath:a] configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
+        return;
+    }
     NSArray *argv;
     NSString *tools = [self.root stringByAppendingPathComponent:@"tools"];
     switch (it.kind) {
@@ -1320,6 +1563,7 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
         }
         case RLKindSaver:   argv = @[ RLPython(self.root), [tools stringByAppendingPathComponent:@"install_saver.py"], it.path ]; break;
         default:            argv = @[ [self.root stringByAppendingPathComponent:@"behistun"], it.path ];
+            argv = [argv arrayByAddingObjectsFromArray:docs];
     }
     pid_t pid = spawnLogged(argv, [self logFor:it], @{ @"OAH_LAUNCHED_BY": @"BehistunLauncher" });
     if (pid <= 0) { [self fail:@"Could not start Behistun" detail:argv[0]]; return; }
@@ -1433,6 +1677,8 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
 - (NSString *)patchedStatus:(RLItem *)it { return it.flat ? @"Launcher in ~/Applications/Behistun" : it.wasUniversal ? @"Universal, patched" : @"Patched"; }
 - (void)patchItem:(id)sender {
     RLItem *it = [self sel]; if (!it) return;
+    [self mountFor:it];
+    if (!it.flat && !RLHaveMacOSX()) { [self needsMacOSX:it.name]; return; }      // (its tools run in it)
     int st = 0;
     NSString *out = [self patchCommandOutput:it status:&st];
     if (st) {
@@ -1475,11 +1721,18 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
     a.alertStyle = NSAlertStyleWarning;
     [a addButtonWithTitle:@"Uninstall"]; [a addButtonWithTitle:@"Cancel"];
     a.buttons.firstObject.hasDestructiveAction = YES;
+    NSPopUpButton *what = nil;
+    if (RLHaveMacOSX() && RLHaveClassic()) {
+        what = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 400, 26) pullsDown:NO];
+        [what addItemsWithTitles:@[ @"Everything", @"Only " kSubsystemMacOSX, @"Only " kSubsystemClassic ]];
+        a.accessoryView = what;
+    }
     [a beginSheetModalForWindow:self.win completionHandler:^(NSModalResponse r) {
         if (r != NSAlertFirstButtonReturn || !self.root) return;
+        NSInteger only = what ? what.indexOfSelectedItem : 0;
         NSMutableArray *failed = [NSMutableArray array];
         for (RLItem *it in [self.items copy]) {
-            if (!it.patched || it.universal || it.flat || !bundleIsPatched(it.path)) continue;
+            if (only == 2 || !RLHaveMacOSX() || !it.patched || it.universal || it.flat || !bundleIsPatched(it.path)) continue;
             int st = 0;
             runCapture(@[ RLPython(self.root), [self.root stringByAppendingPathComponent:@"behistun_patch.py"], @"--unpatch", it.path ], &st);
             if (st) [failed addObject:it.name];
@@ -1488,11 +1741,13 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
         NSString *un = [self.root stringByAppendingPathComponent:@"uninstall.sh"];
         NSString *cmd = shared ? [NSString stringWithFormat:@"/bin/bash '%@' --system --yes", un]
                                : [NSString stringWithFormat:@"/bin/bash '%@' --root '%@' --yes", un, self.root];
+        if (only) cmd = [cmd stringByAppendingString:only == 1 ? @" --only macosx" : @" --only classic"];
         NSDictionary *err = nil;
         if (shared) [[[NSAppleScript alloc] initWithSource:[NSString stringWithFormat:@"do shell script \"%@ > /tmp/BehistunUninstall.log 2>&1\" with prompt \"Behistun Launcher removes Behistun from this Mac.\" with administrator privileges", cmd]] executeAndReturnError:&err];
         else { int st = 0; runCapture(@[ @"/bin/bash", @"-c", cmd ], &st); if (st) err = @{ @"status": @(st) }; }
         if ([err[NSAppleScriptErrorNumber] integerValue] == -128) return;   // password dialog cancelled
         if (err) { [self fail:@"Behistun could not be uninstalled." detail:@"See /tmp/BehistunUninstall.log."]; return; }
+        if (only) { [self refreshBanner]; [self fail:[only == 1 ? kSubsystemMacOSX : kSubsystemClassic stringByAppendingString:@" is uninstalled."] detail:only == 2 ? @"Your Mac OS 9 and its files were kept in Library/Application Support/" kSubsystemClassic " in your home folder." : nil]; return; }
         NSString *apps = shared ? @"/Applications/Behistun" : [NSHomeDirectory() stringByAppendingPathComponent:@"Applications/Behistun"];
         if ([[NSFileManager defaultManager] fileExistsAtPath:apps]) [[NSWorkspace sharedWorkspace] recycleURLs:@[ [NSURL fileURLWithPath:apps] ] completionHandler:nil];
         NSAlert *d = [NSAlert new];
@@ -1505,12 +1760,13 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
 }
 - (void)makeLauncher:(id)sender {
     RLItem *it = [self sel]; if (!it) return;
+    [self mountFor:it];
     int st = 0;
     NSString *out = runCaptureEnv(@[ @"/bin/bash", [self.root stringByAppendingPathComponent:@"mkwrapper.sh"], it.path ],
                                   it.universal ? @{ @"RL_PPC_COPY": @"1" } : nil, &st);
     if (st) { [self fail:@"Could not make a launcher" detail:out]; return; }
     NSString *w = wrapperOf(it);
-    if (it.universal) { it.patched = YES; it.status = universalStatus(it.path); [self reloadList]; [self updateButtons]; }
+    if (it.universal || it.flat) { it.patched = YES; it.status = it.flat ? [self patchedStatus:it] : universalStatus(it.path); [self reloadList]; [self updateButtons]; }
     [[NSWorkspace sharedWorkspace] selectFile:w inFileViewerRootedAtPath:@""];
 }
 // ---- Preference panes (the window is RLPanes, above) ----
@@ -1529,6 +1785,7 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
     [NSApp orderFrontStandardAboutPanelWithOptions:@{ NSAboutPanelOptionCredits: credits }];
 }
 - (void)openGitHub:(id)sender { [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/pf67j9nwfh-web/Behistun"]]; }
+- (void)openLatestRelease:(id)sender { [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/pf67j9nwfh-web/Behistun/releases/latest"]]; }
 - (void)checkForUpdates:(id)sender { [[BHUpdater sharedUpdater] checkForUpdatesManual:sender]; }
 - (void)toggleAutoUpdates:(NSMenuItem *)m {
     BOOL on = ![[BHUpdater sharedUpdater] autoCheckEnabled];
@@ -1536,12 +1793,11 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
     m.state = on ? NSControlStateValueOn : NSControlStateValueOff;
 }
 - (void)openPaneViewer:(id)sender { [[self paneList] show]; }
-- (void)openPanel:(id)sender {
-    NSString *root = self.root;
+- (void)openNative:(NSString *)name {     // one of Behistun's own apps, in ROOT/native
     NSArray<NSString *> *cands = @[
-        [root stringByAppendingPathComponent:@"native/Behistun Panel.app"],
-        @"/Library/Behistun/native/Behistun Panel.app",
-        @"/Applications/Behistun Panel.app",
+        [self.root ?: @"/Library/Behistun" stringByAppendingFormat:@"/native/%@.app", name],
+        [NSString stringWithFormat:@"/Library/Behistun/native/%@.app", name],
+        [NSString stringWithFormat:@"/Applications/%@.app", name],
     ];
     for (NSString *p in cands) {
         if ([[NSFileManager defaultManager] fileExistsAtPath:p]) {
@@ -1551,20 +1807,24 @@ static void clearQuarantine(NSString *p, BOOL always) {   // always: also when t
             return;
         }
     }
-    [self fail:@"Behistun Panel not found" detail:@"Reinstall Behistun to install Behistun Panel."];
+    [self fail:[name stringByAppendingString:@" not found"] detail:[NSString stringWithFormat:@"Reinstall Behistun to install %@.", name]];
 }
+- (void)openPanel:(id)sender { [self openNative:@"Behistun Panel"]; }
+- (void)openClassic:(id)sender { [self openNative:kSubsystemClassic]; }     // opens its Setup when there is no Mac OS 9 yet
 - (void)togglePanelButton:(NSMenuItem *)m {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     BOOL on = !showPanelButtonOn();
     [ud setBool:on forKey:@"ShowPanelButton"];
     [ud synchronize];
     m.state = on ? NSControlStateValueOn : NSControlStateValueOff;
-    NSToolbar *tb = self.win.toolbar;
-    if (!tb) return;
-    NSUInteger idx = [tb.items indexOfObjectPassingTest:^BOOL(NSToolbarItem *it, NSUInteger i, BOOL *stop) { return [it.itemIdentifier isEqual:kTBPanel]; }];
-    if (on && idx == NSNotFound) {
-        NSUInteger pidx = [tb.items indexOfObjectPassingTest:^BOOL(NSToolbarItem *it, NSUInteger i, BOOL *stop) { return [it.itemIdentifier isEqual:kTBPanes]; }];
-        [tb insertItemWithItemIdentifier:kTBPanel atIndex:(pidx == NSNotFound ? 5 : pidx + 1)];
+    [self showTool:kTBPanel on:on after:@[ kTBPanes ]];
+}
+- (void)showTool:(NSToolbarItemIdentifier)ident on:(BOOL)on after:(NSArray *)before {     // puts a toolbar button after the last of those, or takes it away
+    NSToolbar *tb = self.win.toolbar; NSArray *ids = [tb.items valueForKey:@"itemIdentifier"];
+    NSUInteger idx = ids ? [ids indexOfObject:ident] : NSNotFound, at = 0;
+    if (on && ids && idx == NSNotFound) {
+        for (NSString *b in before) { NSUInteger k = [ids indexOfObject:b]; if (k != NSNotFound) at = MAX(at, k + 1); }
+        [tb insertItemWithItemIdentifier:ident atIndex:at];
     } else if (!on && idx != NSNotFound) {
         [tb removeItemAtIndex:idx];
     }
@@ -1608,7 +1868,7 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
     }
     static NSSet *sysTop;
     static dispatch_once_t once2;
-    dispatch_once(&once2, ^{ sysTop = [NSSet setWithArray:@[ @"System", @"private", @"usr", @"bin", @"sbin", @"dev", @"cores", @"opt",
+    dispatch_once(&once2, ^{ sysTop = [NSSet setWithArray:@[ @"System", @"System Folder", @"private", @"usr", @"bin", @"sbin", @"dev", @"cores", @"opt",
         @"etc", @"var", @"tmp", @"Network", @".vol", @"Volumes", @"Library", @"sw", @"Developer" ]]; });
     NSArray *rc = rel.pathComponents;                   // "/", top, ...
     if (rc.count >= 2 && [sysTop containsObject:rc[1]]) {
@@ -1667,13 +1927,16 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
                 NSString *pth = u.path;
                 if (rlSkipDir(pth, root) || en.level > 9) { [en skipDescendants]; continue; }
                 NSString *ext = pth.pathExtension.lowercaseString;
-                if (!ext.length) {   // single-file Carbon apps (Office 2004): executable, sizeable, PEF inside
+                if (![exts containsObject:ext]) {   // Classic Mac OS apps (APPL) and single-file Carbon apps (PEF)
                     NSNumber *reg = nil, *x = nil, *sz = nil;
                     [u getResourceValue:&reg forKey:NSURLIsRegularFileKey error:nil];
                     if (reg.boolValue) {
-                        [u getResourceValue:&x forKey:NSURLIsExecutableKey error:nil];
-                        [u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
-                        if (x.boolValue && sz.longLongValue > 65536 && exeKind(pth) == 2) [cands addObject:pth];
+                        if (isClassicAPPL(pth)) [cands addObject:pth];
+                        else if (!ext.length) {
+                            [u getResourceValue:&x forKey:NSURLIsExecutableKey error:nil];
+                            [u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
+                            if (x.boolValue && sz.longLongValue > 65536 && exeKind(pth) == 2) [cands addObject:pth];
+                        }
                     }
                 }
                 if ([exts containsObject:ext]) {
@@ -1761,6 +2024,7 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
         return;
     }
     if (!self.root) { NSBeep(); return; }
+    if (!RLHaveMacOSX()) { [self needsMacOSX:@"Automatic patching"]; return; }
     NSString *tool = [self.root stringByAppendingPathComponent:@"tools/autopatch.py"];
     NSDictionary *d = @{ @"Label": @"com.behistun.autopatch",
                          @"ProgramArguments": @[ RLPython(self.root), tool ],
@@ -1777,9 +2041,10 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
 }
 
 - (void)patchAll:(id)sender {
+    if (!RLHaveMacOSX()) { [self needsMacOSX:@"Patch All"]; return; }
     NSMutableArray *todo = [NSMutableArray array];
     NSUInteger readOnly = 0;
-    for (RLItem *i in self.items) if ((i.kind == RLKindMachO || i.kind == RLKindCFM) && !i.patched) {
+    for (RLItem *i in self.items) if ((i.kind == RLKindMachO || i.kind == RLKindCFM) && !i.patched && !i.classic) {
         NSNumber *ro = nil;                              // installer discs and disk images: nothing to change there
         [[NSURL fileURLWithPath:i.path] getResourceValue:&ro forKey:NSURLVolumeIsReadOnlyKey error:nil];
         if (!i.flat && (ro.boolValue || ![[NSFileManager defaultManager] isWritableFileAtPath:[i.path stringByAppendingPathComponent:@"Contents"]])) { readOnly++; continue; }
@@ -1856,6 +2121,18 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
 - (void)removeFromList:(id)sender { [self removeItems:[self clickedOrSelected]]; }
 - (void)removeClicked:(id)sender { [self removeItems:[self clickedOrSelected]]; }
 - (void)openClicked:(id)sender { RLItem *it = [self clickedOrSelected].firstObject; if (it) [self launchItem:it]; }
+// a Carbon application that runs in both: with the subsystem for Mac OS X, unless the user says otherwise
+- (void)openInClassic:(id)sender {
+    RLItem *it = [self clickedOrSelected].firstObject; if (!it || !self.root) return;
+    clearQuarantine(it.path, YES);
+    if (spawnLogged(@[ [self.root stringByAppendingPathComponent:@"behistun"], it.path ], [self logFor:it], @{ @"OAH_LAUNCHED_BY": @"BehistunLauncher", @"OAH_USE_CLASSIC": @"1" }) <= 0)
+        [self fail:@"Could not start Behistun" detail:self.root];
+}
+- (void)alwaysClassic:(id)sender {
+    RLItem *it = [self clickedOrSelected].firstObject; if (!it) return;
+    NSString *k = rlSettingsKey(it);
+    RLSettingsSet(k, it.name, @"OAH_USE_CLASSIC", [RLSettingsGet(k, @"OAH_USE_CLASSIC") isEqualToString:@"1"] ? nil : @"1");
+}
 - (void)revealClicked:(id)sender {
     RLItem *it = [self clickedOrSelected].firstObject;
     if (it) [[NSWorkspace sharedWorkspace] selectFile:it.path inFileViewerRootedAtPath:@""];
@@ -1868,6 +2145,12 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
     if (mi.action == @selector(removeFromList:)) return self.table.selectedRow >= 0;
     if (mi.action == @selector(removeClicked:) || mi.action == @selector(openClicked:) || mi.action == @selector(revealClicked:))
         return self.table.clickedRow >= 0 || self.table.selectedRow >= 0;
+    if (mi.action == @selector(openInClassic:) || mi.action == @selector(alwaysClassic:)) {
+        RLItem *it = [self clickedOrSelected].firstObject;
+        BOOL both = it && (it.kind == RLKindCFM || it.kind == RLKindMachO) && rlRunsInBoth(it.path);
+        if (mi.action == @selector(alwaysClassic:)) mi.state = both && [RLSettingsGet(rlSettingsKey(it), @"OAH_USE_CLASSIC") isEqualToString:@"1"] ? NSControlStateValueOn : NSControlStateValueOff;
+        return both;
+    }
     if (mi.action == @selector(showRemoved:)) return rlRemoved().count > 0;
     if (mi.action == @selector(appSettings:) || mi.action == @selector(appSettingsClicked:)) {
         RLItem *it = mi.action == @selector(appSettings:) ? [self sel] : [self clickedOrSelected].firstObject;
@@ -1897,7 +2180,7 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
 // mountedLocalVolumePaths, which leaves hidden mounts out). An image that is already attached is
 // not attached again: a second copy would come up as "<name> 1", a name the program does not know.
 // Hybrid CD images that hdiutil will not mount have their Mac (HFS) part mounted with diskutil.
-static NSString *rlRun(NSString *tool, NSArray<NSString *> *args, int *status) {
+NSString *rlRun(NSString *tool, NSArray<NSString *> *args, int *status) {
     NSTask *t = [NSTask new];
     NSPipe *out = [NSPipe pipe];
     t.launchPath = tool; t.arguments = args;
@@ -1909,13 +2192,13 @@ static NSString *rlRun(NSString *tool, NSArray<NSString *> *args, int *status) {
     if (status) *status = t.terminationStatus;
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
 }
-static id rlPlist(NSString *s) {
+id rlPlist(NSString *s) {
     NSRange r = [s rangeOfString:@"<?xml"];
     if (r.location == NSNotFound) return nil;
     NSData *d = [[s substringFromIndex:r.location] dataUsingEncoding:NSUTF8StringEncoding];
     return [NSPropertyListSerialization propertyListWithData:d options:0 format:NULL error:NULL];
 }
-static NSArray<NSString *> *rlMountPoints(NSDictionary *img) {       // from hdiutil's system-entities
+NSArray<NSString *> *rlMountPoints(NSDictionary *img) {       // from hdiutil's system-entities
     NSMutableArray *m = [NSMutableArray array];
     for (NSDictionary *e in img[@"system-entities"]) if ([e[@"mount-point"] length]) [m addObject:e[@"mount-point"]];
     return m;

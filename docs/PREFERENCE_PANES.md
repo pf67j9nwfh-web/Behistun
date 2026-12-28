@@ -14,6 +14,10 @@ The installed `/Library/PreferencePanes/Version Cue CS2.prefPane` is detected an
 
 The optional [Version Cue background service](VERSION_CUE.md) starts the original Adobe server and provides its control/status ports. With that service installed, the pane shows **On** and enables its server controls. The runtime uses a patched copy of Adobe's launcher; the original Adobe bundles and system Java paths remain unchanged.
 
+## Classic
+
+With [Behistun Subsystem for Classic](CLASSIC.md) set up, Tiger's own Classic pane is listed too, from `~/Library/Application Support/Behistun Subsystem for Classic`. The host loads `classicpane.dylib` of Behistun Subsystem for Classic.app for it, which connects its buttons to the Classic subsystem.
+
 ## Build
 
 The pane host is PowerPC code. On Snow Leopard with Xcode 3.2 and the PowerPC compiler:

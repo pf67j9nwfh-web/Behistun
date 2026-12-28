@@ -15,7 +15,7 @@ R="$(cd "$(dirname "$0")/.." && pwd)"
 # Refuse to package a bin/ file whose sources changed after it was built (see tools/binstamp.sh).
 "$R/tools/binstamp.sh" --check || [ -n "$BEHISTUN_ALLOW_STALE" ] || {
   echo "mkpkg: rebuild the files above and run tools/binstamp.sh --update NAME (or set BEHISTUN_ALLOW_STALE=1)"; exit 1; }
-V="${1:-1.0.4}"
+V="${1:-1.1.0}"
 V="${V#v}"
 NAME="Behistun"; PKGID=io.github.behistun.goldengate; HOSTARCH=arm64; OSMIN=11.0; OSBEFORE=99
 PLATFORM="Apple Silicon Macs Running macOS 27 Golden Gate (Possibly compatible with macOS 11 through 26 but untested)"
@@ -86,26 +86,42 @@ done
 if [ -d /Library/Behistun/System/Library/Frameworks/Carbon.framework ]; then
   echo "updating the existing install"
   "$S/install.sh" --update --system --no-apps; st=$?
+  # Snow Leopard's files are damaged or incomplete (a Setup that didn't finish): every later package failed the
+  # same way, with nothing on the screen that said why. Behistun Setup can repair it, so say so and open it.
+  if [ $st != 0 ] && [ -n "$h" ]; then
+    echo "the update failed ($st): Behistun Setup will be opened"
+    st=0; opensetup=1
+    note="Behistun was installed, but its subsystem for Mac OS X programs could not be updated. Please run Behistun Setup again with your Snow Leopard files. The reason is at the end of /Library/Logs/BehistunInstall.log."
+  fi
+elif [ -f /Library/Behistun/Classic/System/Library/CoreServices/SystemVersion.plist ]; then
+  # (before the export: one left in Downloads installed the Mac OS X subsystem, unasked, in an update)
+  echo "updating Behistun and its subsystem for Classic"
+  "$S/install.sh" --base --system --no-apps; st=$?
 elif [ -n "$EXPORT" ]; then
   echo "installing from $EXPORT"
   "$S/install.sh" "$EXPORT" --system --no-apps; st=$?
   # (Behistun Launcher and the Setup kit are installed either way: Behistun Setup can take the export again)
-  [ $st = 0 ] || { echo "installing from the export failed ($st): Behistun Setup will ask for it"; st=0; opensetup=1; }
+  [ $st = 0 ] || { echo "installing from the export failed ($st): Behistun Setup will ask for it"; "$S/install.sh" --base --system --no-apps; st=0; opensetup=1; }
 else
-  echo "the Snow Leopard export was not found: Behistun Setup will ask for it"
-  chown root:admin /Library/Behistun; chmod 775 /Library/Behistun
-  st=0; opensetup=1
+  echo "no Snow Leopard export: what both subsystems share, then Behistun Setup asks which one to install"
+  "$S/install.sh" --base --system --no-apps; st=$?
+  opensetup=1
 fi
 chown -R root:admin "/Applications/Behistun Launcher.app"; chmod -R go-w,go+rX "/Applications/Behistun Launcher.app"
 # not set up yet: open Behistun Launcher for the logged-in user, which opens Behistun Setup.
 # When run from GUI Installer.app, wait until the user clicks Close (Installer exits) before opening.
 if [ -n "$opensetup" ] && [ -n "$h" ]; then
   uid="$(id -u "$u")"
+  show() {
+    [ -z "$note" ] || /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$u" /usr/bin/osascript -e "display alert \"Behistun Setup is needed\" message \"$note\""
+    # (-chooser: Behistun Setup, also where a subsystem is there already)
+    /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$u" /usr/bin/open -a "/Applications/Behistun Launcher.app" ${note:+--args -chooser}
+  }
   if /usr/bin/pgrep -x Installer >/dev/null 2>&1; then
     ( i=0; while /usr/bin/pgrep -x Installer >/dev/null 2>&1 && [ $i -lt 1200 ]; do /bin/sleep 0.5; i=$((i + 1)); done
-      /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$u" /usr/bin/open -a "/Applications/Behistun Launcher.app" ) </dev/null >/dev/null 2>&1 &
+      show ) </dev/null >/dev/null 2>&1 &
   else
-    launchctl asuser "$uid" sudo -u "$u" /usr/bin/open -a "/Applications/Behistun Launcher.app" || true
+    show </dev/null >/dev/null 2>&1 &
   fi
 fi
 # the separate viewer of earlier releases: its list is in Behistun Launcher now (File > Preference Panes)
@@ -124,29 +140,41 @@ cat > "$W/scripts/preinstall" <<'EOF'
 #!/bin/bash
 exec >> /Library/Logs/BehistunInstall.log 2>&1
 echo "=== $(date) preinstall"
+# Classic first: Mac OS 9 has to be shut down (its applications may ask to save), not killed. The notification asks
+# each user's Behistun Subsystem for Classic to stop it. If it doesn't end, stop before anything is changed.
+classic_uids() { ps -axww -o ruid=,command= | awk '$2 == "/Library/Behistun/ppcx" && /\/Resources\/TruBlueEnvironment/ {print $1}' | sort -u; }
+classic_runs() { [ -n "$(classic_uids)" ]; }
+if classic_runs; then
+  echo "Shutting down Mac OS 9..."
+  for uid in $(classic_uids); do
+    /bin/launchctl asuser "$uid" /usr/bin/sudo -u "#$uid" /usr/bin/osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("io.github.behistun.classic.stop", $(), $(), true)' </dev/null
+  done
+  i=0; while [ $i -lt 90 ] && classic_runs; do sleep 1; i=$((i + 1)); done
+  if classic_runs; then
+    echo "Classic is still running: nothing was installed"
+    u=$(stat -f %Su /dev/console)
+    [ "$u" = root ] || /bin/launchctl asuser "$(id -u "$u")" /usr/bin/sudo -u "$u" /usr/bin/osascript -e 'display alert "Classic is still running" message "Behistun was not updated and nothing was changed. Save your work in Mac OS 9 and stop Classic, then open the installer again."' </dev/null >/dev/null 2>&1 &
+    exit 1
+  fi
+fi
 # Stop any actively running Behistun apps, helpers, and translated PowerPC processes before upgrading
 echo "Stopping running Behistun processes..."
-for pat in \
-  "/Applications/Behistun Launcher.app/Contents/MacOS/Behistun Launcher" \
-  "/Library/Behistun/native/Behistun Panel.app/Contents/MacOS/Behistun Panel" \
-  "/Library/Behistun/native/Behistun Media.app/Contents/MacOS/Behistun Media" \
-  "Behistun Preference Pane Host" \
-  "widgethost.py" \
-  "/Library/Behistun/ppcx" \
-  "/Library/Behistun/behistun"; do
-  pkill -TERM -f "$pat" 2>/dev/null || true
-done
+stop() {
+  for pat in \
+    "/Applications/Behistun Launcher.app/Contents/MacOS/Behistun Launcher" \
+    "/Library/Behistun/native/Behistun Panel.app/Contents/MacOS/Behistun Panel" \
+    "/Library/Behistun/native/Behistun Media.app/Contents/MacOS/Behistun Media" \
+    "/Library/Behistun/native/Behistun Subsystem for Classic.app/Contents/MacOS/Classic" \
+    "Behistun Preference Pane Host" \
+    "widgethost.py" \
+    "/Library/Behistun/ppcx" \
+    "/Library/Behistun/behistun"; do
+    pkill "$1" -f "$pat" 2>/dev/null || true
+  done
+}
+stop -TERM
 sleep 1.5
-for pat in \
-  "/Applications/Behistun Launcher.app/Contents/MacOS/Behistun Launcher" \
-  "/Library/Behistun/native/Behistun Panel.app/Contents/MacOS/Behistun Panel" \
-  "/Library/Behistun/native/Behistun Media.app/Contents/MacOS/Behistun Media" \
-  "Behistun Preference Pane Host" \
-  "widgethost.py" \
-  "/Library/Behistun/ppcx" \
-  "/Library/Behistun/behistun"; do
-  pkill -KILL -f "$pat" 2>/dev/null || true
-done
+stop -KILL
 sleep 0.3
 rm -rf "/Library/Behistun/Export Kits" /Library/Behistun/Setup
 # (where the export kits of earlier packages were)
@@ -173,6 +201,9 @@ i=0
 while /usr/libexec/PlistBuddy -c "Print :$i:RootRelativeBundlePath" "$W/components.plist" >/dev/null 2>&1; do
   /usr/libexec/PlistBuddy -c "Delete :$i:BundleIsRelocatable" "$W/components.plist" >/dev/null 2>&1 || true
   /usr/libexec/PlistBuddy -c "Add :$i:BundleIsRelocatable bool false" "$W/components.plist"
+  # Nor compared with an installed copy's version: Installer leaves out a bundle that is older than the one there,
+  # preinstall then removes that one, and Behistun Launcher would be gone (going back to an earlier release).
+  /usr/libexec/PlistBuddy -c "Set :$i:BundleIsVersionChecked false" "$W/components.plist"
   i=$((i + 1))
 done
 pkgbuild --root "$W/root" --scripts "$W/scripts" --component-plist "$W/components.plist" --identifier "$PKGID" --version "$V" \
@@ -181,10 +212,12 @@ pkgbuild --root "$W/root" --scripts "$W/scripts" --component-plist "$W/component
 cat > "$W/res/welcome.html" <<EOF
 <html><body style="font-family:-apple-system,Helvetica;font-size:13px">
 <h2>$NAME</h2>
-<p>Runs PowerPC Mac OS X applications on $PLATFORM with a native arm64 translator called ppcx and system library files from Mac OS X 10.6 Snow Leopard.</p>
+<p>Runs PowerPC Mac OS X applications and Mac OS 9 applications on $PLATFORM with a native arm64 translator called ppcx and system files from your own Mac OS X discs.</p>
 <p>This package installs Behistun along with its launcher for every user account on this Mac.</p>
-<p><b>No Apple software is included with Behistun.</b> $NAME needs $NEEDS. After installing, Behistun will walk you
-through gathering its dependencies.</p>
+<p><b>No Apple software is included with Behistun.</b> After installing, Behistun Setup asks which
+subsystem you want and walks you through gathering its dependencies. You can add the other one at any time.</p>
+<h3>Behistun Subsystem for 32-bit Mac OS X PowerPC</h3>
+<p>Needs $NEEDS.</p>
 <ul>
 <li><b>Snow Leopard</b>: The Mac OS X 10.6 Snow Leopard dependencies can be gathered either from an installation disc
 or exported from a real Mac running it via the included <i>Snow Leopard Export Kit</i>.</li>
@@ -196,6 +229,9 @@ of Java. These can be downloaded directly from Apple with this setup program or 
 Leopard for applications such as iDVD. These packages require providing a Mac OS X 10.5 Leopard installation disc
 image (or an export from a Mac running Leopard).</li>
 </ul>
+<h3>Behistun Subsystem for Classic</h3>
+<p>Runs Mac OS 9 applications. Needs a Mac OS X 10.4 Tiger installation disc for PowerPC Macs (or an export from a Mac running
+Tiger) and Mac OS 9.1 or later. It doesn't need Snow Leopard.</p>
 <p>Packages downloaded from Apple are kept in a directory called "Behistun Downloads" underneath your account's home
 directory.</p>
 </body></html>
@@ -203,7 +239,7 @@ EOF
 cat > "$W/res/conclusion.html" <<'EOF'
 <html><body style="font-family:-apple-system,Helvetica;font-size:13px">
 <h2>Installed</h2>
-<p>Behistun Setup will now open. After Behistun is set up, you'll be able to run PowerPC applications in the
+<p>If no subsystem is set up yet, Behistun Setup will now open. After Behistun is set up, you'll be able to run your applications in the
 <b>Behistun Launcher</b>.</p>
 <p>To uninstall Behistun, in the menubar of the Behistun Launcher, click: File &rsaquo; Uninstall Behistun</p>
 </body></html>

@@ -68,7 +68,7 @@ void thr_terminate(cpu_t *c, u32 stackaddr, u32 freesize, u32 port, u32 sem) {
     if (freesize) mem_free(stackaddr, freesize);
     if (sem) mach_sem_signal(sem);
     __atomic_sub_fetch(&g_nthreads, 1, __ATOMIC_SEQ_CST);
-    {   void mach_forget_cpu(cpu_t *); mach_forget_cpu(c); }
+    {   void mach_forget_cpu(cpu_t *); bb_gone(c); mach_forget_cpu(c); }
     free(c);
     pthread_exit(0);
 }

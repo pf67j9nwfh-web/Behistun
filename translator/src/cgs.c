@@ -173,12 +173,14 @@ typedef void (*cgs_fn)(cpu_t *c);
 
 H(_CGSDefaultConnection) { R(3) = cgs_cid(); }
 H(CGSInitialize) { cgs_cid(); R(3) = 0; }
-H(CGSNewConnection) { if (R(4)) st32(R(4), cgs_cid()); R(3) = 0; }     /* (attrs, CGSConnectionID *out) */
+static u32 g_vcid = 0x40000000u;
+static int cgs_is_ours(u32 id) { return id == cgs_cid() || (id > 0x40000000u && id <= g_vcid); }
+H(CGSNewConnection) { u32 id = ++g_vcid; cgs_cid(); if (R(4)) st32(R(4), id); R(3) = 0; }     /* (attrs, CGSConnectionID *out) */
 H(CGSServerIsConnected) { R(3) = 1; }
 H(CGSConnectionGetPID) {                           /* (cid, pid_t *) */
     NSKY(int, CGSConnectionGetPID, (int, pid_t *));
     pid_t p = 0; int e = 0;
-    if (R(3) == cgs_cid()) p = getpid(); else e = p_CGSConnectionGetPID ? p_CGSConnectionGetPID((int)R(3), &p) : 1000;
+    if (cgs_is_ours(R(3))) p = getpid(); else e = p_CGSConnectionGetPID ? p_CGSConnectionGetPID((int)R(3), &p) : 1000;
     if (!e && R(4)) st32(R(4), (u32)p);
     R(3) = (u32)e;
 }
@@ -216,9 +218,14 @@ static CGDirectDisplayID disp_map(u32 id) {         /* (see cgs_call1: an unknow
 /* a mode the guest switched to but the display kept (scaled full screen: cgs_win.h) is what the main display
    reports while it lasts, as the switched display would have (the game sizes its windows and maps the mouse by it) */
 static int g_req_w, g_req_h;                       /* (cgs_win.h) */
+extern int g_notch_top;
 static CGRect disp_bounds(u32 id) {
     CGDirectDisplayID d = disp_map(id); CGRect b = CGDisplayBounds(d);
     if (g_req_w > 0 && g_req_h > 0 && d == CGMainDisplayID() && !getenv("PPCX_NO_VIRTMODE")) { b.size.width = g_req_w; b.size.height = g_req_h; }
+    else if (g_blue && g_notch_top > 0) {
+        if (d == CGMainDisplayID()) { if (b.size.height > g_notch_top + 200) b.size.height -= g_notch_top; }
+        else b.origin.y -= g_notch_top;
+    }
     return b;
 }
 /* CGDisplayBitsPerPixel: today's answer for an extended-range panel is 64 (16-bit float channels); a 10.6-era
@@ -245,7 +252,7 @@ H(CGSetDisplayTransferByTable) {               /* (display, count, red *, green 
     R(3) = 0;
 }
 H(CGDisplayPixelsWide) { R(3) = (g_req_w > 0 && disp_map(R(3)) == CGMainDisplayID() && !getenv("PPCX_NO_VIRTMODE")) ? (u32)g_req_w : (u32)CGDisplayPixelsWide(disp_map(R(3))); }
-H(CGDisplayPixelsHigh) { R(3) = (g_req_h > 0 && disp_map(R(3)) == CGMainDisplayID() && !getenv("PPCX_NO_VIRTMODE")) ? (u32)g_req_h : (u32)CGDisplayPixelsHigh(disp_map(R(3))); }
+H(CGDisplayPixelsHigh) { CGDirectDisplayID d = disp_map(R(3)); u32 h = (g_req_h > 0 && d == CGMainDisplayID() && !getenv("PPCX_NO_VIRTMODE")) ? (u32)g_req_h : (u32)CGDisplayPixelsHigh(d); if (g_blue && g_notch_top > 0 && d == CGMainDisplayID() && !(g_req_h > 0 && !getenv("PPCX_NO_VIRTMODE")) && h > (u32)g_notch_top + 200) h -= (u32)g_notch_top; R(3) = h; }
 H(CGDisplayBounds) {                               /* PPC32: CGRect returned through r3, display in r4 */
     CGRect b = disp_bounds(R(4));
     put_float(R(3), (float)b.origin.x); put_float(R(3) + 4, (float)b.origin.y); put_float(R(3) + 8, (float)b.size.width); put_float(R(3) + 12, (float)b.size.height);
@@ -297,8 +304,12 @@ static void desk_init(void) {
     for (i = 0; i < n; i++) g_desk = i ? CGRectUnion(g_desk, CGDisplayBounds(ids[i])) : CGDisplayBounds(ids[i]);
     if (g_desk.size.width < 640) g_desk.size.width = 1920;
     if (g_desk.size.height < 480) g_desk.size.height = 1200;
-    g_rb = (((int)g_desk.size.width + 64) * 4 + 63) & ~63;
-    g_rows = (int)g_desk.size.height + 64;
+    /* Programs keep a window's address and row length, so neither can grow with the desktop later. Classic runs for days and its menu bar follows
+       the display: room for the widest one Mac OS 9 can have.
+       ponytail: other programs' windows end at the desktop's size when they started; give each window its own row length if that matters */
+    n = g_blue && g_desk.size.width < 3840 ? 3840 : (u32)g_desk.size.width; i = g_blue && g_desk.size.height < 2160 ? 2160 : (u32)g_desk.size.height;
+    g_rb = (int)((n + 64) * 4 + 63) & ~63;
+    g_rows = (int)i + 64;
 }
 static void put_ids(u32 ga, u32 gcnt, const CGDirectDisplayID *ids, u32 n, u32 max) {
     u32 k;
@@ -349,6 +360,18 @@ H(CGGetDisplaysWithPoint) {                        /* (CGPoint by value in r3-r4
     R(3) = (u32)CGGetDisplaysWithPoint(CGPointMake(x, y), R(6) ? max : 0, R(6) ? ids : 0, &n);
     put_ids(R(6), R(7), ids, n, max);
 }
+H(CGGetDisplaysWithOpenGLDisplayMask) {            /* (mask, max, ids *, count *) */
+    CGDirectDisplayID ids[32]; u32 n = 0, max = R(4) > 32 ? 32 : R(4);
+    int e = CGGetDisplaysWithOpenGLDisplayMask((CGOpenGLDisplayMask)R(3), R(5) ? max : 0, R(5) ? ids : 0, &n);
+    if ((e || !n) && R(3)) e = displays(R(5) ? max : 0, R(5) ? ids : 0, &n);
+    put_ids(R(5), R(6), ids, n, max);
+    R(3) = (u32)e;
+}
+H(CGOpenGLDisplayMaskToDisplayID) {                /* (mask) -> CGDirectDisplayID */
+    CGDirectDisplayID d = CGOpenGLDisplayMaskToDisplayID((CGOpenGLDisplayMask)R(3));
+    if (!d && R(3)) d = CGMainDisplayID();
+    R(3) = (u32)d;
+}
 H(CGSGetDisplaysWithRect) {                        /* (const CGRect *, max, ids *, count *) */
     CGDirectDisplayID ids[32]; u32 n = 0, max = R(4) > 32 ? 32 : R(4);
     int e = R(3) ? CGGetDisplaysWithRect(CGRectMake(guest_float(R(3)), guest_float(R(3) + 4), guest_float(R(3) + 8), guest_float(R(3) + 12)), R(5) ? max : 0, R(5) ? ids : 0, &n) : 1000;
@@ -365,6 +388,54 @@ H(CGSGetDisplayPixelEncodingOfLength) {            /* (display, char *, len) */
     if (R(4) && R(5)) { u32 l = R(5) > sizeof enc ? (u32)sizeof enc : R(5); mem_copyout(R(4), enc, l); st8(R(4) + l - 1, 0); }
     R(3) = R(4) && R(5) ? 0 : 1001;
 }
+H(CGSGetDisplayPixelEncoding) { R(5) = 0x41; h_CGSGetDisplayPixelEncodingOfLength(c); }   /* (10.6's calls the one above; 10.4's asks its window server) */
+H(CGSGetNumberOfDisplayModes) {                    /* (display, int *) */
+    NSKY(int, CGSGetNumberOfDisplayModes, (u32, int *));
+    int n = 0, e = p_CGSGetNumberOfDisplayModes ? p_CGSGetNumberOfDisplayModes(R(3), &n) : 1000;
+    if (R(4)) st32(R(4), e ? 0 : (u32)n);
+    R(3) = (u32)e;
+}
+/* Mac OS 9 changes a display (Classic, g_blue) inside a configuration of the window server's. The guest's is a number here; one at a time, as TBE does it.
+   For other programs as before: nothing is begun, and the display isn't switched (cgs_win.h: full-screen windows are scaled) */
+static void *g_dcfg;
+H(CGSBeginDisplayConfiguration) {                  /* (CGSDisplayConfigRef *) */
+    NSKY(int, CGSBeginDisplayConfiguration, (void **));
+    int e = 0;
+    if (g_blue && R(3)) { g_dcfg = 0; e = p_CGSBeginDisplayConfiguration ? p_CGSBeginDisplayConfiguration(&g_dcfg) : 1000; st32(R(3), g_dcfg ? 1 : 0); }
+    R(3) = (u32)e;
+}
+/* macOS lists some sizes twice, and refuses those without flag 1 only when the configuration is completed: the usable one of that size, or -1 */
+static int mode_usable(u32 disp, int mode) {
+    NSKY(int, CGSGetNumberOfDisplayModes, (u32, int *)); NSKY(int, CGSGetDisplayModeDescriptionOfLength, (u32, u32, void *, u32));
+    u32 a[0x80], b[0x80]; int i, n = 0;
+    if (!p_CGSGetNumberOfDisplayModes || !p_CGSGetDisplayModeDescriptionOfLength || p_CGSGetNumberOfDisplayModes(disp, &n) || p_CGSGetDisplayModeDescriptionOfLength(disp, (u32)mode, a, 0xc8)) return -1;
+    if (a[1] & 1) return mode;
+    for (i = 0; i < n; i++) if (!p_CGSGetDisplayModeDescriptionOfLength(disp, (u32)i, b, 0xc8) && (b[1] & 1) && b[2] == a[2] && b[3] == a[3]) return i;
+    return -1;
+}
+H(CGSConfigureDisplayMode) {                       /* (ref, display, mode) */
+    NSKY(int, CGSConfigureDisplayMode, (void *, u32, int));
+    int m = g_dcfg ? mode_usable(R(4), (int)R(5)) : -1;
+    R(3) = m < 0 || !p_CGSConfigureDisplayMode ? 1001 : (u32)p_CGSConfigureDisplayMode(g_dcfg, R(4), m);
+}
+H(CGSConfigureDisplayOrigin) {                     /* (ref, display, x, y) */
+    NSKY(int, CGSConfigureDisplayOrigin, (void *, u32, int, int));
+    R(3) = !g_dcfg || !p_CGSConfigureDisplayOrigin ? 0 : (u32)p_CGSConfigureDisplayOrigin(g_dcfg, R(4), (int)R(5), (int)R(6));
+}
+H(CGSCancelDisplayConfiguration) {
+    NSKY(int, CGSCancelDisplayConfiguration, (void *));
+    int e = !g_dcfg || !p_CGSCancelDisplayConfiguration ? 1001 : p_CGSCancelDisplayConfiguration(g_dcfg);
+    g_dcfg = 0; R(3) = (u32)e;
+}
+static u32 dcfg_complete(int option) {             /* 0 for this program only: the display goes back when it ends; 1 for the session */
+    NSKY(int, CGSCompleteDisplayConfigurationWithOption, (void *, int));
+    int e = !g_dcfg || !p_CGSCompleteDisplayConfigurationWithOption ? 0 : p_CGSCompleteDisplayConfigurationWithOption(g_dcfg, option);
+    g_dcfg = 0;
+    if (!e && g_blue) { void appkit_notch_refresh(void); appkit_notch_refresh(); }
+    return (u32)e;
+}
+H(CGSCompleteDisplayConfiguration) { R(3) = dcfg_complete(0); }
+H(CGSCompleteDisplayConfigurationWithOption) { R(3) = dcfg_complete((int)R(4) ? 1 : 0); }   /* (never for good) */
 H(CGSGetDisplayModeDescriptionOfLength) {          /* (display, mode, desc *, length): the host's, turned by the guest's TransportToHost */
     NSKY(int, CGSGetDisplayModeDescriptionOfLength, (u32, u32, void *, u32));
     static u32 conv;
@@ -372,6 +443,10 @@ H(CGSGetDisplayModeDescriptionOfLength) {          /* (display, mode, desc *, le
     if (!conv) conv = guest_sym("CoreGraphics", "_CGSDisplayModeDescriptionTransportToHost");
     memset(nb, 0, sizeof nb);
     err = p_CGSGetDisplayModeDescriptionOfLength ? p_CGSGetDisplayModeDescriptionOfLength(R(3), R(4), nb, 0xc8) : 1000;
+    if (!err && g_blue && ((u32 *)nb)[6] == 64) {  /* today's displays say 64 bits per pixel; Classic looks for the 32 a display of 10.6 had */
+        u32 *d = (u32 *)nb; d[4] = 4; d[5] = d[2] * 4; d[6] = 32; d[7] = 8;
+        memset(d + 12, 0, 0x40); strcpy((char *)(d + 12), "--------RRRRRRRRGGGGGGGGBBBBBBBB");
+    }
     if (!err && conv && R(5)) {
         u32 dst = R(5);
         m = guest_scratch_mark(); hb = guest_scratch(0x200); nbg = guest_scratch(0x200);
@@ -407,11 +482,13 @@ static unsigned btn_hid(void) { unsigned m = 0; int b; CGEventSourceStateID st;
 H(Button) { R(3) = btn_hid() & 1; }               /* Button / StillDown / WaitMouseUp */
 H(CGSGetCurrentMouseButtonState) { if (R(4)) st32(R(4), (btn_hid() & 0x1f) << 1); R(3) = 0; }   /* the server numbers buttons from bit 1 */
 H(GetCurrentButtonState) { R(3) = btn_hid() & 0x1f; }
-H(CGSInputButtonState) { if (g_synth_mouse_on) { R(3) = (R(3) == 1 && R(4) < 5) ? ((g_synth_btn >> R(4)) & 1) : 0; return; } R(3) = (R(3) == 1 && R(4) < 32) ? (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton)R(4)) ? 1 : 0) : 0; }
+/* r3: 0 the session's state (CGEventSourceButtonState), 1 the HID system's */
+H(CGSInputButtonState) { if (g_synth_mouse_on) { R(3) = (R(3) <= 1 && R(4) < 5) ? ((g_synth_btn >> R(4)) & 1) : 0; return; } R(3) = (R(3) <= 1 && R(4) < 32) ? (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton)R(4)) ? 1 : 0) : 0; }
 H(CGSInputModifierKeyState) {                      /* (source?, modifier index) -> Boolean down */
     static const u32 mask[8] = { 0x10000, 0x20000, 0x40000, 0x80000, 0x100000, 0x200000, 0x400000, 0x800000 };
     R(3) = R(4) < 8 ? ((CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & mask[R(4)]) != 0) : 0;
 }
+H(CGSInputKeyState) { R(3) = R(4) < 128 && CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, (CGKeyCode)R(4)); }   /* (state, key code) -> held: what Classic's GetKeys asks, or keys seem to go up at once in games */
 /* A game that polls GetKeys once a frame misses a tap between two frames (Halo's menus, ~45 ms apart, took one
    arrow press in two): keys are sampled every 8 ms from the first GetKeys on, and a press shows as held for
    150 ms at least (rhost's latch). PPCX_NO_KEYLATCH=1: the keys as they are at the call. */
@@ -439,7 +516,18 @@ int cgs_fs_map(CGPoint *p); void cgs_mbm_map(CGPoint *p);
 /* (the menu map too: Photoshop CS2's menu tracking also asks where the pointer is - unmapped, the pointer resting on
    the left part of the native "File" title was on the guest's wider bold "Photoshop" title, and its app menu
    replaced File's a moment after File opened: user report with a screen recording) */
-static CGPoint mouse_now(void) { if (g_synth_mouse_on) return CGPointMake(g_synth_x, g_synth_y); CGEventRef e = CGEventCreate(0); CGPoint p = e ? CGEventGetLocation(e) : CGPointZero; if (e) CFRelease(e); cgs_fs_map(&p); if (!getenv("PPCX_NO_MBMAPPOLL")) cgs_mbm_map(&p); return p; }
+static int g_warp_valid; static CGPoint g_warp_guest, g_warp_host;
+static CGPoint mouse_now(void) {
+    if (g_synth_mouse_on) return CGPointMake(g_synth_x, g_synth_y);
+    CGEventRef e = CGEventCreate(0); CGPoint p = e ? CGEventGetLocation(e) : CGPointZero; if (e) CFRelease(e);
+    /* Preserve exact sub-pixel guest position after a scaled CGWarpMouseCursorPosition until the pointer actually moves. */
+    if (g_warp_valid) {
+        if (fabs(p.x - g_warp_host.x) < 0.5 && fabs(p.y - g_warp_host.y) < 0.5) return g_warp_guest;
+        g_warp_valid = 0;
+    }
+    if (g_blue && g_notch_top > 0) p.y -= g_notch_top;
+    cgs_fs_map(&p); if (!getenv("PPCX_NO_MBMAPPOLL")) cgs_mbm_map(&p); return p;
+}
 H(CGSCurrentInputPointerPosition) { CGPoint p = mouse_now(); if (R(3)) { put_float(R(3), (float)p.x); put_float(R(3) + 4, (float)p.y); } R(3) = 0; }
 H(CGSGetCurrentCursorLocation) { CGPoint p = mouse_now(); if (R(4)) { put_float(R(4), (float)p.x); put_float(R(4) + 4, (float)p.y); } R(3) = 0; }
 H(CGSGetSymbolicHotKeyValue) {                     /* (hotkey, UniChar *, UInt16 *keycode, UInt32 *mods) */
@@ -465,7 +553,7 @@ H(CGSGetWindowPropertyNone) { if (R(6)) st32(R(6), 0); R(3) = 1000; }   /* no gu
 
 #include "cgs_win.h"
 H(CGSGetEventPort) {                               /* (cid, mach_port_t *): the guest's wake-up port */
-    if (!pthread_main_np()) {                      /* another thread's event loop gets a port nothing posts to */
+    if (!g_blue && !pthread_main_np()) {           /* another thread's event loop gets a port nothing posts to */
         static u32 other; if (!other) other = mach_new_port();
         if (R(4)) st32(R(4), other); R(3) = other ? 0 : 1000; return;
     }
@@ -525,7 +613,7 @@ static const struct { const char *name; cgs_fn fn; } g_handlers[] = {
     E(CGSSetTrackingAreaRect), E(CGSRemoveTrackingAreas), E(CGSRemoveAllTrackingAreas), { "CGSSetTrackingAreaEnabled", h_CGSOK }, { "CGSSetTrackingAreaShape", h_CGSOK },
     { "CGSCoalesceEventsInMask", h_CGSOK }, { "CGSSetSymbolicHotKeyEnabled", h_CGSOK }, { "CGSSetMenuBarHeight", h_CGSOK }, E(CGSGetWindowBounds), E(CGSGetScreenRectForWindow), E(CGSGetWindowShape), E(CGSGetWindowTags),
     E(CGSGetWindowEventMask), { "CGSGetWindowAutofill", h_CGSGetWindowEventMask }, E(CGSGetWindowWorkspaceIgnoringVisibility),
-    E(CGSGetWorkspace), E(CGSGetBackgroundEventMask), { "CGSGetCoalesceEventsMask", h_CGSGetBackgroundEventMask },
+    E(CGSGetWorkspace), E(CGSSetWorkspace), E(CGSGetWindowWorkspace), E(CGSGetBackgroundEventMask), { "CGSGetCoalesceEventsMask", h_CGSGetBackgroundEventMask },
     E(CGSGetWindowType), E(CGSGetWindowOwner), E(CGSSetWindowOpacity), E(CGSGetWindowOpacity), E(CGSSetWindowAutofill), E(CGSSetWindowAutofillColor), E(CGSSetWindowLevel),
     E(CGSSetWindowLevelsForActivation), E(CGSGetWindowLevel), E(CGSSetWindowAlpha), E(CGSSetWindowWarp), E(CGSGetWindowAlpha), E(CGSSetWindowEventMask),
     E(CGSSetWindowTitle), E(CGSGetWindowTransform), E(CGSCopyWindowColorSpace), E(CGSCopyDisplayColorSpace), E(CGDisplayBitsPerPixel), E(CGGetDisplayTransferByTable), E(CGSetDisplayTransferByTable), E(CGSFindWindowAndOwner), E(CGSGetWindowMouseLocation),
@@ -547,17 +635,17 @@ static const struct { const char *name; cgs_fn fn; } g_handlers[] = {
     { "CGSAddButtonRegionInWindow", h_CGSOK }, { "CGSClearButtonRegion", h_CGSOK }, { "CGSClearButtonRegionInWindow", h_CGSOK },
     { "CGSAddDragRegionInWindow", h_CGSOK }, { "CGSClearDragRegionInWindow", h_CGSOK }, E(CGSRemoveDragSubregion),
     { "CGSRemoveDragSubregionInWindow", h_CGSOK }, { "CGSLastCompletedActivation", h_CGSOK }, { "CGSWindowDirtyRegionSeed", h_CGSOK }, E(CGSExtractEventRecordsFromMessage), E(CGEventCreateNextEvent),
-    E(CGSGetNextEventRecordInternal),
+    E(CGSGetNextEventRecordInternal), { "CGSGetNextEventRecord", h_CGSGetNextEventRecordInternal },
     E(CGSGetActiveDisplayList), { "CGSGetOnlineDisplayList", h_CGSGetActiveDisplayList }, { "CGSGetDisplayList", h_CGSGetActiveDisplayList },
     E(CGSGetDisplayBounds), E(CGSDisplayMappingChangedSeed), E(CGSIsZoomed), E(CGSGetNumberOfDisplays), E(CGSGetCurrentDisplayMode),
     E(CGSGetDisplayDepth), E(CGSGetWindowDepth), E(CGSGetDisplayBaseAddress), E(CGSGetDisplayRowBytes),
-    E(CGGetDisplaysWithRect), E(CGGetDisplaysWithPoint), E(CGSGetDisplaysWithRect), E(CGSGetDisplaysWithPoint),
-    E(CGSGetDisplayPixelEncodingOfLength), E(CGSGetDisplayModeDescriptionOfLength), E(CGSGetDockRectWithReason),
+    E(CGGetDisplaysWithRect), E(CGGetDisplaysWithPoint), E(CGGetDisplaysWithOpenGLDisplayMask), E(CGOpenGLDisplayMaskToDisplayID), E(CGSGetDisplaysWithRect), E(CGSGetDisplaysWithPoint),
+    E(CGSGetDisplayPixelEncodingOfLength), E(CGSGetDisplayPixelEncoding), E(CGSGetDisplayModeDescriptionOfLength), E(CGSGetNumberOfDisplayModes), E(CGSBeginDisplayConfiguration), E(CGSConfigureDisplayMode), E(CGSConfigureDisplayOrigin), E(CGSCancelDisplayConfiguration), E(CGSCompleteDisplayConfiguration), E(CGSCompleteDisplayConfigurationWithOption), E(CGSGetDockRectWithReason),
     E(CGSServerOperationState), E(CGSRegisterNotifyProc), { "CGSRegisterConnectionNotifyProc", h_CGSAcceptOK },
     E(CGSRemoveNotifyProc), { "CGSRemoveConnectionNotifyProc", h_CGSAcceptOK },
     E(Button), { "StillDown", h_Button }, { "WaitMouseUp", h_Button }, E(CGSGetCurrentMouseButtonState),
-    E(GetCurrentButtonState), { "GetCurrentEventButtonState", h_GetCurrentButtonState }, E(CGSInputButtonState),
-    E(CGSInputModifierKeyState), E(CGSGetKeys), E(CGPostMouseEvent), E(CGPostKeyboardEvent), E(CGPostScrollWheelEvent), E(CGAssociateMouseAndMouseCursorPosition), E(CGWarpMouseCursorPosition), E(CGSCurrentInputPointerPosition), E(CGSGetCurrentCursorLocation),
+    E(GetCurrentButtonState), { "GetCurrentEventButtonState", h_GetCurrentButtonState }, E(CGSInputButtonState), { "CGEventSourceButtonState", h_CGSInputButtonState },
+    E(CGSInputModifierKeyState), E(CGSInputKeyState), E(CGSGetKeys), E(CGPostMouseEvent), E(CGPostKeyboardEvent), E(CGPostScrollWheelEvent), E(CGAssociateMouseAndMouseCursorPosition), E(CGWarpMouseCursorPosition), E(CGSWarpCursorPosition), E(CGSCurrentInputPointerPosition), E(CGSGetCurrentCursorLocation),
     E(CGSGetSymbolicHotKeyValue), E(CGSGetSymbolicHotKeyRepresentationList), E(CGSIsSymbolicHotKeyEnabled), E(CGSDisableUpdate), E(CGSReenableUpdate),
     { "CGSGetWindowProperty", h_CGSGetWindowPropertyNone }, { "CGSCopyWindowProperty", h_CGSGetWindowPropertyNone },
 };
@@ -581,6 +669,8 @@ static int cgs_guest_own(const char *nm) {
     for (k = 0; k < sizeof own / sizeof own[0]; k++) if (!strcmp(nm, own[k])) return 1;
     return 0;
 }
+/* What 10.4's CoreGraphics asks its window server in functions that 10.6 has too, with code of its own around an answered one */
+static int cgs_only_104(const char *nm) { return !strcmp(nm, "CGSGetNextEventRecord"); }
 void cgs_patch(const char *file, u32 text, u32 (*lookup)(void *ctx, const char *name), void *ctx) {
     u32 i, k, n = 0;
     char sym[160];
@@ -588,7 +678,7 @@ void cgs_patch(const char *file, u32 text, u32 (*lookup)(void *ctx, const char *
     if (!getenv("OAH_GTB") || getenv("PPCX_NO_CGS")) return;
     for (i = 0; i < NCGS_NAMES; i++) {
         const char *nm = g_cgs_names[i].name; u32 v;
-        if (cgs_guest_own(nm)) continue;
+        if (cgs_guest_own(nm) || (cgs_only_104(nm) && !guest_tiger())) continue;
         snprintf(sym, sizeof sym, "_%s", nm);
         if (!(v = lookup(ctx, sym)) && !(nm[0] == '_' && (v = lookup(ctx, nm)))) continue;   /* (spec names may carry the symbol's own underscore) */
         for (k = 0; k < sizeof g_handlers / sizeof g_handlers[0]; k++) if (!strcmp(g_handlers[k].name, nm)) { g_slot[i] = g_handlers[k].fn; break; }
@@ -620,6 +710,8 @@ void cgs_mainrl_drain(void) {
     {   extern int appkit_take_events(void (*)(CGEventRef));
         if (appkit_take_events(ev_put_wake)) { pthread_mutex_lock(&g_evq_mu); ev_wake_locked(); pthread_mutex_unlock(&g_evq_mu); }
     }
+    win_move_sync();
+    blue_bar_sync();
     busy = 0;
 }
 

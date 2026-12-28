@@ -1,6 +1,6 @@
 # Troubleshooting
 
-**Start with the log.** Every run writes `~/Library/Logs/Behistun/<App>.log`. In Behistun Launcher,
+**Start with the log.** Every run writes `~/Library/Logs/Behistun/<App>.log` (and `~/Library/Logs/Classic.log` for Behistun Subsystem for Classic). In Behistun Launcher,
 select the app and click *Show Log*. Crashes and hangs leave a report in
 `~/Library/Logs/Behistun/Reports/` with the PowerPC backtrace, the native backtrace and the last 16 KB
 of the log.
@@ -17,7 +17,7 @@ of the log.
 | A PowerPC app uses more memory the longer it runs | Usually this is the app's own heap: Word 2004, for example, keeps about 50 KB per document opened and closed. Compare with the same steps on Snow Leopard. |
 | AppleWorks 6 crashes opening an RTF file saved by TextEdit (or another current app) | AppleWorks' RTF translator cannot handle the long control words of current RTF (a stack overrun in its own code). Save the file as RTF from an older app, or as plain text or Word format. The crash ends the app at once and leaves a report. |
 | A patched app copied from a downloaded disc image does not open (from Terminal: *Launch failed*, error 153; Console: *Security policy would not allow process*) | macOS's Gatekeeper checks the app on its first launch, and Patch does not change that. Double-click the app in the Finder. When macOS says it cannot verify the app, open System Settings > Privacy & Security and click **Open Anyway**, or Control-click the app and choose **Open**. Opening it from Behistun Launcher (unpatched) does not need this. |
-| No sound | Set `PPCX_AUTRACE=1` and check the log. Check the output device in System Preferences > Sound. |
+| No sound | Set `PPCX_AUTRACE=1` and check the log. Check the output device in System Settings > Sound. |
 | A window is blank or black | For OpenGL apps, set `PPCX_GLERRLOG=1` (and try `PPCX_GL=host` or `PPCX_GL=metal`). For other apps, try `OAH_NO_GTB=1` once and compare. |
 | Copy/paste between PowerPC and Mac apps fails | Check the pasteboard agent: `launchctl list \| grep behistun` should list `com.behistun.ppc.pboard`. To reload the agents, reinstall (`./install.sh --update`). |
 | "You need an administrator password" prompt does not appear | It is a normal macOS prompt; it may be behind other windows (look in the Dock). |
@@ -28,7 +28,8 @@ of the log.
 | A copy in Hex Fiend (or another app that copies lazily) does not reach Mac apps | Data a Cocoa app only promises is asked for as plain text when the copy is made; other promised flavors are left out, because reading them would run the app's own code inside the sync. `PPCX_CLIPTRACE=1` logs what is copied. |
 | SimCity 4 says it *will run with the software driver when next launched* | A previous start of the game was killed. Click OK, open it again, and choose **Play in a Window** in its Preferences if full screen fails. |
 | An installer says *The software to be installed requires Administrator or higher level access privileges* | Run it from a normal login (Behistun Launcher or a double-click), not over ssh. It asks for the administrator password with the macOS prompt, then restarts itself as root. From Terminal, `sudo launchctl asuser $(id -u) /Library/Behistun/behistun /path/Installer` starts it as root in your login session. `PPCX_AUTHLOG=1` logs the authorization calls. |
-| *behistun: … is a Classic Mac OS 9 application* | The app links InterfaceLib (Mac OS 9) instead of CarbonLib. Mac OS X ran these apps only in the Classic environment, which Intel Macs never had. Use a PowerPC Mac OS 9 emulator (SheepShaver, QEMU). |
+| *behistun: … is a Classic Mac OS 9 application* | The app is for Mac OS 9 and Behistun Subsystem for Classic isn't installed. Install it with Behistun Setup ([CLASSIC.md](CLASSIC.md)). |
+| *… needs Behistun Subsystem for 32-bit Mac OS X PowerPC* | Only Classic is installed, and the app is for Mac OS X. Install the other subsystem with Behistun Setup (Behistun Launcher, **File › Behistun Setup**). |
 | *This application requires … thousands of colors* (Kid Pix Deluxe 4 or another app that checks the screen depth) | macOS has 32-bit display modes only. Behistun sets `OAH_GD_DEPTH=16` for Kid Pix Deluxe 4, which reports a 16-bit main screen to the app; windows keep 32-bit pixels. For another app, start it with `env OAH_GD_DEPTH=16 /Library/Behistun/behistun /path/App.app`. |
 | An InstallerMaker installer (StuffIt 7) fails | StuffIt 7's installer must run as root, because it writes to `/Library/Frameworks`. |
 | Disc image *There may be a problem with this disk image* (hybrid CD images) | Run `hdiutil attach -nomount -noverify image.iso`, then mount its Apple_HFS partition with `mount -t hfs -o rdonly /dev/diskNs2 /some/folder`. |
@@ -42,7 +43,7 @@ of the log.
 | A PowerPC Java program crashes (`CRASH ... sig=10` or `sig=11` in the log) | The PowerPC JVM handles some memory faults itself (null checks, its safepoint page); ppcx hands them to it, so this should not happen: please report the program. |
 | Version Cue CS2 is missing after a CS2 install, or its System Preferences pane does not open | Open Behistun Launcher > Preference Panes (Behistun Preference Pane Viewer before Golden Gate): it detects the installed PowerPC Adobe pane, and Other… selects a pane by hand. Install the optional PowerPC Java and the [Version Cue service](VERSION_CUE.md). If the pane reports the server as unavailable, check `/Library/Behistun/versioncue/versioncue status` and `/Library/Logs/Behistun/VersionCue-service.log`. |
 | High CPU while idle | Some old apps poll; compare with Snow Leopard. `PPCX_PROF=1` writes where the app's code spends its time to the log at exit. |
-| A video app finds no camera, or its picture stays black; a recording app records silence | macOS asks once per app for the camera and the microphone: answer OK, or allow the app later in System Preferences > Security & Privacy > Privacy > Camera / Microphone. `behistun` started from Terminal does not open the camera until permission has been given (the log says so). |
+| A video app finds no camera, or its picture stays black; a recording app records silence | macOS asks once per app for the camera and the microphone: answer OK, or allow the app later in System Settings > Privacy & Security > Camera / Microphone. `behistun` started from Terminal does not open the camera until permission has been given (the log says so). |
 | A PowerPC app cannot read a saved password, or macOS asks whether *behistun-kc* may use a keychain item | Item data goes through Behistun's helper `behistun-kc`. Items a PowerPC app saves trust it; an item saved by another app asks once (Allow / Always Allow). |
 
 ## Reporting a problem

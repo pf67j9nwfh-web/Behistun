@@ -35,7 +35,7 @@ int altivec_ldst(cpu_t *c, u32 insn, u32 xo);
 /* Guest page zero (0-0xfff, __PAGEZERO) faults, as on 10.6: the host's 16 KB pages put it in the same
    host page as the program's first code page (0x1000), so the interpreter's loads and stores check. */
 static void pz_fault(u32 a);
-#define PZ(a) do { if (__builtin_expect((u32)(a) < 0x1000u, 0)) pz_fault(a); } while (0)
+#define PZ(a) do { if (__builtin_expect((u32)(a) < 0x1000u, 0) && !g_blue) pz_fault(a); } while (0)
 static inline u32 cld32(u32 a) { PZ(a); return ld32(a); }
 static inline u16 cld16(u32 a) { PZ(a); return ld16(a); }
 static inline u8 cld8(u32 a) { PZ(a); return ld8(a); }
@@ -328,14 +328,19 @@ static __thread volatile int t_in_host;            /* in a host call: a fault is
 static __thread int t_fsig; static __thread u32 t_fcode, t_faddr, t_fexc;
 int sig_deliver(cpu_t *c, int s, u32 code, u32 addr, u32 exc); int sig_has_handler(int s); void sig_check(cpu_t *c); volatile u32 *sig_pending_word(void);
 static int g_fatal_sig;                           /* the guest signal a fatal() reports, or 0 */
+static __thread int t_mexc; static __thread u32 t_minsn;   /* the Mach exception of a trap (EXC_SOFTWARE / EXC_BREAKPOINT) or a bad instruction */
+#define FX_EXC 0x10000
+static void ill_exc(cpu_t *c, u32 code, u32 insn) {   /* EXC_BAD_INSTRUCTION: code 2 not an instruction, 3 a privileged one */
+    t_mexc = 2; t_minsn = insn; t_fsig = SIGILL | FX_EXC; t_fcode = code; t_faddr = c->pc; t_fexc = 0x700; siglongjmp(*t_jb, 1);
+}
 static void raise_guest(cpu_t *c, int s, u32 code, u32 addr, u32 exc, const char *what, u32 insn) {
+    if (s == SIGILL && t_jb && !t_in_host) ill_exc(c, 2, insn);
     if (t_jb && sig_has_handler(s)) { t_fsig = s; t_fcode = code; t_faddr = addr; t_fexc = exc; siglongjmp(*t_jb, 1); }
     {   char w[128]; const char *guest_where(u32, char *, int); g_fatal_sig = s; fatal(c, "%s %08x at %s", what, insn, guest_where(c->pc, w, sizeof w)); }
 }
 static __thread cpu_t *t_cpu;
 cpu_t *cpu_current(void) { return t_cpu; }
 /* a guest memory fault: to the run loop, which offers it to the guest's exception port (gexc.c) first */
-#define FX_EXC 0x10000
 static void fault_exc(int sig, u32 a, u32 kcode) { t_fsig = sig | FX_EXC; t_fcode = kcode; t_faddr = a; t_fexc = 0x300; siglongjmp(*t_jb, 1); }
 static void pz_fault(u32 a) {                      /* (10.6 gave SIGBUS for an access to __PAGEZERO; SIGSEGV if only that is handled) */
     cpu_t *c = t_cpu;
@@ -344,12 +349,27 @@ static void pz_fault(u32 a) {                      /* (10.6 gave SIGBUS for an a
     if (c && t_jb && sig_has_handler(SIGSEGV)) { t_fsig = SIGSEGV; t_fcode = 1; t_faddr = a; t_fexc = 0x300; siglongjmp(*t_jb, 1); }
     g_fatal_sig = SIGBUS; fatal(c, "guest SIGBUS at %08x (page zero)", a);
 }
-static __thread int t_mexc; static __thread u32 t_minsn;   /* the Mach exception of a trap (EXC_SOFTWARE / EXC_BREAKPOINT) */
 static void trap_word(cpu_t *c, u32 insn) {
     /* to the run loop, which offers it to the guest's exception port first (10.6: EXC_SOFTWARE / EXC_PPC_TRAP, or
        EXC_BREAKPOINT for tw 31,0,0; the PowerPC Java VM's implicit checks are twi), then to its SIGTRAP handler */
     if (t_jb && !t_in_host) { t_mexc = insn == 0x7FE00008u ? 6 : 5; t_minsn = insn; t_fsig = SIGTRAP | FX_EXC; t_fcode = 1; t_faddr = c->pc; t_fexc = 0x700; siglongjmp(*t_jb, 1); }
     raise_guest(c, SIGTRAP, 1 /* TRAP_BRKPT */, c->pc, 0x700, "trap instruction (tw/twi), no SIGTRAP handler:", insn);
+}
+static int stores(u32 insn) {
+    u32 op = insn >> 26;
+    if (op != 31) return (op >= 36 && op <= 39) || op == 44 || op == 45 || op == 47 || (op >= 52 && op <= 55) || op == 62;
+    switch ((insn >> 1) & 0x3ff) {
+    case 135: case 149: case 150: case 151: case 167: case 181: case 183: case 199: case 214: case 215: case 231: case 247: case 407: case 439: case 487:
+    case 661: case 662: case 663: case 695: case 725: case 727: case 759: case 918: case 983: case 1014: return 1;
+    }
+    return 0;
+}
+/* as a real Mac's page tables had it: a page with no access isn't in them, so only a write to a read-only page is a protection fault.
+   Classic goes by this: it fills its areas in at the first access, and refuses to write to a read-only one */
+static u32 fault_dsisr(cpu_t *c) {
+    int mem_emu_allowed(u32, u32, int, u32 *); u32 bad;
+    if (t_faddr == c->pc || !stores(ld32(c->pc))) return 0x40000000;
+    return mem_emu_allowed(t_faddr, 1, 0, &bad) ? 0x0a000000 : 0x42000000;
 }
 /* the guest run loop until c->nest drops below depth (depth 0: until stop), with signals delivered */
 int jit_on(void); int jit_step(cpu_t *c); int jit_fault_pc(u64 hp, u32 *gpc, const u64 *x, cpu_t *c); void jit_invalidate(u32 a, u32 len);
@@ -393,12 +413,14 @@ void cpu_run_until(cpu_t *c, int depth) {
         if (t_fsig & FX_EXC) {                     /* a memory fault: the guest's exception server, then its signal handler */
             int gexc_raise(cpu_t *c, int exc, u64 code0, u64 code1);
             int s = t_fsig & 0xffff;
-            if (s == SIGTRAP) {                    /* a trap: EXC_SOFTWARE (EXC_PPC_TRAP) or EXC_BREAKPOINT, subcode its pc */
-                if (gexc_raise(c, t_mexc, 1, c->pc) == 0) goto resumed;
-                if (!sig_has_handler(SIGTRAP)) { char w[128]; const char *guest_where(u32, char *, int); g_fatal_sig = SIGTRAP; fatal(c, "trap instruction (tw/twi), no SIGTRAP handler: %08x at %s", t_minsn, guest_where(c->pc, w, sizeof w)); }
-                t_fsig = SIGTRAP;
+            if (s == SIGTRAP || s == SIGILL) {     /* a trap: EXC_SOFTWARE (EXC_PPC_TRAP) or EXC_BREAKPOINT, subcode its pc; or EXC_BAD_INSTRUCTION */
+                c->exc_srr1 = s == SIGTRAP ? 0x20000 : t_fcode == 3 ? 0x40000 : 0x80000; c->exc_dar = c->exc_dsisr = 0; c->exc_vec = 7;
+                if (gexc_raise(c, t_mexc, t_fcode, c->pc) == 0) goto resumed;
+                if (!sig_has_handler(s)) { char w[128]; const char *guest_where(u32, char *, int); g_fatal_sig = s; fatal(c, "%s, no %s handler: %08x at %s", s == SIGTRAP ? "trap instruction (tw/twi)" : "unknown instruction", s == SIGTRAP ? "SIGTRAP" : "SIGILL", t_minsn, guest_where(c->pc, w, sizeof w)); }
+                t_fsig = s; t_fcode = 1;
                 goto deliver;
             }
+            c->exc_srr1 = 0; c->exc_dar = t_faddr; c->exc_dsisr = fault_dsisr(c); c->exc_vec = t_faddr == c->pc ? 4 : 3;
             if (gexc_raise(c, 1 /* EXC_BAD_ACCESS */, t_fcode, t_faddr) == 0) goto resumed;
             if (!sig_has_handler(s) && s == SIGSEGV && sig_has_handler(SIGBUS)) s = SIGBUS;
             if (!sig_has_handler(s) && s == SIGBUS && sig_has_handler(SIGSEGV)) s = SIGSEGV;
@@ -410,7 +432,8 @@ void cpu_run_until(cpu_t *c, int depth) {
     }
 resumed:
     {   int jit = jit_on() && g_trace < 2;
-        while (!c->stop && (depth == 0 || c->nest >= depth)) {
+        while (depth == 0 || c->nest >= depth) {
+            if (c->stop && !bb_stop(c)) break;
             if (*pend && depth == 0) sig_check(c);  /* (asynchronous signals only at the top level, not inside a host's call into the guest) */
             if (jit && jit_step(c)) continue;
             cpu_step(c);
@@ -639,6 +662,7 @@ static void fl_dump(cpu_t *c) {
 static int cpu_step1(cpu_t *c, u32 insn, u32 npc, u32 op);
 int cpu_step(cpu_t *c) {
     u32 insn = ld32(c->pc), npc = c->pc + 4, op = insn >> 26, r;
+    if (c->bb && (r = (u32)bb_step(c, insn))) { if (r > 1) ill_exc(c, r == 2 ? 3 : 2, insn); return c->stop; }
     if (g_flat) {
         if (g_flat == 1) { const char *e = getenv("PPCX_FLIGHT"); g_flat = e ? (u32)strtoul(e, 0, 16) : 0; if (getenv("PPCX_FLIGHT_N")) g_fln = atoi(getenv("PPCX_FLIGHT_N")); if (g_fln > FL_N) g_fln = FL_N; }
         if (g_flat && c->pc == g_flat && t_fl && t_fli) { static int once; if (!once) { once = 1; fl_dump(c); } }
@@ -686,7 +710,7 @@ static int cpu_step1(cpu_t *c, u32 insn, u32 npc, u32 op) {
     case 18: {                                      /* b */
         s32 li = (s32)(insn << 6) >> 6 & ~3;
         if (insn & 1) c->lr = c->pc + 4;
-        npc = ((insn & 2) ? 0 : c->pc) + (u32)li;
+        npc = (insn & 2) ? bb_ba(c->pc, (u32)li) : c->pc + (u32)li;
         break; }
     case 19: op19(c, insn, &npc); break;
     case 20: { u32 m = mask((insn >> 6) & 31, (insn >> 1) & 31); r = (rotl(G(RS), RB) & m) | (G(RA) & ~m); G(RA) = r; if (RCBIT) set_cr0(c, r); break; }   /* rlwimi */

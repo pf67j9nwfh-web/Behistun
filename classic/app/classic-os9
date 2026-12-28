@@ -1,0 +1,56 @@
+#!/bin/bash
+# classic-os9 look <item>    is there a Mac OS 9 to install in it? Prints one line: pkg:<package>, arc:<archive with a package>,
+#                            arcf:<archive with a System Folder>, sit:, or none
+# classic-os9 find <folder>  the same for an unpacked archive: pkg:<package> or folder:<System Folder>
+#
+# Names don't matter, many variants are around. What counts is what is inside: a folder with the Finder and a System or Mac OS ROM
+# file next to it. Packages: old and new ones (.pkg, .mpkg, bundles and flat files). Archives: zip and tar, with such a package or a
+# System Folder itself. A folder or disk is searched two levels deep, for packages three.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C; shopt -s nocasematch
+T=`mktemp -d /tmp/classicos9.XXXXXX` || exit 1; trap 'rm -rf "$T"' EXIT
+has_os9() {     # a list of paths on standard input
+  awk '{ sub(/\r$/, ""); sub(/\/$/, ""); if (/__MACOSX/) next; n = match($0, /[^\/]*$/); d = substr($0, 1, n - 1); b = substr($0, n)
+    if (b == "Finder") f[d] = 1; else if (b == "System" || b == "Mac OS ROM") s[d] = 1 } END { for (d in f) if (d in s) exit 0; exit 1 }'
+}
+size() { stat -f %z "$1"; }
+is_pkg() {
+  case "$1" in *.pkg|*.mpkg) ;; *) return 1 ;; esac
+  if [ -d "$1" ]; then
+    while IFS= read -r b; do lsbom -s "$b" 2>/dev/null | has_os9 && return 0; done < <(find "$1" -name "*.bom" ! -name "._*" -size +1000c)
+    return 1
+  fi
+  pkgutil --payload-files "$1" 2>/dev/null | has_os9
+}
+is_arc() {      # sets K
+  [ -f "$1" ] || return 1
+  case "$1" in *.zip) unzip -Z1 "$1" ;; *.tar|*.tgz|*.tar.gz|*.tbz|*.tar.bz2) tar tf "$1" ;; *) return 1 ;; esac 2>/dev/null > "$T/names"
+  has_os9 < "$T/names" && { K=arcf:; return 0; }
+  while IFS= read -r n; do
+    n=${n%$'\r'}; case "$n" in *__MACOSX*|*/._*|._*) continue ;; *.pkg/*.bom|*.pkg) ;; *) continue ;; esac
+    f="$T/${n##*/}"
+    case "$1" in *.zip) unzip -p "$1" "${n//\[/[[]}" ;; *) tar xOf "$1" "$n" ;; esac > "$f" 2>/dev/null
+    case "$n" in *.bom) [ `size "$f"` -gt 1000 ] && lsbom -s "$f" 2>/dev/null | has_os9 ;; *) is_pkg "$f" ;; esac && { K=arc:; return 0; }
+    rm -f "$f"
+  done < "$T/names"
+  return 1
+}
+# the item, then what is in it, down to a depth: not into packages, applications and links
+items() { find "$1" -maxdepth $2 ! -path "$1/*/.*" ! -path "$1/.*" \( -type d \( -iname "*.pkg" -o -iname "*.mpkg" -o -iname "*.app" \) -print -prune -o -print \) 2>/dev/null | head -3000; }
+p=${2%/}
+case "$1" in
+look)
+  items "$p" 3 > "$T/items"     # Apple's disc for Classic has them in "OS 9/Packages"
+  while IFS= read -r i; do is_pkg "$i" && { echo "pkg:$i"; exit; }; done < "$T/items"
+  items "$p" 2 > "$T/items"
+  while IFS= read -r i; do is_arc "$i" && { echo "$K$i"; exit; }; done < "$T/items"
+  case "$p" in *.sit|*.sitx|*.hqx|*.bin|*.sea) [ -f "$p" ] && { echo sit:; exit; } ;; esac
+  echo none ;;
+find)
+  items "$p" 5 > "$T/items"
+  while IFS= read -r i; do
+    is_pkg "$i" && { echo "pkg:$i"; exit; }
+    [ -f "$i/Finder" ] && { [ -f "$i/System" ] || [ -f "$i/Mac OS ROM" ]; } && { echo "folder:$i"; exit; }
+  done < "$T/items"
+  echo none ;;
+*) sed -n '2,9s/^# //p' "$0" >&2; exit 2 ;;
+esac

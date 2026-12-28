@@ -186,6 +186,7 @@ int main(int argc, char **argv) {
         c->gpr[1] = setup_stack(argc - a, argv + a, genv, exe, img.mh) + 4;
         c->pc = img.entry;
     }
+    if (g_blue) { void appkit_below_notch(void); appkit_below_notch(); bb_main(c); }                        /* (does not return) */
     c->thread_port = mach_thread_port(); mach_note_cpu(c);
     {   void prof_start(void); prof_start(); }
     cpu_run(c);

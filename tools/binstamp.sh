@@ -11,7 +11,7 @@
 set -e
 R="$(cd "$(dirname "$0")/.." && pwd)"
 ST="$R/bin/SOURCES.sha1"
-ARTS="ppcx gl rlaunch libppcexec.dylib libjavashim.dylib Behistun_Launcher.app prefpanes savers versioncue behistun-kc hfs2hfsplus Behistun_Media.app Behistun_Panel.app ilmbplugins"
+ARTS="ppcx gl rlaunch libppcexec.dylib libjavashim.dylib Behistun_Launcher.app prefpanes savers versioncue behistun-kc hfs2hfsplus Behistun_Media.app Behistun_Panel.app ilmbplugins Behistun_Subsystem_for_Classic.app"
 srcdir() {
   case "$1" in
     ppcx) echo translator/src translator/build.sh ;;   # the native translator (translator/build.sh, then cp translator/build/ppcx bin/)
@@ -22,6 +22,7 @@ srcdir() {
     behistun-kc) echo src/kchelper ;;
     Behistun_Media.app) echo src/mediabridge ;;   # bin/Behistun Media.app (src/mediabridge/build.sh)
     Behistun_Panel.app) echo src/panel ;;         # bin/Behistun Panel.app (src/panel/build.sh)
+    Behistun_Subsystem_for_Classic.app) echo classic ;;   # bin/Behistun Subsystem for Classic.app (classic/build-app.sh)
     ilmbplugins) echo src/ilmbplugins ;;   # bin/ilmbplugins: PowerPC, built on Snow Leopard (src/ilmbplugins/build.sh)
     hfs2hfsplus) echo src/hfs2hfsplus ;;
     Behistun_Launcher.app) echo src/launcher ;;

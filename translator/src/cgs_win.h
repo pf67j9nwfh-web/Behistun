@@ -14,7 +14,7 @@
 #include <IOSurface/IOSurface.h>
 
 typedef struct {
-    u32 wid; int type, opaque, ordered, level;
+    u32 wid, gcid; int type, opaque, ordered, level;
     float x, y, w, h;                              /* global top-left origin, size */
     u32 store;                                     /* guest address: g_rows * g_rb bytes */
     CGContextRef nctx;                             /* native window context */
@@ -32,6 +32,7 @@ typedef struct {
     unsigned long flushes, seq;
     int app_hidden;                                /* ordered out natively while the app is hidden (the guest still sees it in) */
     char title[128];                               /* CGSSetWindowTitle (the Dock menu's window list) */
+    int grp_below;                                 /* in its ordering group below the parent, not above */
     u32 parent, move_parent;                       /* ordering group and movement group parents (sheets, slits) */
     int grp_out;                                   /* ordered out with its group's parent (comes back with it) */
     CGRect oshape; int has_oshape;                 /* the guest's opaque shape, kept back while the window is opaque */
@@ -190,6 +191,27 @@ static u32 win_bits(win_t *w) {                    /* guest address of the windo
 }
 #include "cgs_retina.h"
 
+/* CGContextCopyWindowContentsToRect (below) into anything but that window (10.4's AppKit: a pattern color made from an image kept in a window, such as the fill
+   of its boxes and tab views, was empty): the window's part is drawn there as an image. 1 when done. */
+static int wincopy_image(cpu_t *c, win_t *w, u32 ctx, const float *s, int up) {
+    static const struct { const char *lib, *fn; } nm[] = { { "CoreGraphics", "_CGContextGetType" }, { "CoreFoundation", "_CFDataCreateMutable" }, { "CoreFoundation", "_CFDataSetLength" },
+        { "CoreFoundation", "_CFDataGetMutableBytePtr" }, { "CoreGraphics", "_CGDataProviderCreateWithCFData" }, { "CoreGraphics", "_CGColorSpaceCreateDeviceRGB" },
+        { "CoreGraphics", "_CGImageCreate" }, { "CoreGraphics", "_CGContextDrawImage" }, { "CoreFoundation", "_CFRelease" }, { "CoreGraphics", "_CGBitmapContextGetData" } };
+    static u32 f[10]; u32 a[11] = { ctx }, data, prov, cs, img, p, top; int k, sc = WIN_SCALE(w), rb = (int)WIN_ROWBYTES(w), r;
+    int x = (int)lroundf(s[0] * sc), y = (int)lroundf(s[1] * sc), cw = (int)lroundf(s[2] * sc), ch = (int)lroundf(s[3] * sc);
+    for (k = 0; k < 10; k++) if (!f[k] && !(f[k] = guest_sym(nm[k].lib, nm[k].fn))) return 0;
+    if (guest_call(c, f[0], 1, a) == 4 /* a bitmap */) { p = guest_call(c, f[9], 1, a); if (p >= w->store && p < w->store + (u32)(WIN_ROWS(w) * rb)) return 0; }   /* the window itself: a scroll */
+    if (x < 0 || y < 0 || cw <= 0 || ch <= 0 || x + cw > (int)(w->w * sc + 0.5f) || y + ch > (int)(w->h * sc + 0.5f)) return 0;
+    a[0] = a[1] = 0; data = guest_call(c, f[1], 2, a); if (!data) return 0;
+    a[0] = data; a[1] = (u32)cw * 4 * (u32)ch; guest_call(c, f[2], 2, a); p = guest_call(c, f[3], 1, a); top = win_bits(w);
+    if (p) for (r = 0; r < ch; r++) memcpy(g_mem + p + (size_t)r * 4 * (size_t)cw, g_mem + top + (size_t)(y + (up ? r : ch - 1 - r)) * (size_t)rb + 4 * (size_t)x, 4 * (size_t)cw);
+    a[0] = data; prov = guest_call(c, f[4], 1, a); cs = guest_call(c, f[5], 0, a);
+    a[0] = (u32)cw; a[1] = (u32)ch; a[2] = 8; a[3] = 32; a[4] = (u32)cw * 4; a[5] = cs; a[6] = w->opaque ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst; a[7] = prov; a[8] = a[9] = a[10] = 0;
+    img = p && prov && cs ? guest_call(c, f[6], 11, a) : 0;
+    if (img) { a[0] = ctx; for (k = 0; k < 4; k++) a[1 + k] = c->gpr[4 + k]; a[5] = img; guest_call(c, f[7], 6, a); }
+    {   u32 rel[4] = { img, prov, cs, data }; for (k = 0; k < 4; k++) if (rel[k]) guest_call(c, f[8], 1, &rel[k]); }
+    return img != 0;
+}
 /* CGContextCopyWindowContentsToRect(ctx, CGRect dest, cid, wid, CGRect src): AppKit's scroll copy (NSCopyBits: a
    scroll view that copies on scroll moves what is already drawn and draws only the uncovered strip). 10.6's asked the
    window server for the window's image; ours has none ("Cannot acquire window image", -> 1000), nothing moved, and the
@@ -216,6 +238,7 @@ void cgs_fix_wincopy(cpu_t *c) {
     for (k = 0; k < 6; k++) { u32 v = ld32(buf + 4u * (u32)k); memcpy(&t[k], &v, 4); }
     guest_scratch_release(m);
     if (t[1] != 0 || t[2] != 0 || t[0] == 0 || t[3] == 0) return;   /* (rotated or empty: left to the guest) */
+    if (win_by_ctx(ctx) != w && wincopy_image(c, w, ctx, s, t[3] > 0)) { hook_skip(0); return; }
     sc = WIN_SCALE(w); rows = WIN_ROWS(w); rb = (int)WIN_ROWBYTES(w);
     ww = (int)(w->w * sc + 0.5f); wh = (int)(w->h * sc + 0.5f);
     {   float x0 = t[0] * d[0] + t[4], x1 = t[0] * (d[0] + d[2]) + t[4], y0 = t[3] * d[1] + t[5], y1 = t[3] * (d[1] + d[3]) + t[5];
@@ -431,8 +454,8 @@ static void store_open(win_t *w) {                 /* writable again (before its
     if (w->wtrack) { mprotect(GPTR(w->store), store_len(w), PROT_READ | PROT_WRITE); w->wtrack = 0; }
     store_unlock(w);
 }
-static void store_arm(win_t *w) {                  /* read-only until written: just before a compare (g_blit_mu held) */
-    if (!track_on() || !w->store || w->notrack || w->fs || g_fs_captured || g_fs_wid ||   /* (not a full-screen game's: Build-a-lot 4's title stayed on its loading picture now and then) */ ((uintptr_t)GPTR(w->store) & (size_t)(getpagesize() - 1))) { if (w->wtrack && w->store) store_open(w); return; }
+static void store_arm(win_t *w) {                  /* read-only until written: just before a compare (g_blit_mu & store_lock held) */
+    if (!track_on() || !w->store || w->notrack || w->fs || g_fs_captured || g_fs_wid ||   /* (not a full-screen game's: Build-a-lot 4's title stayed on its loading picture now and then) */ ((uintptr_t)GPTR(w->store) & (size_t)(getpagesize() - 1))) { if (w->wtrack && w->store) { mprotect(GPTR(w->store), store_len(w), PROT_READ | PROT_WRITE); w->wtrack = 0; } return; }
     w->pgn = 0; w->pgmin = 0x7fffffff; w->pgmax = -1; w->gen++;
     w->wdirty = 0; w->wtrack = 1;                  /* (set first: a write right after the mprotect must be known as ours) */
     if (mprotect(GPTR(w->store), store_len(w), PROT_READ)) w->wtrack = 0;
@@ -664,11 +687,27 @@ static void blit_locked(win_t *w) {
                     u8 *base = (u8 *)IOSurfaceGetBaseAddress(w->iosurf[nxt]);
                     size_t srb = IOSurfaceGetBytesPerRow(w->iosurf[nxt]);
                     u32 or_a = w->opaque ? 0xff000000u : 0u;
+                    int nonrect = g_blue && w->nshape_rects > 0 &&
+                        !(w->nshape_rects == 1 && w->shape_rects[0].origin.x <= 0.5f && w->shape_rects[0].origin.y <= 0.5f &&
+                          w->shape_rects[0].size.width >= w->w - 0.5f && w->shape_rects[0].size.height >= w->h - 0.5f);
                     for (y = fy0; y < fy1; y++) {
                         const u32 *sp = (const u32 *)(bits + (size_t)y * wrb);
                         u32 *dp32 = (u32 *)(base + (size_t)y * srb);
                         int x;
-                        for (x = 0; x < pw; x++) dp32[x] = __builtin_bswap32(sp[x]) | or_a;
+                        if (nonrect) {
+                            memset(dp32, 0, (size_t)pw * 4);
+                            for (int ri = 0; ri < w->nshape_rects; ri++) {
+                                int ry0 = (int)(w->shape_rects[ri].origin.y * sc + 0.5f);
+                                int ry1 = (int)((w->shape_rects[ri].origin.y + w->shape_rects[ri].size.height) * sc + 0.5f);
+                                if (y < ry0 || y >= ry1) continue;
+                                int rx0 = (int)(w->shape_rects[ri].origin.x * sc + 0.5f);
+                                int rx1 = (int)((w->shape_rects[ri].origin.x + w->shape_rects[ri].size.width) * sc + 0.5f);
+                                if (rx0 < 0) rx0 = 0; if (rx1 > pw) rx1 = pw;
+                                for (x = rx0; x < rx1; x++) dp32[x] = __builtin_bswap32(sp[x]) | or_a;
+                            }
+                        } else {
+                            for (x = 0; x < pw; x++) dp32[x] = __builtin_bswap32(sp[x]) | or_a;
+                        }
                     }
                     surf_gl_composite_ios(w, base, srb, pw, ph, sc, fy0, fy1);
                     IOSurfaceUnlock(w->iosurf[nxt], 0, NULL);
@@ -719,22 +758,23 @@ static u32 new_window(cpu_t *c, int type, float x, float y, u32 shape, u32 widp)
     if (!gregion_bounds(c, shape, &b)) b = CGRectMake(0, 0, 1, 1);
     void *nswin = 0, *nslayer = 0;
     {   int appkit_new_window(float, float, float, float, u32 *, void **, void **);
-        err = appkit_new_window(x + (float)b.origin.x, y + (float)b.origin.y, (float)b.size.width, (float)b.size.height, &wid, &nswin, &nslayer);
+        err = (g_blue && R(3) == cgs_cid()) ? -1 : appkit_new_window(x + (float)b.origin.x, y + (float)b.origin.y, (float)b.size.width, (float)b.size.height, &wid, &nswin, &nslayer);
     }
     if (err) {
         nr = nregion(b);
-        err = p_CGSNewWindow ? p_CGSNewWindow(cgs_cid(), type, x, y, nr, &wid) : -1;
-        if (err && type != 2 && p_CGSNewWindow) err = p_CGSNewWindow(cgs_cid(), 2, x, y, nr, &wid);   /* made buffered */
+        float hy = y + (g_blue ? (float)g_notch_top : 0.f);
+        err = p_CGSNewWindow ? p_CGSNewWindow(cgs_cid(), type, x, hy, nr, &wid) : -1;
+        if (err && type != 2 && p_CGSNewWindow) err = p_CGSNewWindow(cgs_cid(), 2, x, hy, nr, &wid);   /* made buffered */
         if (nr) CFRelease(nr);
     }
-    CGSLOG("[cgs] NewWindow type %d at %.0f,%.0f shape %.0f,%.0f %.0fx%.0f -> err %d wid %u\n", type, x, y,
-           b.origin.x, b.origin.y, b.size.width, b.size.height, err, wid);
+    CGSLOG("[cgs] NewWindow type %d at %.0f,%.0f shape %.0f,%.0f %.0fx%.0f -> err %d wid %u%s\n", type, x, y,
+           b.origin.x, b.origin.y, b.size.width, b.size.height, err, wid, nswin ? " (NSWindow)" : "");
     if (err || !wid) return err ? (u32)err : 1000;
     for (i = 0; i < MAXWIN && g_windows[i].wid; i++) ;
     if (i < MAXWIN) {
         win_t *w = &g_windows[i];
         memset(w, 0, sizeof *w);
-        w->wid = wid; w->type = type; w->opaque = 1; w->seq = ++seq; w->nswin = nswin; w->nslayer = nslayer;
+        w->wid = wid; w->gcid = R(3); w->type = type; w->opaque = 1; w->seq = ++seq; w->nswin = nswin; w->nslayer = nslayer;
         w->x = x + (float)b.origin.x; w->y = y + (float)b.origin.y; w->w = (float)b.size.width; w->h = (float)b.size.height;
         w->scale = (w->w > 3000.f || w->h > 2000.f) ? 1 : retina_scale();
         w->store = mem_alloc(0x10000000u, (u32)WIN_ROWS(w) * (u32)WIN_ROWBYTES(w), MEM_ANYWHERE_HPAGE);   /* (whole host pages: store_arm) */
@@ -808,11 +848,11 @@ H(CGSNewWindowWithOpaqueShape) {                   /* (cid, type, float x, float
                ob.size.width, ob.size.height, rect ? "a rectangle" : "not a rectangle", w->x, w->y, w->w, w->h, w->opaque ? "opaque" : "not opaque");
     }
 }
-H(CGSReleaseWindow) {
+u32 cgs_release_window(u32 wid) {
     NSKY(int, CGSReleaseWindow, (u32, u32));
     win_t *w;
     pthread_mutex_lock(&g_blit_mu);
-    if ((w = win_find(R(4)))) {
+    if ((w = win_find(wid))) {
         if (g_fs_wid == w->wid || (w->fs && g_fs_captured)) {
             int i, left = 0;
             for (i = 0; i < MAXWIN; i++) if (g_windows[i].wid && g_windows[i].fs && &g_windows[i] != w) left = 1;
@@ -827,9 +867,10 @@ H(CGSReleaseWindow) {
         memset(w, 0, sizeof *w);
     }
     pthread_mutex_unlock(&g_blit_mu);
-    { void dnd_win_released(u32); dnd_win_released(R(4)); }
-    R(3) = p_CGSReleaseWindow ? (u32)p_CGSReleaseWindow(cgs_cid(), R(4)) : 0;
+    { void dnd_win_released(u32); dnd_win_released(wid); }
+    return p_CGSReleaseWindow ? (u32)p_CGSReleaseWindow(cgs_cid(), wid) : 0;
 }
+H(CGSReleaseWindow) { R(3) = cgs_release_window(R(4)); }
 
 /* ---- the guest's menus under the native bar's titles (macOS 26+). The guest lays its titles out with 10.6's
    font and spacing (Excel's File at x 110), today's bar with its own (File at 173, after a bold "Microsoft Excel"):
@@ -1015,6 +1056,56 @@ static void mbm_place(win_t *w) {
     if (!p_CGSMoveWindow) return;
     {   CGPoint q = CGPointMake(w->x + dx, w->y + dy); p_CGSMoveWindow(cgs_cid(), w->wid, &q); }
 }
+/* A window of an ordering group (a sheet) as a child of its parent's NSWindow. AppKit raises a clicked window itself and knew nothing
+   of the group: a click on a window with a sheet put it in front of its sheet, and the app waited for the unseen sheet. */
+static void group_link(win_t *k) {
+    void appkit_win_child(void *, void *, int);
+    win_t *p = k && k->parent ? win_find(k->parent) : 0;
+    if (k && k->parent) CGSLOG("[cgs] group link %u to %u: %p %p ordered %d %d\n", k->wid, k->parent, p ? p->nswin : 0, k->nswin, p ? p->ordered : -1, k->ordered);
+    if (p && p != k && p->nswin && k->nswin && p->ordered && k->ordered) appkit_win_child(p->nswin, k->nswin, k->grp_below ? -1 : 1);
+}
+static void group_unlink(win_t *k) { void appkit_win_child(void *, void *, int); if (k && k->nswin) appkit_win_child(0, k->nswin, 0); }
+static int win_on_active_space(u32 wid), spaces_sliding(void);
+extern int appkit_is_active(void);
+static int is_blue_mb(const win_t *w) { return w && g_blue && w->level >= 20 && w->level <= 25 && w->w >= 300.f && w->y < 5.f; }
+static int g_blue_mb_last = -1;
+void cgs_blue_reframe_all(void) {
+    void appkit_win_setframe(void *, float, float, float, float);
+    int i;
+    if (!g_blue) return;
+    for (i = 0; i < MAXWIN; i++) {
+        win_t *w = &g_windows[i];
+        if (w->wid && w->nswin && w->ordered && w->w >= 1.f && w->h >= 1.f)
+            appkit_win_setframe(w->nswin, w->x, w->y, w->w, w->h);
+    }
+}
+void cgs_blue_mb_set(int act) {
+    void appkit_notch_bar(int); void appkit_win_order(void *, int, u32);
+    int i;
+    if (!g_blue) return;
+    act = act ? 1 : 0;
+    if (act == g_blue_mb_last) return;
+    g_blue_mb_last = act;
+    appkit_notch_bar(act);
+    for (i = 0; i < MAXWIN; i++) {
+        win_t *w = &g_windows[i];
+        if (w->wid && w->nswin && w->ordered && is_blue_mb(w)) appkit_win_order(w->nswin, act ? 1 : 0, 0);
+    }
+}
+static void blue_mb_sync(int force) {
+    static double last_sw, last_sh;
+    if (!g_blue) return;
+    {
+        CGRect sb = CGDisplayBounds(CGMainDisplayID());
+        if (sb.size.width != last_sw || sb.size.height != last_sh) {
+            void appkit_notch_refresh(void);
+            last_sw = sb.size.width; last_sh = sb.size.height;
+            appkit_notch_refresh();
+        }
+    }
+    if (force) g_blue_mb_last = -1;
+    cgs_blue_mb_set(appkit_is_active());
+}
 static int order(u32 wid, int mode, u32 rel) {
     NSKY(int, CGSOrderWindow, (u32, u32, int, u32));
     win_t *w = win_find(wid);
@@ -1024,7 +1115,15 @@ static int order(u32 wid, int mode, u32 rel) {
     if (w && mode && w->deact_hidden) { w->ordered = 1; return 0; }                    /* held out while in the background (deact_hide) */
     if (w && mode && !w->flushes) blit(w);
     if (w && mode) mbm_place(w);                    /* (a menu opened from the native bar: under its title) */
-    if (w && w->nswin) { void appkit_win_order(void *, int, u32); appkit_win_order(w->nswin, mode, rel); r = 0; }
+    if (w && w->nswin) {
+        void appkit_win_order(void *, int, u32);
+        if (g_blue && mode && (w->w < 1.f || w->h < 1.f)) appkit_win_order(w->nswin, 0, 0);
+        else if (g_blue && mode && w->ordered && w->level == 0 && (!win_on_active_space(w->wid) || spaces_sliding())) ;   /* already ordered on another Space: avoid Space swoosh ping-pong */
+        else if (g_blue && mode < 0 && rel && w->ordered && !win_on_active_space(rel)) ;   /* (below one that isn't here: stays where it is) */
+        else if (mode && is_blue_mb(w) && !appkit_is_active()) appkit_win_order(w->nswin, 0, 0);
+        else appkit_win_order(w->nswin, mode, (g_blue && rel && !win_on_active_space(rel)) ? 0 : rel);
+        r = 0;
+    }
     else r = p_CGSOrderWindow ? p_CGSOrderWindow(cgs_cid(), wid, mode, rel) : 1000;
     if (w && mode && !w->ordered && w->flushes) {   /* coming on screen: send its pixels again (what was drawn before is not shown) */
         pthread_mutex_lock(&g_blit_mu);
@@ -1033,7 +1132,9 @@ static int order(u32 wid, int mode, u32 rel) {
         blit_locked(w);
         pthread_mutex_unlock(&g_blit_mu);
     }
-    if (w) { w->ordered = mode != 0; w->grp_out = 0; if (mode) w->minimized = 0; }
+    if (w) { w->ordered = mode != 0; w->grp_out = 0; if (mode) w->minimized = 0;
+    }
+    if (mode) group_link(w);
     if (w && w->sitem) g_si_dirty = 1;
     CGSLOG("[cgs] OrderWindow %u mode %d rel %u -> %d\n", wid, mode, rel, r);
     if (w) {                                        /* its ordering group (sheets) goes with it, just above it */
@@ -1165,12 +1266,44 @@ void cgs_win_dump(FILE *o) {
         fprintf(o, "[win] %u (%dx%d at %g,%g level %d) dumped to %s\n", w->wid, iw, ih, w->x, w->y, w->level, fn);
     }
 }
-H(CGSWindowIsOrderedIn) { win_t *w = win_find(R(4)); if (R(5)) st8(R(5), w ? (u8)w->ordered : 0); R(3) = 0; }
+/* a display is sliding from one Space to another: which windows are seen is about to change */
+static int spaces_sliding(void) {
+    NSKY(CFArrayRef, CGSCopyManagedDisplaySpaces, (u32)); NSKY(Boolean, CGSManagedDisplayIsAnimating, (u32, CFStringRef));
+    CFArrayRef a = p_CGSCopyManagedDisplaySpaces && p_CGSManagedDisplayIsAnimating ? p_CGSCopyManagedDisplaySpaces(cgs_cid()) : 0; CFIndex i; int on = 0;
+    for (i = 0; a && !on && i < CFArrayGetCount(a); i++) { CFStringRef d = CFDictionaryGetValue(CFArrayGetValueAtIndex(a, i), CFSTR("Display Identifier")); if (d) on = p_CGSManagedDisplayIsAnimating(cgs_cid(), d); }
+    if (a) CFRelease(a);
+    return on;
+}
+static int win_on_active_space(u32 wid) {
+    NSKY(uint64_t, CGSGetActiveSpace, (u32));
+    NSKY(CFArrayRef, CGSCopySpacesForWindows, (u32, int, CFArrayRef));
+    uint64_t act; CFNumberRef wn; CFArrayRef in, sp; CFIndex i, n; int ok = 0;
+    NSKY(CFStringRef, CGSCopyManagedDisplayForWindow, (u32, u32));
+    NSKY(uint64_t, CGSManagedDisplayGetCurrentSpace, (u32, CFStringRef));
+    CFStringRef d;
+    if (!p_CGSGetActiveSpace || !p_CGSCopySpacesForWindows) return 1;
+    /* each display has a Space of its own: the one on the window's display, not the one with the active menu bar */
+    d = p_CGSCopyManagedDisplayForWindow && p_CGSManagedDisplayGetCurrentSpace ? p_CGSCopyManagedDisplayForWindow(cgs_cid(), wid) : 0;
+    act = d ? p_CGSManagedDisplayGetCurrentSpace(cgs_cid(), d) : p_CGSGetActiveSpace(cgs_cid());
+    if (d) CFRelease(d);
+    wn = CFNumberCreate(0, kCFNumberSInt32Type, &wid);
+    in = CFArrayCreate(0, (const void **)&wn, 1, &kCFTypeArrayCallBacks);
+    sp = p_CGSCopySpacesForWindows(cgs_cid(), 7, in);
+    CFRelease(in); CFRelease(wn);
+    if (!sp) return 1;
+    n = CFArrayGetCount(sp);
+    if (n == 0) { CFRelease(sp); return 1; }
+    for (i = 0; i < n; i++) { int64_t v = 0; CFNumberGetValue(CFArrayGetValueAtIndex(sp, i), kCFNumberSInt64Type, &v); if ((uint64_t)v == act) { ok = 1; break; } }
+    CFRelease(sp);
+    return ok;
+}
+H(CGSWindowIsOrderedIn) { win_t *w = win_find(R(4)); u8 oi = w ? (u8)w->ordered : 0; if (oi && g_blue && w->nswin && w->level == 0 && w->w >= 1.f && w->h >= 1.f && !win_on_active_space(w->wid)) oi = 0; if (R(5)) st8(R(5), oi); R(3) = 0; }
 H(CGSMoveWindow) {                                 /* (cid, wid, CGPoint *) */
     NSKY(int, CGSMoveWindow, (u32, u32, const CGPoint *));
     CGPoint p = CGPointMake(guest_float(R(5)), guest_float(R(5) + 4));
     win_t *w = win_find(R(4));
     if (w) { w->x = (float)p.x; w->y = (float)p.y; if (w->nswin) { void appkit_win_setframe(void *, float, float, float, float); appkit_win_setframe(w->nswin, w->x, w->y, w->w, w->h); } }
+    if (g_blue && g_notch_top > 0) p.y += g_notch_top;
     R(3) = p_CGSMoveWindow ? (u32)p_CGSMoveWindow(cgs_cid(), R(4), &p) : 1000;
     if (w) mbm_place(w);
     if (w && w->fs) fs_apply(w);
@@ -1210,14 +1343,14 @@ H(CGSAddWindowToWindowOrderingGroup) {             /* (cid, parent, child, ?) */
     int how = ((int)R(6) == 1 || (int)R(6) == -1) ? (int)R(6) : 1;
     R(3) = p_CGSAddWindowToWindowOrderingGroup ? (u32)p_CGSAddWindowToWindowOrderingGroup(cgs_cid(), R(4), R(5), how) : 0;
     CGSLOG("[cgs] OrderingGroup + %u under %u (%d) -> %d\n", R(5), R(4), (int)R(6), (int)R(3));
-    if (k && R(4) != R(5)) { k->parent = R(4); if (p && p->ordered && !k->ordered) { if (!p->parent && !(k->tags[0] & 0x200u)) animhide_begin(k); order(R(5), 1, R(4)); } }
+    if (k && R(4) != R(5)) { k->parent = R(4); k->grp_below = how < 0; if (p && p->ordered && !k->ordered) { if (!p->parent && !(k->tags[0] & 0x200u)) animhide_begin(k); order(R(5), 1, R(4)); } else group_link(k); }
     if (getenv("PPCX_WARPLOG")) fprintf(stderr, "[warp] window %u into %u's group at %.3f\n", R(5), R(4), CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970);
     R(3) = 0;
 }
 H(CGSRemoveWindowFromWindowOrderingGroup) {        /* (cid, parent, child) */
     NSKY(int, CGSRemoveFromOrderingGroup, (u32, u32));
     win_t *k = win_find(R(5));
-    if (k) k->parent = 0;
+    if (k) { k->parent = 0; group_unlink(k); }
     if (p_CGSRemoveFromOrderingGroup) p_CGSRemoveFromOrderingGroup(cgs_cid(), R(5));
     R(3) = 0;
 }
@@ -1228,7 +1361,7 @@ H(CGSRemoveWindowFromWindowOrderingGroup) {        /* (cid, parent, child) */
 H(CGSRemoveFromOrderingGroup) {                    /* (cid, child) */
     NSKY(int, CGSRemoveFromOrderingGroup, (u32, u32));
     win_t *k = win_find(R(4));
-    if (k) k->parent = 0;
+    if (k) { k->parent = 0; group_unlink(k); }
     R(3) = p_CGSRemoveFromOrderingGroup ? (u32)p_CGSRemoveFromOrderingGroup(cgs_cid(), R(4)) : 0;
     CGSLOG("[cgs] OrderingGroup - %u -> %d\n", R(4), (int)R(3));
     R(3) = 0;
@@ -1238,7 +1371,7 @@ H(CGSClearWindowOrderingGroup) {                   /* (cid, parent) */
     NSKY(int, CGSRemoveFromOrderingGroup, (u32, u32));
     int i;
     for (i = 0; i < MAXWIN; i++) if (g_windows[i].wid && g_windows[i].parent == R(4) && g_windows[i].wid != R(4)) {
-        g_windows[i].parent = 0;
+        g_windows[i].parent = 0; group_unlink(&g_windows[i]);
         if (!p_CGSClearWindowOrderingGroup && p_CGSRemoveFromOrderingGroup) p_CGSRemoveFromOrderingGroup(cgs_cid(), g_windows[i].wid);
     }
     R(3) = p_CGSClearWindowOrderingGroup ? (u32)p_CGSClearWindowOrderingGroup(cgs_cid(), R(4)) : 0;
@@ -1363,7 +1496,7 @@ static void win_move_with_group(u32 wid, CGPoint p) {   /* (as CGSMoveWindowWith
     mbm_place(w);
     if (w->fs) fs_apply(w);
 }
-static void ev_put_wake(CGEventRef e);
+static void ev_put_wake(CGEventRef e); static void ev_window_moved(win_t *w);
 /* a mouse event on its way to the guest: a drag in a window's drag region moves the window */
 static void dragr_event(cpu_t *c, int type, win_t *w, CGPoint p, CGEventFlags fl) {
     if (!dragr_on()) return;
@@ -1436,17 +1569,7 @@ static void dragr_event(cpu_t *c, int type, win_t *w, CGPoint p, CGEventFlags fl
                 appkit_snap_apply(u->wid, u->x, u->y, u->w, u->h, sr, 90, 1);
             } else if (do_unsnap && u) {
                 appkit_snap_apply(u->wid, u->x, u->y, u->w, u->h, CGRectMake(u->x, u->y, g_unsnap_w, g_unsnap_h), 90, 1);
-            } else if (u && (u->x != g_wdrag.x0 || u->y != g_wdrag.y0)) {   /* AppKit learns where its window is now */
-                CGEventRef m = CGEventCreate(NULL);
-                if (m) {
-                    CGEventSetType(m, (CGEventType)13);
-                    CGEventSetIntegerValueField(m, (CGEventField)99, 4);
-                    CGEventSetIntegerValueField(m, (CGEventField)83, (int64_t)lroundf(u->x));
-                    CGEventSetIntegerValueField(m, (CGEventField)84, (int64_t)lroundf(u->y));
-                    CGEventSetIntegerValueField(m, (CGEventField)51, (int64_t)u->wid);
-                    ev_put_wake(m);
-                }
-            }
+            } else if (u && (u->x != g_wdrag.x0 || u->y != g_wdrag.y0)) ev_window_moved(u);   /* AppKit learns where its window is now */
             if (dragr_log()) fprintf(stderr, "[drag] window %u moved to %.0f,%.0f%s\n", g_wdrag.wid, u ? u->x : 0, u ? u->y : 0, do_snap ? " (snapped)" : (do_unsnap ? " (unsnapped)" : ""));
         }
     }
@@ -1492,7 +1615,7 @@ H(CGSSetWindowShape) {                             /* (cid, wid, float x, float 
     nr = nregion_guest(c, R(7), b);
     if ((w = win_find(R(4)))) shape_save(c, w, R(7), b);
     pthread_mutex_lock(&g_blit_mu);
-    R(3) = p_CGSSetWindowShape ? (u32)p_CGSSetWindowShape(cgs_cid(), R(4), (float)x, (float)y, nr) : 1000;
+    R(3) = p_CGSSetWindowShape ? (u32)p_CGSSetWindowShape(cgs_cid(), R(4), (float)x, (float)(y + (g_blue ? g_notch_top : 0)), nr) : 1000;
     if (nr) CFRelease(nr);
     if ((w = win_find(R(4)))) {
         /* the server keeps a reshaped window's pixels at its top-left; our store is bottom-anchored */
@@ -1502,6 +1625,7 @@ H(CGSSetWindowShape) {                             /* (cid, wid, float x, float 
             int keep = (h0 < h1 ? h0 : h1) * sc;
             memmove(GPTR(w->store + (u32)(WIN_ROWS(w) - h1 * sc) * (u32)WIN_ROWBYTES(w)), GPTR(w->store + (u32)(WIN_ROWS(w) - h0 * sc) * (u32)WIN_ROWBYTES(w)), (size_t)keep * WIN_ROWBYTES(w));
         }
+        int was_empty = (w->w < 1.f || w->h < 1.f);
         w->x = (float)(x + b.origin.x); w->y = (float)(y + b.origin.y); w->w = (float)b.size.width; w->h = (float)b.size.height;
         if (g_cgslog > 0) {
             NSKY(int, CGSGetWindowBounds, (u32, u32, CGRect *));
@@ -1509,13 +1633,17 @@ H(CGSSetWindowShape) {                             /* (cid, wid, float x, float 
             if (p_CGSGetWindowBounds) p_CGSGetWindowBounds(cgs_cid(), R(4), &nb);
             CGSLOG("[cgs] SetWindowShape %u at %g,%g %gx%g -> %d; native %g,%g %gx%g\n", R(4), w->x, w->y, w->w, w->h, (int)R(3), nb.origin.x, nb.origin.y, nb.size.width, nb.size.height);
         }
-        if (w->nswin) { void appkit_win_setframe(void *, float, float, float, float); appkit_win_setframe(w->nswin, w->x, w->y, w->w, w->h); }
+        if (w->nswin) { void appkit_win_setframe(void *, float, float, float, float); void appkit_win_order(void *, int, u32);
+            if (g_blue && (w->w < 1.f || w->h < 1.f)) appkit_win_order(w->nswin, 0, 0);
+            else { appkit_win_setframe(w->nswin, w->x, w->y, w->w, w->h); if (g_blue && w->ordered && was_empty) appkit_win_order(w->nswin, 1, 0); }
+        }
         if (w->nctx) { CGContextRelease(w->nctx); w->nctx = 0; }
         if (w->fs) fs_apply(w);
         mbm_place(w);
         fs_cover_check(w);
         if (w->autofill) autofill_paint(w);
         free(w->shadow); w->shadow = 0; w->shw = w->shh = 0;   /* the server does not keep the pixels: send them all */
+        if (w->iosh > 0) { w->ios_d0[0] = 0; w->ios_d1[0] = w->iosh; w->ios_d0[1] = 0; w->ios_d1[1] = w->iosh; }
         if (w->ordered) blit_locked(w);
     }
     pthread_mutex_unlock(&g_blit_mu);
@@ -1542,11 +1670,49 @@ H(CGSGetWindowShape) {                             /* (cid, wid, CGSRegionRef *)
 }
 H(CGSGetWindowTags) { win_t *w = win_find(R(4)); u32 k, n = (R(6) + 31) / 32; if (n > 2) n = 2; for (k = 0; k < n && R(5); k++) st32(R(5) + 4 * k, w ? w->tags[k] : 0); R(3) = 0; }
 H(CGSGetWindowEventMask) { if (R(5)) st32(R(5), 0); R(3) = 0; }
-H(CGSGetWindowWorkspaceIgnoringVisibility) { if (R(5)) st32(R(5), 1); R(3) = 0; }
-H(CGSGetWorkspace) { if (R(4)) st32(R(4), 1); R(3) = 0; }
+/* Classic's Mac OS 9 programs are one process for macOS, with windows on several Spaces. Bringing that process to the front with all its
+   windows, or with one on another Space, takes the user there, and the next one back again. So one window on this Space comes with it. */
+static struct { u32 wid; double t; } g_blue_go;    /* the window on another Space the user asked for (CGSSetWorkspace) */
+static int blue_front(void) {
+    static int (*sf)(const u32 *, u32, u32); u32 me[2] = { 0, 0 }, wid = 0; int (*gcp)(u32 *);
+    if (!sf) *(void **)&sf = dlsym(RTLD_DEFAULT, "SLPSSetFrontProcessWithOptions");
+    *(void **)&gcp = dlsym(RTLD_DEFAULT, "GetCurrentProcess");
+    if (!g_blue || !sf || !gcp || gcp(me)) return -1;
+    if (g_blue_go.wid && CFAbsoluteTimeGetCurrent() - g_blue_go.t < 1) wid = g_blue_go.wid;
+    else {
+        CFArrayRef z = CGWindowListCreate(kCGWindowListOptionOnScreenOnly, kCGNullWindowID); CFIndex q;      /* front to back */
+        for (q = 0; z && !wid && q < CFArrayGetCount(z); q++) { win_t *w = win_find((u32)(uintptr_t)CFArrayGetValueAtIndex(z, q)); if (w && w->ordered && !w->level && w->w > 1.f) wid = w->wid; }
+        if (z) CFRelease(z);
+    }
+    { int e = sf(me, wid, wid ? 0x200 : 1); if (!e) cgs_blue_mb_set(1); CGSLOG("[cgs] Classic to the front with window %u: %d\n", wid, e); return e; }
+}
+int cgs_blue_front(void) { return blue_front(); }
+/* A window's Space as a number for the guest: this one's when it is seen here, 0 not shown yet, 1001 on all. */
+static int blue_space(u32 wid, uint64_t *id) {
+    NSKY(uint64_t, CGSGetActiveSpace, (u32)); NSKY(CFArrayRef, CGSCopySpacesForWindows, (u32, int, CFArrayRef));
+    uint64_t v = p_CGSGetActiveSpace ? p_CGSGetActiveSpace(cgs_cid()) : 1; int n = 1;
+    if (wid && !win_on_active_space(wid) && p_CGSCopySpacesForWindows) {
+        CFNumberRef wn = CFNumberCreate(0, kCFNumberSInt32Type, &wid); CFArrayRef in = CFArrayCreate(0, (const void **)&wn, 1, &kCFTypeArrayCallBacks), sp = p_CGSCopySpacesForWindows(cgs_cid(), 7, in);
+        n = sp ? (int)CFArrayGetCount(sp) : 0; if (n == 1) CFNumberGetValue(CFArrayGetValueAtIndex(sp, 0), kCFNumberSInt64Type, &v);
+        if (sp) CFRelease(sp); CFRelease(in); CFRelease(wn);
+    }
+    if (id) *id = v;
+    return n == 1 ? 1 + (int)(v % 999) : n ? 1001 : 0;
+}
+H(CGSGetWindowWorkspaceIgnoringVisibility) { win_t *w = win_find(R(4)); if (R(5)) st32(R(5), !g_blue || (w && w->ordered)); R(3) = 0; }     /* 0: out */
+H(CGSGetWindowWorkspace) { win_t *w = win_find(R(4)); if (R(5)) st32(R(5), g_blue ? (w && w->ordered ? (u32)blue_space(w->wid, 0) : 0) : 1); R(3) = 0; }
+H(CGSGetWorkspace) {                               /* (an error on the way from one to another) */
+    if (g_blue && spaces_sliding()) { R(3) = 1000; return; }
+    if (R(4)) st32(R(4), g_blue ? (u32)blue_space(0, 0) : 1); R(3) = 0; }
+H(CGSSetWorkspace) {                               /* (cid, n): to that Space, where Classic has a window, unless the user turned that off for all programs */
+    int i, best = -1; Boolean ok = 0, v = CFPreferencesGetAppBooleanValue(CFSTR("AppleSpacesSwitchOnActivate"), kCFPreferencesAnyApplication, &ok);
+    R(3) = 0; if (!g_blue || (ok && !v)) return;
+    for (i = 0; i < MAXWIN; i++) if (g_windows[i].wid && g_windows[i].ordered && !g_windows[i].level && g_windows[i].w > 1.f && blue_space(g_windows[i].wid, 0) == (int)R(4)) best = i;
+    if (best >= 0) { g_blue_go.wid = g_windows[best].wid; g_blue_go.t = CFAbsoluteTimeGetCurrent(); blue_front(); }
+}
 H(CGSGetBackgroundEventMask) { if (R(4)) st32(R(4), 0); R(3) = 0; }
 H(CGSGetWindowType) { win_t *w = win_find(R(4)); st32(R(5), w ? (u32)w->type : 2); R(3) = w ? 0 : 1001; }
-H(CGSGetWindowOwner) { st32(R(5), cgs_cid()); R(3) = 0; }
+H(CGSGetWindowOwner) { win_t *w = win_find(R(4)); st32(R(5), (w && w->gcid) ? w->gcid : cgs_cid()); R(3) = 0; }
 H(CGSSetWindowOpacity) { NSKY(int, CGSSetWindowOpacity, (u32, u32, int)); win_t *w = win_find(R(4)); if (w) w->opaque = R(5) != 0; R(3) = p_CGSSetWindowOpacity ? (u32)p_CGSSetWindowOpacity(cgs_cid(), R(4), R(5) != 0) : 0; }
 H(CGSSetWindowAutofill) {
     win_t *w;
@@ -1615,6 +1781,35 @@ void cgs_fullscreen_window(u32 wid) {
     {   win_t *w = win_find(wid); if (w) fs_mark(w, w->w, w->h); }
     {   extern void appkit_refront(void); appkit_refront(); }
 }
+/* direct full-screen window for processes without HIToolbox (e.g. TruBlueEnvironment calling CGLSetFullScreen) */
+u32 cgs_make_fs_window(u32 ww, u32 hh) {
+    NSKY(int, CGSNewWindow, (u32, int, float, float, CFTypeRef, u32 *));
+    NSKY(int, CGSOrderWindow, (u32, u32, int, u32));
+    int appkit_new_window(float, float, float, float, u32 *, void **, void **);
+    void appkit_win_order(void *, int, u32);
+    u32 wid = 0; void *nswin = 0, *nslayer = 0; int err, i;
+    if (!ww || !hh) return 0;
+    cgs_cid(); desk_init(); make_foreground();
+    err = appkit_new_window(0.f, 0.f, (float)ww, (float)hh, &wid, &nswin, &nslayer);
+    if (err && p_CGSNewWindow) {
+        CFTypeRef nr = nregion(CGRectMake(0, 0, (float)ww, (float)hh));
+        err = p_CGSNewWindow(cgs_cid(), 2, 0.f, 0.f, nr, &wid);
+        if (nr) CFRelease(nr);
+    }
+    if (err || !wid) return 0;
+    for (i = 0; i < MAXWIN && g_windows[i].wid; i++) ;
+    if (i >= MAXWIN) { cgs_release_window(wid); return 0; }
+    win_t *w = &g_windows[i];
+    memset(w, 0, sizeof *w);
+    w->wid = wid; w->type = 2; w->opaque = 1; w->nswin = nswin; w->nslayer = nslayer;
+    w->w = (float)ww; w->h = (float)hh; w->scale = 1; w->ordered = 1;
+    w->store = mem_alloc(0x10000000u, (u32)WIN_ROWS(w) * (u32)WIN_ROWBYTES(w), MEM_ANYWHERE_HPAGE);
+    if (!w->store) { w->wid = 0; cgs_release_window(wid); return 0; }
+    cgs_fullscreen_window(wid);
+    if (w->nswin) appkit_win_order(w->nswin, 1, 0);
+    else if (p_CGSOrderWindow) p_CGSOrderWindow(cgs_cid(), wid, 1, 0);
+    return wid;
+}
 H(CGSSetWindowLevelsForActivation) {               /* (cid, wid, active, inactive): the active one (the guest sets the inactive one itself on suspend) */
     win_t *w = win_find(R(4)); u32 r6 = R(6); (void)r6;
     if (w) { w->act_level = (int)R(5); w->act_set = 1; }
@@ -1630,6 +1825,17 @@ H(CGSGetWindowLevel) { win_t *w = win_find(R(4)); st32(R(5), w ? (u32)w->level :
 static void host_tags(u32 wid, u32 bits, int set) {
     NSKY(int, CGSSetWindowTags, (u32, u32, const u32 *, int)); NSKY(int, CGSClearWindowTags, (u32, u32, const u32 *, int));
     static int off = -1, mn = -1; u32 t[2] = { bits & 1u, 0 };
+    win_t *w = win_find(wid);
+    if (g_blue && set && w && !w->nswin && (bits & (8u | 0x200u))) {   /* no shadow (Classic's windows, menu bar and menus): today's window server ignores the tag, not this */
+        NSKY(int, CGSWindowSetShadowProperties, (u32, CFDictionaryRef));
+        int z = 0; CFNumberRef n = CFNumberCreate(0, kCFNumberIntType, &z); CFStringRef k = CFSTR("com.apple.WindowShadowDensity");
+        CFDictionaryRef d = CFDictionaryCreate(0, (const void **)&k, (const void **)&n, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (p_CGSWindowSetShadowProperties) p_CGSWindowSetShadowProperties(wid, d);
+        CFRelease(d); CFRelease(n);
+        t[0] = bits & 0x200u;                                       /* the pointer goes through: the outline of a drag, else nothing could be dropped below it */
+        if (t[0] && p_CGSSetWindowTags) p_CGSSetWindowTags(cgs_cid(), wid, t, 64);
+        t[0] = bits & 1u;
+    }
     if (off < 0) { off = getenv("PPCX_NO_HOSTTAGS") != 0; mn = getenv("PPCX_HOSTTAGS_MIN") != 0; }
     if (off || !t[0]) return;
     /* (and the rest of what AppKit gives its document windows, 0x0300000000482000 more - TextEdit's window: the
@@ -1640,12 +1846,12 @@ static void host_tags(u32 wid, u32 bits, int set) {
 }
 H(CGSSetWindowTags) {                              /* (cid, wid, int tags[2], maxbits) */
     win_t *w = win_find(R(4));
-    if (w && R(5)) { u32 t0 = ld32(R(5)); w->tags[0] |= t0; w->tags[1] |= ld32(R(5) + 4); host_tags(w->wid, t0, 1); if (w->nswin && (t0 & (8u | 0x200u))) { void appkit_win_setshadow(void *, int); appkit_win_setshadow(w->nswin, 0); } CGSLOG("[cgs] window %u tags %08x %08x (+%08x %08x)\n", w->wid, w->tags[0], w->tags[1], t0, ld32(R(5) + 4)); }
+    if (w && R(5)) { u32 t0 = ld32(R(5)); w->tags[0] |= t0; w->tags[1] |= ld32(R(5) + 4); host_tags(w->wid, t0, 1); if (w->nswin && (t0 & (8u | 0x200u))) { void appkit_win_setshadow(void *, int); appkit_win_setshadow(w->nswin, 0); } if (w->nswin && (t0 & 0x200u)) { void appkit_win_setignoresmouse(void *, int); appkit_win_setignoresmouse(w->nswin, 1); } CGSLOG("[cgs] window %u tags %08x %08x (+%08x %08x)\n", w->wid, w->tags[0], w->tags[1], t0, ld32(R(5) + 4)); }
     R(3) = 0;
 }
 H(CGSClearWindowTags) {
     win_t *w = win_find(R(4));
-    if (w && R(5)) { u32 t0 = ld32(R(5)); w->tags[0] &= ~t0; w->tags[1] &= ~ld32(R(5) + 4); host_tags(w->wid, t0, 0); if (w->nswin && (t0 & (8u | 0x200u))) { void appkit_win_setshadow(void *, int); appkit_win_setshadow(w->nswin, 1); } CGSLOG("[cgs] window %u tags %08x %08x (-%08x %08x)\n", w->wid, w->tags[0], w->tags[1], t0, ld32(R(5) + 4)); }
+    if (w && R(5)) { u32 t0 = ld32(R(5)); w->tags[0] &= ~t0; w->tags[1] &= ~ld32(R(5) + 4); host_tags(w->wid, t0, 0); if (!g_blue && w->nswin && (t0 & (8u | 0x200u))) { void appkit_win_setshadow(void *, int); appkit_win_setshadow(w->nswin, 1); } CGSLOG("[cgs] window %u tags %08x %08x (-%08x %08x)\n", w->wid, w->tags[0], w->tags[1], t0, ld32(R(5) + 4)); }
     R(3) = 0;
 }
 H(CGSSetHideOnDeact) { g_hide_on_deact = R(4) != 0; CGSLOG("[cgs] hide on deactivation: %d\n", g_hide_on_deact); R(3) = 0; }
@@ -1875,30 +2081,42 @@ H(CGSGetWindowDirtyRegion) {                       /* (cid, wid, CGSRegionRef *)
 H(CGSClearWindowDirtyRegion) { win_t *w = win_find(R(4)); if (w) w->dirty = 0; R(3) = 0; }
 
 /* window lists for this app, from our table (newest first) */
-static int win_list(u32 *out, int max, int onscreen) {
+static int win_list(u32 *out, int max, int onscreen, u32 gcid) {
     int idx[MAXWIN], k = 0, i, j;
-    for (i = 0; i < MAXWIN; i++) if (g_windows[i].wid && (!onscreen || g_windows[i].ordered)) idx[k++] = i;
+    for (i = 0; i < MAXWIN; i++) if (g_windows[i].wid && (!onscreen || g_windows[i].ordered) && (!gcid || !g_windows[i].gcid || g_windows[i].gcid == gcid)) idx[k++] = i;
     for (i = 1; i < k; i++) for (j = i; j > 0 && g_windows[idx[j]].seq > g_windows[idx[j - 1]].seq; j--) { int t = idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; }
     for (i = 0; out && i < k && i < max; i++) out[i] = g_windows[idx[i]].wid;
     return k;
 }
-H(CGSGetWindowCount) { if (R(5)) st32(R(5), (u32)win_list(0, 0, 0)); R(3) = 0; }
-H(CGSGetOnScreenWindowCount) { if (R(5)) st32(R(5), (u32)win_list(0, 0, 1)); R(3) = 0; }
+H(CGSGetWindowCount) { if (R(5)) st32(R(5), (u32)win_list(0, 0, 0, R(4))); R(3) = 0; }
+H(CGSGetOnScreenWindowCount) { if (R(5)) st32(R(5), (u32)win_list(0, 0, 1, R(4))); R(3) = 0; }
 H(CGSGetWindowList) {                              /* (cid, target, max, int *list, int *n) */
-    u32 l[MAXWIN]; int k = win_list(l, MAXWIN, 0), m = k < (int)R(5) ? k : (int)R(5), i;
+    u32 l[MAXWIN]; int k = win_list(l, MAXWIN, 0, R(4)), m = k < (int)R(5) ? k : (int)R(5), i;
     for (i = 0; i < m; i++) st32(R(6) + 4 * (u32)i, l[i]);
     if (R(7)) st32(R(7), (u32)(m > 0 ? m : 0));
     R(3) = 0;
 }
 H(CGSGetOnScreenWindowList) {
-    u32 l[MAXWIN]; int k = win_list(l, MAXWIN, 1), m = k < (int)R(5) ? k : (int)R(5), i;
+    /* (Classic raises all its windows in the order it reads here: with an order still on its way, it put the old one back, and the
+       application chosen in the Dock stayed behind another one's window) */
+    if (g_blue) { void appkit_win_order_wait(void); appkit_win_order_wait(); }
+    u32 l[MAXWIN]; int k = win_list(l, MAXWIN, 1, R(4)), m = k < (int)R(5) ? k : (int)R(5), i;
+    if (k > 1) {                                   /* front to back, as 10.4's to 10.6's window servers list them (l is in the order of creation) */
+        CFArrayRef z = CGWindowListCreate(kCGWindowListOptionOnScreenOnly, kCGNullWindowID); CFIndex q, nz = z ? CFArrayGetCount(z) : 0; int at = 0, h;
+        for (q = 0; q < nz && at < k; q++) {
+            u32 id = (u32)(uintptr_t)CFArrayGetValueAtIndex(z, q);
+            for (h = at; h < k && l[h] != id; h++) ;
+            if (h < k) { memmove(l + at + 1, l + at, (size_t)(h - at) * sizeof *l); l[at++] = id; }
+        }
+        if (z) CFRelease(z);
+    }
     for (i = 0; i < m; i++) st32(R(6) + 4 * (u32)i, l[i]);
     if (R(7)) st32(R(7), (u32)(m > 0 ? m : 0));
     R(3) = 0;
 }
-H(CGSGetWorkspaceWindowCountWithOptionsAndTags) { if (R(10)) st32(R(10), (u32)win_list(0, 0, 0)); R(3) = 0; }
+H(CGSGetWorkspaceWindowCountWithOptionsAndTags) { if (R(10)) st32(R(10), (u32)win_list(0, 0, 0, 0)); R(3) = 0; }
 H(CGSGetWorkspaceWindowListWithOptionsAndTags) {   /* (cid, ws, options, max, int *list, int *n, ...) */
-    u32 l[MAXWIN]; int k = win_list(l, MAXWIN, 0), m = k < (int)R(6) ? k : (int)R(6), i;
+    u32 l[MAXWIN]; int k = win_list(l, MAXWIN, 0, 0), m = k < (int)R(6) ? k : (int)R(6), i;
     for (i = 0; i < m; i++) st32(R(7) + 4 * (u32)i, l[i]);
     if (R(8)) st32(R(8), (u32)(m > 0 ? m : 0));
     R(3) = 0;
@@ -1924,7 +2142,7 @@ H(CGSRegisterMenuBarWindow) {
 }
 static u32 g_ui_mode, g_ui_opts;
 H(GetSystemUIMode) { if (R(3)) st32(R(3), g_ui_mode); if (R(4)) st32(R(4), g_ui_opts); }
-H(SetSystemUIMode) { void appkit_set_ui_mode(u32, u32); g_ui_mode = R(3); g_ui_opts = R(4); appkit_set_ui_mode(g_ui_mode, g_ui_opts); R(3) = 0; }
+H(SetSystemUIMode) { void appkit_set_ui_mode(u32, u32); g_ui_mode = R(3); g_ui_opts = R(4); appkit_set_ui_mode(g_ui_mode, g_ui_opts); if (g_blue) { void appkit_notch_refresh(void); appkit_notch_refresh(); } R(3) = 0; }
 /* cursors: the system's, by number */
 /* (CGSSetSystemDefinedCursor[WithSeed]: below, with the numbers mapped) */
 #define CURSOR0(nm) H(nm) { NSKY(int, nm, (u32)); R(3) = p_##nm ? (u32)p_##nm(cgs_cid()) : 0; }
@@ -2400,6 +2618,76 @@ static void ev_enqueue(CGEventRef e) {
     pthread_mutex_unlock(&g_evq_mu);
 }
 static void ev_put_wake(CGEventRef e) { ev_enqueue(e); }
+/* a window-moved event for the guest's AppKit (which then asks for the window's bounds). macOS 27 keeps fields 83 and
+   99 in one place: the subtype is set last, or the guest gets the x coordinate as subtype */
+static void ev_window_moved(win_t *w) {
+    CGEventRef m = CGEventCreate(NULL);
+    if (!m) return;
+    CGEventSetType(m, (CGEventType)13);
+    CGEventSetIntegerValueField(m, (CGEventField)84, (int64_t)lroundf(w->y));
+    CGEventSetIntegerValueField(m, (CGEventField)83, (int64_t)lroundf(w->x));
+    CGEventSetIntegerValueField(m, (CGEventField)99, 4);
+    CGEventSetIntegerValueField(m, (CGEventField)51, (int64_t)w->wid);
+    ev_put_wake(m);
+}
+/* Classic: macOS's menu bar is higher (30 points) than Mac OS 9's (22) and in front of its windows: a strip of it cut off the title of a
+   window right below the menu bar. So it is clear while Classic is in front with a menu bar of its own. A thread of its own brings it
+   back, also when Classic hangs; when Classic ends, the window server does. */
+static volatile int g_clearbar;
+static int blue_bar_front(void) {
+    ProcessSerialNumber f, me = { 0, 2 }; Boolean same = 0; int i;
+    static OSErr (*gf)(ProcessSerialNumber *), (*sp)(const ProcessSerialNumber *, const ProcessSerialNumber *, Boolean *);
+    if (!gf) { *(void **)&sp = dlsym(RTLD_DEFAULT, "SameProcess"); *(void **)&gf = dlsym(RTLD_DEFAULT, "GetFrontProcess"); }
+    if (!gf || !sp || gf(&f) || sp(&f, &me, &same) || !same) return 0;
+    for (i = 0; i < MAXWIN; i++) { win_t *w = &g_windows[i]; if (w->wid && w->ordered && w->level == 26 && w->w >= 512.f && w->h >= 20.f && w->x == 0.f && w->y == 0.f) return 1; }
+    return 0;
+}
+static void *blue_bar_thread(void *x) {
+    NSKY(int, SLSSetMenuBarInsetAndAlpha, (u32, double, double, float));
+    if (p_SLSSetMenuBarInsetAndAlpha) { p_SLSSetMenuBarInsetAndAlpha(cgs_cid(), 0, 1, 0); do usleep(50000); while (blue_bar_front()); p_SLSSetMenuBarInsetAndAlpha(cgs_cid(), 0, 1, 1); }
+    g_clearbar = 0; return 0;
+}
+static void blue_bar_sync(void) {
+    extern int g_blue; static double last; double t = CFAbsoluteTimeGetCurrent(); pthread_t th;
+    if (!g_blue || t - last < 0.05) return;
+    last = t;
+    { void appkit_notch_check(void); appkit_notch_check(); }
+    if (g_clearbar || !blue_bar_front()) return;
+    g_clearbar = 1; if (pthread_create(&th, 0, blue_bar_thread, 0)) g_clearbar = 0; else pthread_detach(th);
+}
+/* Windows macOS itself moved: when the display's size or arrangement changes, it puts native windows elsewhere. The guest
+   wasn't told, so its clicks went beside the buttons and the title bar, and the window seemed to hang. A window found
+   twice, half a second apart, at the same place that isn't ours stays there and the guest learns it. Mac OS 9 (g_blue)
+   arranges its windows itself: put back. Main thread. PPCX_NO_MOVESYNC=1: not. */
+static void win_move_sync(void) {
+    extern int g_blue; void appkit_win_setframe(void *, float, float, float, float);
+    NSKY(int, CGSGetWindowBounds, (u32, u32, CGRect *));
+    static struct { u32 wid; float gx, gy; CGPoint n; } seen[MAXWIN]; static double last; static int off = -1;
+    double t = CFAbsoluteTimeGetCurrent(); int i;
+    if (off < 0) off = getenv("PPCX_NO_MOVESYNC") != 0;
+    if (off || t - last < 0.5 || !p_CGSGetWindowBounds || g_wdrag.on) return;
+    last = t;
+    for (i = 0; i < MAXWIN; i++) {
+        win_t *w = &g_windows[i]; CGRect b;
+        if (!w->wid || !w->nswin || !w->ordered || w->app_hidden || w->deact_hidden || w->minimized || w->fs || w->animhide || w->sitem || w->drag_vw > 0 ||
+            w->wid == g_menubar_wid || p_CGSGetWindowBounds(cgs_cid(), w->wid, &b) || fabs(b.size.width - w->w) > 1 || fabs(b.size.height - w->h) > 1 ||
+            (fabs(b.origin.x - w->x) < 1 && fabs(b.origin.y - w->y) < 1)) { seen[i].wid = 0; continue; }
+        {   NSKY(int, CGSGetWindowTransform, (u32, u32, CGAffineTransform *));
+            CGAffineTransform tr = CGAffineTransformIdentity;
+            CGRect vis = CGRectIntersection(b, g_desk);
+            if ((p_CGSGetWindowTransform && !p_CGSGetWindowTransform(cgs_cid(), w->wid, &tr) && (fabs(tr.a - 1.0) > 0.01 || fabs(tr.d - 1.0) > 0.01)) ||
+                (b.size.width * b.size.height > 0 && vis.size.width * vis.size.height < b.size.width * b.size.height * 0.4)) { seen[i].wid = 0; continue; }
+        }
+        if (seen[i].wid != w->wid || seen[i].gx != w->x || seen[i].gy != w->y || seen[i].n.x != b.origin.x || seen[i].n.y != b.origin.y) {
+            seen[i].wid = w->wid; seen[i].gx = w->x; seen[i].gy = w->y; seen[i].n = b.origin; continue;
+        }
+        seen[i].wid = 0;
+        EVLOG("[ev] window %u moved by macOS from %g,%g to %g,%g\n", w->wid, w->x, w->y, b.origin.x, b.origin.y);
+        if (g_blue) { appkit_win_setframe(w->nswin, w->x, w->y, w->w, w->h); continue; }
+        w->x = (float)b.origin.x; w->y = (float)b.origin.y;
+        ev_window_moved(w);
+    }
+}
 /* an event the app posted to itself (tap.c: CGEventPost without the Accessibility permission, CGEventPostToPSN of
    this process), as CGPostMouseEvent's: into the app's own queue (taken: released here) */
 void cgs_post_own(CGEventRef e) {
@@ -2416,14 +2704,26 @@ H(CGAssociateMouseAndMouseCursorPosition) {
     R(3) = (u32)CGAssociateMouseAndMouseCursorPosition(g_mouse_assoc ? true : false);
 }
 H(CGWarpMouseCursorPosition) {
-    union { u32 u; float f; } fx, fy; CGPoint p;
-    fx.u = R(3); fy.u = R(4); p.x = fx.f; p.y = fy.f;
-    cgs_fs_unmap(&p);
+    union { u32 u; float f; } fx, fy; CGPoint p, gp; int mapped;
+    fx.u = R(3); fy.u = R(4); gp = p = CGPointMake(fx.f, fy.f);
+    mapped = cgs_fs_unmap(&p);
+    if (g_blue && g_notch_top > 0) p.y += g_notch_top;
     EVLOG("[ev] CGWarpMouseCursorPosition -> %.0f,%.0f\n", p.x, p.y);
     /* Disassociating around the warp suppresses macOS's 250ms local-event suppression timer (Halo warps every frame). */
     CGAssociateMouseAndMouseCursorPosition(false);
     R(3) = (u32)CGWarpMouseCursorPosition(p);
     CGAssociateMouseAndMouseCursorPosition(g_mouse_assoc ? true : false);
+    if (mapped && !R(3)) {
+        CGEventRef ev = CGEventCreate(0);
+        g_warp_host = ev ? CGEventGetLocation(ev) : p;
+        if (ev) CFRelease(ev);
+        g_warp_guest = gp; g_warp_valid = 1;
+    } else g_warp_valid = 0;
+}
+H(CGSWarpCursorPosition) {                         /* (connection, float x, float y): Classic, for games that keep the pointer in place */
+    double x, y; union { u32 u; float f; } v; memcpy(&x, &c->fpr[1], 8); memcpy(&y, &c->fpr[2], 8);
+    v.f = (float)x; R(3) = v.u; v.f = (float)y; R(4) = v.u;
+    h_CGWarpMouseCursorPosition(c);
 }
 /* CGPostMouseEvent(CGPoint (r3, r4: the floats' bits), updatePosition, buttonCount, button1Down, ...): the
    event goes to the app itself (posting into the system's stream needs an accessibility permission the app
@@ -2506,6 +2806,11 @@ static void *ev_thread(void *arg) {
         while (mp != -2 && p_CGEventCreateNextEvent && (e = p_CGEventCreateNextEvent(cid))) {
             if (g_evtrace > 0) { int ty = (int)CGEventGetType(e); if (ty != 5 && ty != 6 && ty != 7 && ty != 27) { CGPoint q = CGEventGetLocation(e); fprintf(stderr, "[ev] pump: type %d at %.0f,%.0f\n", ty, q.x, q.y); } }
             if (g_ntracking_rects) { int ty = (int)CGEventGetType(e); if ((ty >= 1 && ty <= 7) || ty == 25 || ty == 26 || ty == 27) trk_check(CGEventGetLocation(e)); }
+            /* What 10.4 didn't tell Classic: the moves of its own windows (each step of the one that shows what is dragged) and, while
+               CoreDrag runs a drag, those of the pointer. Mac OS 9's queue was full of them after a slow drag, the button's release
+               was lost and the next drag didn't start */
+            if (g_blue) { extern volatile int g_drag_runs; int ty = (int)CGEventGetType(e);
+                if ((ty == 13 && CGEventGetIntegerValueField(e, 99) == 4) || (ty == kCGEventLeftMouseDragged && g_drag_runs)) { CFRelease(e); continue; } }
             pthread_mutex_lock(&g_evq_mu);
             if ((g_evq_t + 1) % EVQ == g_evq_h) { pthread_mutex_unlock(&g_evq_mu); CFRelease(e); continue; }
             evq_put_locked(e);
@@ -2579,6 +2884,7 @@ static void *ev_thread(void *arg) {
             if (p.x == p.x && p.y == p.y && (p.x != lp.x || p.y != lp.y)) { int t0 = g_evq_t; lp = p; trk_check(p); if (g_evq_t != t0) got = 1; }
         }
         pthread_mutex_lock(&g_evq_mu); ev_wake_locked(); pthread_mutex_unlock(&g_evq_mu);
+        if (g_blue) { static double mbt; double t = CFAbsoluteTimeGetCurrent(); if (t - mbt >= 0.08) { mbt = t; blue_mb_sync(0); } }
         {   double now = CFAbsoluteTimeGetCurrent();
             if (got) last = now;
             usleep(now - last < 1.0 ? 8000 : 50000);    /* 8 ms while events flow, 50 ms idle */
@@ -2685,6 +2991,7 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
     if (!(ev = guest_call(c, fcreate, 1, a))) { CFRelease(e); return 0; }
     rec = ev + 0xc;
     p = CGEventGetLocation(e);
+    if (g_blue && g_notch_top > 0) p.y -= g_notch_top;
     {   /* a click on one of our native status items: on the guest's status item window (status items, above) */
         extern unsigned appkit_sitem_hit(long, CGRect *);
         CGRect sf; unsigned sw = 0; long hw;
@@ -2711,7 +3018,7 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
         extern int appkit_win_on_active_space(void *);
         unsigned long best = 0;
         for (i = 0; i < MAXWIN; i++) { win_t *u = &g_windows[i];
-            if (u->wid && u->ordered && u->wid != g_menubar_wid && (!u->nswin || appkit_win_on_active_space(u->nswin)) && u->seq >= best && p.x >= u->x && p.y >= u->y && p.x < u->x + u->w && p.y < u->y + u->h) { best = u->seq; wid = u->wid; w = u; } }
+            if (u->wid && u->ordered && u->wid != g_menubar_wid && (!u->nswin || win_on_active_space(u->wid)) && u->seq >= best && p.x >= u->x && p.y >= u->y && p.x < u->x + u->w && p.y < u->y + u->h) { best = u->seq; wid = u->wid; w = u; } }
     }
     /* a click in one of the app's windows while another app is active makes this app front, as 10.6's HIToolbox
        did with SetFrontProcess (our windows are not AppKit's, so nothing else does: Finder kept the menu bar and
@@ -2790,9 +3097,16 @@ static u32 ev_to_guest(cpu_t *c, CGEventRef e) {
 }
 void aen_dispatch(cpu_t *c); int aen_pending(void);
 /* wake the guest's event pull with nothing queued (an Apple Event is waiting: aen.c) */
-/* our topmost ordered window at a global point (not the menu bar), 0 if none; for dnd.c */
+/* our window (not the menu bar) that a click at a global point would reach, 0 if it is another program's; for dnd.c. The window server
+   knows: Classic lays a window over the whole display while something is dragged, and other programs' windows can be in front of ours */
 u32 cgs_window_at(float gx, float gy) {
     unsigned long best = 0; u32 found = 0; int i;
+    static int (*find)(u32, u32, int, int, CGPoint *, CGPoint *, u32 *, u32 *); static int looked;
+    if (!looked) { looked = 1; *(void **)&find = dlsym(RTLD_DEFAULT, "SLSFindWindowAndOwner"); if (!find) *(void **)&find = dlsym(RTLD_DEFAULT, "CGSFindWindowAndOwner"); }
+    if (find) {
+        CGPoint p = CGPointMake(gx, gy), q; u32 w = 0, o = 0;
+        if (!find(cgs_native_cid(), 0, 1, 0, &p, &q, &w, &o)) return w && w != g_menubar_wid && win_find(w) ? w : 0;
+    }
     for (i = 0; i < MAXWIN; i++) {
         win_t *w = &g_windows[i];
         if (w->wid && w->wid != g_menubar_wid && w->ordered && w->seq >= best && gx >= w->x && gy >= w->y && gx < w->x + w->w && gy < w->y + w->h) { best = w->seq; found = w->wid; }
@@ -3233,7 +3547,8 @@ static int hk_take(cpu_t *c, CGEventRef e, int ty) {
 }
 static u32 ev_next_guest(cpu_t *c) {
     CGEventRef e; u32 ev; void clip_service(cpu_t *);
-    dock_poll(c); clip_service(c); aen_dispatch(c); { void dnd_dispatch(cpu_t *); dnd_dispatch(c); } { void sr_dispatch(cpu_t *); sr_dispatch(c); } { void textin_dispatch(cpu_t *); textin_dispatch(c); } { void ax_dispatch(cpu_t *); ax_dispatch(c); } { void gl_present_pending(void); gl_present_pending(); }
+    if (g_blue) { void clip_start(cpu_t *); clip_start(c); }   /* (Classic publishes no menu bar: mb_publish) */
+    dock_poll(c); clip_service(c); aen_dispatch(c); if (!g_blue) { void dnd_dispatch(cpu_t *); dnd_dispatch(c); } { void sr_dispatch(cpu_t *); sr_dispatch(c); } { void textin_dispatch(cpu_t *); textin_dispatch(c); } { void ax_dispatch(cpu_t *); ax_dispatch(c); } { void gl_present_pending(void); gl_present_pending(); }
     while ((e = ev_pop_gated())) {
         int ty = (int)CGEventGetType(e);
         int counted = (ty == kCGEventKeyDown && !(CGEventGetFlags(e) & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl))) || ty == kCGEventFlagsChanged;
@@ -3731,7 +4046,7 @@ static CFDictionaryRef (*n_curmode)(CGDirectDisplayID);
 static CFDictionaryRef (*n_best)(CGDirectDisplayID, size_t, size_t, size_t, int *);
 static CFDictionaryRef (*n_bestr)(CGDirectDisplayID, size_t, size_t, size_t, double, int *);
 static CGError (*n_switch)(CGDirectDisplayID, CFDictionaryRef);
-static struct { CGDirectDisplayID id; CFArrayRef nav; u32 gav; } g_modes[4]; static int g_nmodes;
+static struct { CGDirectDisplayID id; CFArrayRef nav; u32 gav; } g_modes[16]; static int g_nmodes;
 static int modes_load(void) {
     static int done;
     if (!done) {
@@ -3757,11 +4072,26 @@ static int modes_set(cpu_t *c, CGDirectDisplayID id) {   /* index into g_modes, 
        0x52440001), found nowhere here, and fell back to a window. PPCX_NO_DISPLAYMAP=1: as before. */
     if (!id || (!cgs_display_known(id) && !getenv("PPCX_NO_DISPLAYMAP"))) id = CGMainDisplayID();
     for (k = 0; k < g_nmodes; k++) if (g_modes[k].id == id) return k;
-    if (g_nmodes >= 4 || !modes_load()) return -1;
+    if (g_nmodes >= 16 || !modes_load()) return -1;
     g_modes[g_nmodes].id = id;
     g_modes[g_nmodes].nav = n_avail(id);
     if (g_modes[g_nmodes].nav) CFRetain(g_modes[g_nmodes].nav);
-    g_modes[g_nmodes].gav = g_modes[g_nmodes].nav ? guest_cf_from_native(c, g_modes[g_nmodes].nav) : 0;   /* (kept for good) */
+    if (g_modes[g_nmodes].nav && g_blue) {
+        /* TruBlueEnvironment's BAL_aglSetFullScreen skips modes with RefreshRate != 0 when freq == 0
+           (2005 LCD modes reported RefreshRate 0; modern displays report 60/120). */
+        CFIndex i, n = CFArrayGetCount(g_modes[g_nmodes].nav);
+        CFMutableArrayRef a = CFArrayCreateMutable(0, n, &kCFTypeArrayCallBacks);
+        int z = 0; CFNumberRef zero = CFNumberCreate(0, kCFNumberIntType, &z);
+        for (i = 0; i < n; i++) {
+            CFDictionaryRef m = (CFDictionaryRef)CFArrayGetValueAtIndex(g_modes[g_nmodes].nav, i);
+            CFMutableDictionaryRef mc = CFDictionaryCreateMutableCopy(0, 0, m);
+            CFDictionarySetValue(mc, CFSTR("RefreshRate"), zero);
+            CFArrayAppendValue(a, mc); CFRelease(mc);
+        }
+        g_modes[g_nmodes].gav = guest_cf_from_native(c, a);
+        CFRelease(zero); CFRelease(a);
+    } else
+        g_modes[g_nmodes].gav = g_modes[g_nmodes].nav ? guest_cf_from_native(c, g_modes[g_nmodes].nav) : 0;   /* (kept for good) */
     CGSLOG("[modes] display %#x: %ld modes -> guest %08x\n", id, g_modes[g_nmodes].nav ? (long)CFArrayGetCount(g_modes[g_nmodes].nav) : 0L, g_modes[g_nmodes].gav);
     return g_nmodes++;
 }
@@ -3824,6 +4154,7 @@ static void display_reconfigured(cpu_t *c, CGDirectDisplayID d) {
     CGSLOG("[modes] display %#x reconfigured: %d callbacks\n", d, n);
     for (i = 0; i < n; i++) { a[0] = d; a[1] = 1 /* kCGDisplayBeginConfigurationFlag */; a[2] = cb[i].user; guest_call(c, cb[i].proc, 3, a); }
     for (i = 0; i < n; i++) { a[0] = d; a[1] = 8 /* kCGDisplaySetModeFlag */; a[2] = cb[i].user; guest_call(c, cb[i].proc, 3, a); }
+    if (g_blue) { void appkit_notch_refresh(void); appkit_notch_refresh(); }
 }
 /* display capture: native (only shield-level windows are seen: ours are raised there), or with
    PPCX_NO_CAPTURE=1 a success that changes nothing (the game's windows over the desktop) */

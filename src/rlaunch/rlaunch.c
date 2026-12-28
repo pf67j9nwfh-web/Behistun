@@ -327,7 +327,11 @@ static int stub_exec(const char *self) {
 int main(int argc, char **argv) {
     char self[4096], script[4096];
     int i;
-    (void)argc;
+    if (argc > 2 && !strcmp(argv[1], "--no-dock-icon")) {   /* (the behistun script) run a command as this launcher, without its Dock icon */
+        ProcessSerialNumber me = { 0, kCurrentProcess };
+        TransformProcessType(&me, 4 /* kProcessTransformToUIElementApplication */);
+        execv(argv[2], argv + 2); perror(argv[2]); return 1;
+    }
     {   char lp[1024]; const char *h = getenv("HOME");
         snprintf(lp, sizeof lp, "%s/Library/Logs/Behistun/rlaunch.log", h ? h : "/tmp");
         g_log = fopen(lp, "a"); }

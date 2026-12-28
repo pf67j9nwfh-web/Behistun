@@ -2,6 +2,17 @@
  "comment": "Behistun Launcher > App Settings: the switches it offers. type flag = NAME=1 when on (off: the value written when an app turns off what All Apps turns on; default: the variable is unset); value = NAME=text (placeholder: the default, choices: suggestions). Anything else (OAH_*, PPCX_*, VC_*) goes under Other Variables. See docs/ENVIRONMENT.md.",
  "categories": [
   {
+   "title": "Classic",
+   "items": [
+    {
+     "name": "OAH_USE_CLASSIC",
+     "type": "flag",
+     "title": "Always open in Classic",
+     "desc": "For Carbon applications that run in both Mac OS X and Mac OS 9: open them with Behistun Subsystem for Classic. By default they open with the subsystem for Mac OS X. Other applications are not affected."
+    }
+   ]
+  },
+  {
    "title": "Display",
    "items": [
     {

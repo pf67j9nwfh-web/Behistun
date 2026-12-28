@@ -25,6 +25,10 @@ What Behistun Launcher's App Settings window offers (`src/launcher/settings.json
 |---|---|
 | `OAH_GD_DEPTH=16\|32` | the color depth the app is told the main screen has (16 for apps that refuse to start without a thousands-of-colors screen; set for Kid Pix Deluxe 4) |
 | `PPCX_NO_DMMODES=1` | the Display Manager finds no display modes, as the plain 10.6 code does here (by default the app gets this display's modes; Zoo Tycoon 2 needs them) |
+| `PPCX_NOTCH=n` | Classic: treat the main display as one with a camera housing n points high (for tests); 0: Classic uses the whole display, with its menu bar behind the camera |
+| `CLASSIC_NO_NET=1` | Classic: disable all Mac OS 9 network access (also toggled via **File › Disable Network Access** in Behistun Subsystem for Classic) |
+| `PPCX_NO_NAMESCRIPT=1` | file names carry no script (language) hint, as macOS reports them today; Carbon's older calls then name Japanese files "???#1F1" |
+| `PPCX_NO_MOVESYNC=1` | when macOS moves windows itself (the screen's size or arrangement changed), the app isn't told, and its clicks can land beside its buttons |
 | `PPCX_NO_MODESWITCH=1` | a game's request to change the screen resolution is not carried out |
 | `PPCX_GL_MAXTEXUNITS=n` | texture units OpenGL reports (8 by default; Zoo Tycoon 2 crashed with 16; 0: what the Mac has) |
 | `PPCX_NO_CDIMAGE=1` | mounted disc images are not offered as a CD/DVD drive (games that check for their disc then do not find it) |
@@ -51,7 +55,8 @@ What Behistun Launcher's App Settings window offers (`src/launcher/settings.json
 |---|---|
 | `OAH_NO_SETTINGS=1` | ignore the App Settings files |
 | `OAH_GTB` | guest-toolbox mode (the default; set by the script unless `OAH_NO_GTB=1`) |
-| `OAH_ALLOW_CLASSIC=1` | start a Mac OS 9 CFM app anyway (it needs the Classic environment, which never existed on Intel: by default `behistun` says so and stops) |
+| `OAH_USE_CLASSIC=1` | open a Carbon application that also runs in Mac OS 9 with [Behistun Subsystem for Classic](CLASSIC.md) (App Settings: Always open in Classic) |
+| `OAH_ALLOW_CLASSIC=1` | start a Mac OS 9 CFM app directly, without [Behistun Subsystem for Classic](CLASSIC.md) (by default `behistun` hands it over to that) |
 | `OAH_ALLOW_NOPPC=1` | try to run a program that has no PowerPC code |
 | `OAH_NO_SCRIPTRUN=1` | a shell script given directly is not run with Behistun's native bash and libppcexec |
 | `OAH_KEEP_BUNDLE_LINK=1` | run a bundle reached through a symlink from the link, not its real path |
@@ -83,6 +88,7 @@ What Behistun Launcher's App Settings window offers (`src/launcher/settings.json
 |---|---|
 | `PPCX_JIT=0` | the interpreter only (for comparing with the JIT) |
 | `PPCX_JITSTATS=1` | JIT counts at exit (or SIGTERM) |
+| `PPCX_JITMB=n` | megabytes of memory for translated code (Classic uses 128 at most); when it is full, the part filled longest ago is emptied and used again. A small number such as 4 tests that |
 | `PPCX_FP=g4` | architected G4 FPSCR, NaN and VSCR behaviour instead of Snow Leopard Rosetta's (the reference of `tests/ppc`) |
 | `PPCX_NO_ALTIVEC=1` | present a G3 (for tests) |
 | `PPCX_GL=metal\|host` | OpenGL through gl4es and ANGLE on Metal, or this Mac's OpenGL (by default Metal where this Mac's OpenGL is unaccelerated, as in a virtual machine) |

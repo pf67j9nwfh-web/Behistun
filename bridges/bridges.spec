@@ -356,6 +356,8 @@ CoreGraphicsG CGDisplayCurrentMode T:
 CoreGraphicsG CGDisplayIOServicePort T:
 CoreGraphicsG CGGetActiveDisplayList T:
 CoreGraphicsG CGPostMouseEvent T:
+CoreGraphicsG CGPostKeyboardEvent T:
+CoreGraphicsG CGPostScrollWheelEvent T:
 CoreGraphicsG CGWindowContextCreate T:
 CoreGraphicsG CGContextFlush T:
 CoreGraphicsG CGContextSynchronize T:
@@ -383,6 +385,7 @@ CoreGraphicsG CGSConnectionGetPID T:
 CoreGraphicsG CGSGetConnectionProperty T:
 CoreGraphicsG CGSSetConnectionProperty T:
 CoreGraphicsG CGSCopyConnectionProperty T:
+CoreGraphicsG CGSGetDisplayList T:
 CoreGraphicsG CGSGetDockRectWithReason T:
 CoreGraphicsG CGSIsZoomed T:
 CoreGraphicsG CGSSetSharedWindowState T:
@@ -396,9 +399,11 @@ CoreGraphicsG CGSCacheCommit T:
 CoreGraphicsG CGSClearWindowOrderingGroup T:
 CoreGraphicsG CGSClearWindowTags T:
 CoreGraphicsG CGSCoalesceEventsInMask T:
+CoreGraphicsG CGSCancelDisplayConfiguration T:
 CoreGraphicsG CGSCompleteDisplayConfiguration T:
 CoreGraphicsG CGSCompleteDisplayConfigurationWithOption T:
 CoreGraphicsG CGSConfigureDisplayEnabled T:
+CoreGraphicsG CGSConfigureDisplayMode T:
 CoreGraphicsG CGSConfigureDisplayOrigin T:
 CoreGraphicsG CGSCopyCurrentSessionDictionary T:
 CoreGraphicsG CGSCopyWindowColorSpace T:
@@ -472,6 +477,7 @@ CoreGraphicsG CGSHideBackstopMenuBar T:
 CoreGraphicsG CGSHideCursor T:
 CoreGraphicsG CGSInitCursor T:
 CoreGraphicsG CGSInputButtonState T:
+CoreGraphicsG CGSInputKeyState T:
 CoreGraphicsG CGSInputModifierKeyState T:
 CoreGraphicsG CGSInvalidateWindowShadow T:
 CoreGraphicsG CGSIsCursorRegistered T:
@@ -623,6 +629,7 @@ CoreGraphicsG CGGetDisplaysWithPoint T:
 CoreGraphicsG CGSGetDisplaysWithRect T:
 CoreGraphicsG CGSGetDisplaysWithPoint T:
 CoreGraphicsG CGSGetDisplayPixelEncodingOfLength T:
+CoreGraphicsG CGSGetDisplayPixelEncoding T:
 CoreGraphicsG CGDisplayRegisterReconfigurationCallback T:
 CoreGraphicsG CGDisplayRemoveReconfigurationCallback T:
 CoreGraphicsG CGSAddDragRegion T:
@@ -667,6 +674,7 @@ libSystem task_for_pid T:
 # HIToolboxG PullEventsFromWindowServer T: (removed: GTB mode has a WindowServer event stream now)
 CoreGraphicsG CGEventCreateNextEvent T:   # GTB events: built from native events (oah_cgs.h)
 CoreGraphicsG CGSGetNextEventRecordInternal T:
+CoreGraphicsG CGSGetNextEventRecord T:
 CoreGraphicsG CGWindowServerCFMachPort T:   # needed for HIToolbox to install its event source
 CoreGraphicsG __CPSRegisterWithServer T:   # returns native PSN (HIServices aborts otherwise)
 # Process visibility (HIToolbox IsAppHidden): without an LS check-in the guest answer was "hidden",
