@@ -306,6 +306,16 @@ static kern_return_t to_guest(const u8 *h, u32 gm, u32 grcv) {
                 st32(gm + gp, ga); st32(gm + gp + 4, d->count);
                 st32(gm + gp + 8, 1u << 24 | (u32)d->copy << 16 | (u32)d->disposition << 8 | d->type);
                 hp += sizeof *d;
+            } else if (hh->msgh_id == 3402 + 100) {    /* our task_threads reply (send_threads): the array of ports it stands for */
+                const mach_msg_ool_descriptor_t *d = (const void *)t;
+                u32 ga = 0; u32 j, cnt = d->size / 4;
+                if (cnt) {
+                    ga = mem_alloc(0, 4 * cnt, MEM_ANYWHERE);
+                    for (j = 0; ga && j < cnt; j++) st32(ga + 4 * j, ((const mach_port_t *)d->address)[j]);
+                    vm_deallocate(g_task, (vm_address_t)d->address, d->size);
+                }
+                st32(gm + gp, ga); st32(gm + gp + 4, cnt); st32(gm + gp + 8, 1u << 24 | (u32)d->copy << 16 | MACH_MSG_TYPE_MOVE_SEND << 8 | MACH_MSG_OOL_PORTS_DESCRIPTOR);
+                hp += sizeof *d;
             } else {                                   /* OOL memory: into new guest pages */
                 const mach_msg_ool_descriptor_t *d = (const void *)t;
                 u32 ga = 0;
@@ -428,6 +438,11 @@ static void reply_task_threads(u32 rp) {
     m.b.msgh_descriptor_count = 1;
     m.d.address = live; m.d.count = n; m.d.deallocate = 0; m.d.copy = MACH_MSG_VIRTUAL_COPY;
     m.d.disposition = moved ? MACH_MSG_TYPE_MOVE_SEND : MACH_MSG_TYPE_COPY_SEND; m.d.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
+    if (moved) {   /* the names as plain data (to_guest makes the array): with AMFI turned off macOS takes ppcx for one of its own
+                      programs, which may not send an array of ports, not even to themselves (EXC_GUARD DESCRIPTOR_VIOLATION) */
+        mach_msg_ool_descriptor_t *o = (mach_msg_ool_descriptor_t *)&m.d;
+        memset(o, 0, sizeof *o); o->address = live; o->size = 4 * n; o->copy = MACH_MSG_VIRTUAL_COPY; o->type = MACH_MSG_OOL_DESCRIPTOR;
+    }
     m.cnt = __builtin_bswap32(n);
     {   kern_return_t kr = mach_msg(&m.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
         if (kr == MACH_SEND_INVALID_RIGHT && !moved) {                /* (a thread went meanwhile: each port checked, then again) */
@@ -681,7 +696,9 @@ static int task_msg(cpu_t *c, u32 msg, u32 id) {
     case 3206:   /* (our host, task and clock names come from the traps without a reference each time: a guest's
                     deallocate of mach_host_self() dropped the one reference, and the next IOMasterPort found no
                     host port - IONotificationPortCreate gave NULL and Transmission crashed in DesktopServices) */
-        b[0] = ARG(0) == g_host || ARG(0) == g_task || ARG(0) == g_clock || (g_calclock && ARG(0) == g_calclock) ? 0 : (u32)mach_port_deallocate(g_task, ARG(0)); reply(rp, id, 1, b); return 0;
+        /* (nor a thread's own name, which its trap gives without one either, and macOS pins: under its enhanced security
+           a deallocate of it ends the process. tests/ppc/pwrq) */
+        b[0] = ARG(0) == g_host || ARG(0) == g_task || ARG(0) == g_clock || (g_calclock && ARG(0) == g_calclock) || is_thread_port(ARG(0)) ? 0 : (u32)mach_port_deallocate(g_task, ARG(0)); reply(rp, id, 1, b); return 0;
     case 3207: { mach_port_urefs_t r = 0; kr = mach_port_get_refs(g_task, ARG(0), ARG(1), &r); b[0] = (u32)kr; b[1] = r; reply(rp, id, 2, b); return 0; }
     case 3208: b[0] = (u32)mach_port_mod_refs(g_task, ARG(0), ARG(1), (mach_port_delta_t)ARG(2)); reply(rp, id, 1, b); return 0;
     case 3210: b[0] = (u32)mach_port_set_mscount(g_task, ARG(0), ARG(1)); reply(rp, id, 1, b); return 0;
@@ -1456,6 +1473,20 @@ static int own_receive(mach_port_t p) {
     if (getenv("PPCX_KREPLY_SELF")) return 0;
     return mach_port_type(mach_task_self(), p, &t) == KERN_SUCCESS && (t & MACH_PORT_TYPE_RECEIVE);
 }
+/* this thread's own reply port for RPCs (mach_reply_port no longer gives one on macOS 27.2: a constructed one) */
+static mach_port_t kreply_port(void) {
+    if (!t_kreply) {
+        mach_port_options_t po; memset(&po, 0, sizeof po); po.flags = MPO_REPLY_PORT;
+        if (mach_port_construct(mach_task_self(), &po, 0, &t_kreply)) t_kreply = mach_reply_port();
+    }
+    return t_kreply;
+}
+/* after an RPC on it: the guest sees its own port */
+static void kreply_done(mach_msg_header_t *mh, kern_return_t kr, mach_port_t guest) {
+    if (kr >= MACH_RCV_IN_PROGRESS && kr <= MACH_RCV_INVALID_REPLY) {   /* sent, no reply taken: a late one must not reach the next call */
+        mach_port_mod_refs(mach_task_self(), t_kreply, MACH_PORT_RIGHT_RECEIVE, -1); t_kreply = 0;
+    } else if (kr || mh->msgh_local_port == t_kreply) mh->msgh_local_port = guest;
+}
 static int do_mach_msg(cpu_t *c, int overwrite) {
     u32 msg = c->gpr[3], option = c->gpr[4], send_size = c->gpr[5], rcv_size = c->gpr[6], rcv_name = c->gpr[7], timeout = c->gpr[8];
     u32 notify = c->gpr[9], rmsg = overwrite && c->gpr[10] ? c->gpr[10] : msg;
@@ -1568,11 +1599,19 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
            as kobject calls (a plain mach_msg there: EXC_GUARD INVALID_OPTIONS) */
         mach_msg_header_t *mh = (mach_msg_header_t *)h;
         u32 dc = (mh->msgh_bits & MACH_MSGH_BITS_COMPLEX) ? ((mach_msg_body_t *)(mh + 1))->msgh_descriptor_count : 0;
-        u32 rs = (option & MACH_RCV_MSG) ? hroom : 0;
+        u32 rs = (option & MACH_RCV_MSG) ? hroom : 0, ld = MACH_MSGH_BITS_LOCAL(mh->msgh_bits), rport = rcv_name;
+        /* the reply to a reply port, as below: where macOS enforces it, a plain one there ends the process (EXC_GUARD
+           KOBJECT_REPLY_PORT_SEMANTICS on port 1: Classic's coreservicesd at its first IOKit call, on a 27.3 beta) */
+        int rpc = (option & MACH_RCV_MSG) && rcv_name && mh->msgh_local_port == rcv_name && (ld == MACH_MSG_TYPE_MAKE_SEND_ONCE || ld == MACH_MSG_TYPE_MAKE_SEND);
+        if (rpc) {
+            mh->msgh_local_port = rport = kreply_port();
+            mh->msgh_bits = (mh->msgh_bits & ~(u32)MACH_MSGH_BITS_LOCAL_MASK) | (MACH_MSG_TYPE_MAKE_SEND_ONCE << 8);
+        }
         TR(1, "[mach] kobject call id %d to %#x\n", mh->msgh_id, mh->msgh_remote_port);
         kr = mach_msg2_internal(h, (u64)(option & ~(u32)MACH_RCV_LARGE) | 0x200000000ull /* MACH64_SEND_KOBJECT_CALL */,
                                 mh->msgh_bits | ((u64)hsize << 32), mh->msgh_remote_port | ((u64)mh->msgh_local_port << 32),
-                                mh->msgh_voucher_port | ((u64)(u32)mh->msgh_id << 32), dc | ((u64)rcv_name << 32), rs, timeout);
+                                mh->msgh_voucher_port | ((u64)(u32)mh->msgh_id << 32), dc | ((u64)rport << 32), rs, timeout);
+        if (rpc) kreply_done(mh, kr, rcv_name);
         TR(1, "[mach] kobject call -> %#x\n", kr);
     } else if ((option & (MACH_SEND_MSG | MACH_RCV_MSG)) == (MACH_SEND_MSG | MACH_RCV_MSG) && !getenv("PPCX_NO_KREPLY") &&
                (MACH_MSGH_BITS_LOCAL(((mach_msg_header_t *)h)->msgh_bits) == MACH_MSG_TYPE_MAKE_SEND_ONCE ||
@@ -1582,20 +1621,13 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
         /* an RPC: the reply comes to a kernel reply port of this thread's for the one call (services such as the
            window server's require one: EXC_GUARD REQUIRE_REPLY_PORT_SEMANTICS), and the guest sees it on its own
            port. (mach_reply_port gives the guest a plain port: 10.6 code uses it in ways a reply port refuses.) */
-        if (!t_kreply) {                              /* (mach_reply_port no longer gives one on macOS 27.2: a constructed reply port) */
-            mach_port_options_t po; memset(&po, 0, sizeof po); po.flags = MPO_REPLY_PORT;
-            if (mach_port_construct(mach_task_self(), &po, 0, &t_kreply)) t_kreply = mach_reply_port();
-        }
-        ((mach_msg_header_t *)h)->msgh_local_port = t_kreply;
+        ((mach_msg_header_t *)h)->msgh_local_port = kreply_port();
         /* (an RPC whose reply right is a send right, as Security's MIG to securityd makes it: a reply port takes
            only a send-once right, and securityd's port insists on one - the process was killed, EXC_GUARD) */
         ((mach_msg_header_t *)h)->msgh_bits = (((mach_msg_header_t *)h)->msgh_bits & ~(u32)MACH_MSGH_BITS_LOCAL_MASK) | (MACH_MSG_TYPE_MAKE_SEND_ONCE << 8);
         if (getenv("PPCX_KREPLYLOG")) { fprintf(stderr, "[kreply] id %d to %#x opt %#x timeout %u\n", ((mach_msg_header_t *)h)->msgh_id, ((mach_msg_header_t *)h)->msgh_remote_port, option, timeout); fflush(stderr); }
         kr = mach_msg((mach_msg_header_t *)h, option & ~(u32)MACH_RCV_LARGE, hsize, hroom, t_kreply, timeout, notify);
-        if (kr == MACH_MSG_SUCCESS) { if (((mach_msg_header_t *)h)->msgh_local_port == t_kreply) ((mach_msg_header_t *)h)->msgh_local_port = rcv_name; }
-        else if (kr >= MACH_RCV_IN_PROGRESS && kr <= MACH_RCV_INVALID_REPLY) {   /* sent, no reply taken: a late one must not reach the next call */
-            mach_port_mod_refs(mach_task_self(), t_kreply, MACH_PORT_RIGHT_RECEIVE, -1); t_kreply = 0;
-        } else ((mach_msg_header_t *)h)->msgh_local_port = rcv_name;
+        kreply_done((mach_msg_header_t *)h, kr, rcv_name);
     } else if (({ extern int g_in_layout_sync; g_in_layout_sync; }) && (option & MACH_SEND_MSG) && !(option & MACH_RCV_MSG) &&
                MACH_MSGH_BITS_LOCAL(((mach_msg_header_t *)h)->msgh_bits) == MACH_MSG_TYPE_MAKE_SEND_ONCE &&
                MACH_PORT_VALID(((mach_msg_header_t *)h)->msgh_remote_port) && !own_receive(((mach_msg_header_t *)h)->msgh_remote_port)) {

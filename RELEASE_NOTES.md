@@ -1,5 +1,13 @@
 # Behistun Release Notes
 
+## Behistun 1.1.2
+
+A small update to 1.1.1.
+
+* **Helpers that restarted over and over**: on Macs with AMFI turned off (`amfi_get_out_of_my_way=1` in the boot arguments), macOS ended Behistun's PowerPC programs when they asked the system about hardware or for their list of threads (`EXC_GUARD`, `KOBJECT_REPLY_PORT_SEMANTICS` in the crash report). Behistun Subsystem for Classic's `coreservicesd` ended that way every ten seconds. Such requests are now made the way macOS wants them.
+
+---
+
 ## Behistun 1.1.1
 
 A small update to 1.1.0.

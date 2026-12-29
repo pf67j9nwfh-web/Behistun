@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include "ppcx.h"
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -106,6 +107,13 @@ int main(int argc, char **argv) {
        uses the socket (CUPS_SERVER, which libcups 1.4 takes as a socket path). PPCX_NO_CUPSSOCK=1: as before.
        tests/ppc/prtq. */
     if (!getenv("CUPS_SERVER") && !getenv("PPCX_NO_CUPSSOCK") && !access("/private/var/run/cupsd", F_OK)) setenv("CUPS_SERVER", "/private/var/run/cupsd", 0);
+    /* A wrong mach_port_deallocate or vm_deallocate is an error to the guest, as it was on 10.4 to 10.6. Under macOS's
+       enhanced security it ends the process instead (EXC_GUARD): off for this process, the port guards alone if the
+       kernel keeps the memory ones. tests/replyport.sh */
+    {   task_exc_guard_behavior_t g = 0;
+        if (!task_get_exc_guard_behavior(mach_task_self(), &g) && g && task_set_exc_guard_behavior(mach_task_self(), TASK_EXC_GUARD_NONE))
+            task_set_exc_guard_behavior(mach_task_self(), g & ~TASK_EXC_GUARD_MP_ALL);
+    }
     char path[2048], dpath[2048], exe[2048];
     image_t img, dy;
     cpu_t *c;
