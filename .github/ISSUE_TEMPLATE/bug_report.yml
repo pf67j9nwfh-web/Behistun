@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a problem with Behistun
+labels: ["bug"]
+body:
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Include the build number if possible. Running `sw_vers` in Terminal shows both.
+    validations:
+      required: true
+  - type: input
+    id: behistun-version
+    attributes:
+      label: Behistun version
+      description: In Behistun Launcher, choose Behistun Launcher > About Behistun Launcher.
+    validations:
+      required: true
+  - type: input
+    id: software
+    attributes:
+      label: Software exhibiting issue (if applicable)
+  - type: input
+    id: software-version
+    attributes:
+      label: Software version (if applicable)
+  - type: textarea
+    id: details
+    attributes:
+      label: Problem details
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        ### Logs
+        Please include logs if possible: drag them into the "Problem details" box above. If GitHub refuses a file, compress it to a .zip first.
+
+        To open one of these folders, choose **Go > Go to Folder…** in the Finder and paste its path.
+
+        - **Mac OS X software:** `~/Library/Logs/Behistun`, in a file named after the software. You can also select the software in Behistun Launcher and click **Show Log**.
+        - **Classic (Mac OS 9):** `~/Library/Logs`, in the files whose names start with `Classic`.
+        - **Crashes:** `~/Library/Logs/DiagnosticReports`, in the files ending in `.ips` whose names start with `ppcx` or the name of the software.
+        - **Behistun's installer package:** `/Library/Logs/BehistunInstall.log`
+        - **Behistun Setup:** `/tmp`, in the file whose name starts with `BehistunSetup` and ends in `.log`. Copy it before you restart your Mac.
+
+        ### Software availability
+        If the software you are testing is not readily available, an archive of it may have to be made and shared to diagnose the issue.
