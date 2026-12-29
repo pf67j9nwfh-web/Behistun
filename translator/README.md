@@ -83,6 +83,7 @@ The script also uses `tests/ppc/<test>.allow.ppcx` (expected ppcx differences, e
 | `dns.c` | The DNS resolver configuration in the 10.6 layout. |
 | `unote.c` | CFUserNotification alerts for the guest. |
 | `fontwatch.c` | A hung or stale font server agent restarted as an app starts. |
+| `fontcache.c` | A font database that Behistun 1.1.0 and earlier left in macOS's font folder removed. |
 | `gl.c` | OpenGL, CGL and AGL for the guest: every GL call answered with this Mac's OpenGL or gl4es on Metal; contexts, surfaces, pbuffers. |
 | `gl_disp.h` | gl.c's own GL calls, routed to the active backend. |
 | `gl_tab.h` | Generated: the guest libGL's functions and their signatures. |

@@ -15,7 +15,7 @@ R="$(cd "$(dirname "$0")/.." && pwd)"
 # Refuse to package a bin/ file whose sources changed after it was built (see tools/binstamp.sh).
 "$R/tools/binstamp.sh" --check || [ -n "$BEHISTUN_ALLOW_STALE" ] || {
   echo "mkpkg: rebuild the files above and run tools/binstamp.sh --update NAME (or set BEHISTUN_ALLOW_STALE=1)"; exit 1; }
-V="${1:-1.1.0}"
+V="${1:-1.1.1}"
 V="${V#v}"
 NAME="Behistun"; PKGID=io.github.behistun.goldengate; HOSTARCH=arm64; OSMIN=11.0; OSBEFORE=99
 PLATFORM="Apple Silicon Macs Running macOS 27 Golden Gate (Possibly compatible with macOS 11 through 26 but untested)"
@@ -31,6 +31,7 @@ if git -C "$R" rev-parse --git-dir >/dev/null 2>&1; then
   git -C "$R" ls-files -o -i --exclude-standard --directory -- import bin scripts bridges agents tools |
     while IFS= read -r p; do rm -rf "$S/${p%/}"; done
 fi
+rm -rf "$S/scripts/apps"   # (in the 1.1.0 repository, where git does not ignore them)
 cp "$R/install.sh" "$R/uninstall.sh" "$R/LICENSE" "$R/RELEASE_NOTES.md" "$S/"
 # The Snow Leopard side (export_from_sl.sh) stays in
 # the Setup kit, and a copy the user can find goes to /Library/Behistun/Export Kits as the "Snow Leopard

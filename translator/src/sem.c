@@ -62,8 +62,10 @@ int sys_semwait_signal(cpu_t *c) {
    threads probe. At each of those entries the lock is initialised first, once, under our own lock, to the image
    pthread_rwlock_init writes (address-independent: the same with either variant). PPCX_NO_RWLOCKINIT: off. */
 #include <pthread.h>
-static const u32 rw_image[32] = { 0x52574c4b, 0x4d555458, 0, 0x08800000, 0,0,0,0, 0,0,0,0, 0, 0x434f4e44, 0, 2,
-                                   0,0,0,0, 0x434f4e44, 0, 2, 0, 0,0,0,0, 0,0,0, 2 };
+/* 10.4 and 10.6 lay the lock out differently (the other's layout hangs or crashes a contended lock). Word, value, ... with
+   the rest zero; the signature is written last. */
+static const u32 rw_106[] = { 1, 0x4d555458, 3, 0x08800000, 13, 0x434f4e44, 15, 2, 20, 0x434f4e44, 22, 2, 31, 2, 0 };
+static const u32 rw_104[] = { 1, 0x4d555458, 13, 0x434f4e44, 20, 0x434f4e44, 0 };
 void sem_fix_rwlock(cpu_t *c) {
     static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER; static int off = -1;
     u32 p = c->gpr[3]; int i;
@@ -71,9 +73,11 @@ void sem_fix_rwlock(cpu_t *c) {
     if (off || !p || (p & 3) || !mem_mapped(p, 128) || ld32(p) != 0x2da8b3b4) return;
     pthread_mutex_lock(&m);
     if (ld32(p) == 0x2da8b3b4) {
-        for (i = 1; i < 32; i++) st32(p + 4 * i, rw_image[i]);
+        const u32 *w = guest_tiger() ? rw_104 : rw_106;
+        for (i = 1; i < 32; i++) st32(p + 4 * i, 0);
+        for (; *w; w += 2) st32(p + 4 * w[0], w[1]);
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        st32(p, rw_image[0]);
+        st32(p, 0x52574c4b);
         TR(1, "[rwlock] %#x initialised\n", p);
     }
     pthread_mutex_unlock(&m);

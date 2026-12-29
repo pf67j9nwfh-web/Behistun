@@ -1,5 +1,15 @@
 # Behistun Release Notes
 
+## Behistun 1.1.1
+
+A small update to 1.1.0.
+
+* **Fonts**: the Mac OS X subsystem's font server has a cache folder of its own. It used to replace macOS's font database, when Behistun was installed and again after logins. A database it left there is removed, and macOS makes a new one, at the latest after the next login. Fonts turned off in Font Book stay off.
+* **Secure web sites**: Mac OS X programs that check a site's certificate through OpenSSL, `curl` among them, can connect again. They refused every site.
+* **Behistun Subsystem for Classic**: a hang or crash when several threads waited for the same read/write lock.
+
+---
+
 ## Behistun 1.1.0
 
 Major feature release adding **Behistun Subsystem for Classic**, bringing Mac OS 9 (68K and PowerPC) applications natively alongside modern macOS apps using Apple's Classic Environment from Mac OS X 10.4 Tiger — with no Snow Leopard installation required.

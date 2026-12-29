@@ -814,7 +814,7 @@ int svc_cs_on(void); void svc_cs_GETBYAVID(cpu_t *), svc_cs_GETSYS(cpu_t *);
 int svc_dev_on(void); void svc_bt_AVAIL(cpu_t *), svc_bt_NHID(cpu_t *), svc_ff_NOIF(cpu_t *), svc_ff_OK(cpu_t *);
 int svc_ab_on(void); void svc_ab_SHARED(cpu_t *), svc_ab_PEOPLE(cpu_t *), svc_ab_GROUPS(cpu_t *), svc_ab_GMEMBERS(cpu_t *), svc_ab_GSUBGROUPS(cpu_t *), svc_ab_RECVAL(cpu_t *), svc_ab_RECUID(cpu_t *), svc_ab_RECTYPE(cpu_t *), svc_ab_MVCOUNT(cpu_t *), svc_ab_MVVAL(cpu_t *), svc_ab_MVLABEL(cpu_t *);
 int svc_sg_on(void); void svc_sg_INIT(cpu_t *), svc_sg_NEWCHAN(cpu_t *), svc_sg_DATAPROC(cpu_t *), svc_sg_START(cpu_t *), svc_sg_STOP(cpu_t *), svc_sg_IDLE(cpu_t *), svc_sg_OK(cpu_t *), svc_sg_DEVLIST(cpu_t *), svc_sg_DISPDEVLIST(cpu_t *);
-int svc_ossl_on(void); void svc_ossl_NEW(cpu_t *), svc_ossl_FREE(cpu_t *), svc_ossl_SETFD(cpu_t *), svc_ossl_GETFD(cpu_t *), svc_ossl_SETVERIFY(cpu_t *), svc_ossl_CTRL(cpu_t *), svc_ossl_CONNECT(cpu_t *), svc_ossl_READ(cpu_t *), svc_ossl_WRITE(cpu_t *), svc_ossl_SHUTDOWN(cpu_t *), svc_ossl_GETERR(cpu_t *), svc_ossl_PENDING(cpu_t *), svc_ossl_CTXVERIFY(cpu_t *), svc_ossl_SETBIO(cpu_t *), svc_ossl_NOOP(cpu_t *);
+int svc_ossl_on(void); void svc_ossl_NEW(cpu_t *), svc_ossl_PEERCERT(cpu_t *), svc_ossl_VERIFYRES(cpu_t *), svc_ossl_FREE(cpu_t *), svc_ossl_SETFD(cpu_t *), svc_ossl_GETFD(cpu_t *), svc_ossl_SETVERIFY(cpu_t *), svc_ossl_CTRL(cpu_t *), svc_ossl_CONNECT(cpu_t *), svc_ossl_READ(cpu_t *), svc_ossl_WRITE(cpu_t *), svc_ossl_SHUTDOWN(cpu_t *), svc_ossl_GETERR(cpu_t *), svc_ossl_PENDING(cpu_t *), svc_ossl_CTXVERIFY(cpu_t *), svc_ossl_SETBIO(cpu_t *), svc_ossl_NOOP(cpu_t *);
 int svc_vkext_on(void); void svc_vkext_SERVICE(cpu_t *), svc_vkext_OPEN(cpu_t *), svc_vkext_CLOSE(cpu_t *), svc_vkext_CALLSTRUCT(cpu_t *);
 int svc_dbl_on(void), svc_sc_on(void), svc_kc_on(void); void svc_fix_dbltime(cpu_t *), svc_fix_nxclicktime(cpu_t *);
 void svc_sc_ACCEPT(cpu_t *), svc_sc_ADDTEMP(cpu_t *), svc_sc_ADDVALUE(cpu_t *), svc_sc_COMPUTER(cpu_t *), svc_sc_CONSOLE(cpu_t *), svc_sc_CREATE(cpu_t *), svc_sc_CREATEOPT(cpu_t *), svc_sc_DHCP(cpu_t *), svc_sc_KEYLIST(cpu_t *), svc_sc_LOCALHOST(cpu_t *), svc_sc_LOCATION(cpu_t *), svc_sc_MULTIPLE(cpu_t *), svc_sc_NOTIFIED(cpu_t *), svc_sc_NOTIFYKEYS(cpu_t *), svc_sc_NOTIFYVALUE(cpu_t *), svc_sc_PROXIES(cpu_t *), svc_sc_REFUSE(cpu_t *), svc_sc_REMOVE(cpu_t *), svc_sc_SETMULTI(cpu_t *), svc_sc_SETVALUE(cpu_t *), svc_sc_SOURCE(cpu_t *), svc_sc_TOUCH(cpu_t *), svc_sc_TYPEID(cpu_t *), svc_sc_VALUE(cpu_t *), svc_sc_NOTIFYFD(cpu_t *);
@@ -1762,7 +1762,8 @@ static const hook_def_t g_fixes[] = {
     { "libssl.0.9.8.dylib", "_SSL_do_handshake", svc_ossl_CONNECT, 0, svc_ossl_on },
     { "libssl.0.9.8.dylib", "_SSL_get_rbio", svc_ossl_NOOP, 0, svc_ossl_on },
     { "libssl.0.9.8.dylib", "_SSL_get_wbio", svc_ossl_NOOP, 0, svc_ossl_on },
-    { "libssl.0.9.8.dylib", "_SSL_get_peer_certificate", svc_ossl_NOOP, 0, svc_ossl_on },
+    { "libssl.0.9.8.dylib", "_SSL_get_peer_certificate", svc_ossl_PEERCERT, 0, svc_ossl_on },
+    { "libssl.0.9.8.dylib", "_SSL_get_verify_result", svc_ossl_VERIFYRES, 0, svc_ossl_on },
     { "libssl.0.9.8.dylib", "_SSL_get_current_cipher", svc_ossl_NOOP, 0, svc_ossl_on },
     { "libssl.0.9.8.dylib", "_SSL_read", svc_ossl_READ, 0, svc_ossl_on },
     { "libssl.0.9.8.dylib", "_SSL_write", svc_ossl_WRITE, 0, svc_ossl_on },

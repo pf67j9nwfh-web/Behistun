@@ -133,6 +133,11 @@ int main(int argc, char **argv) {
         snprintf(lp, sizeof lp, "%s/Library/Logs/Behistun/%s.log", getenv("HOME"), getenv("OAH_AGENT"));
         if ((f = freopen(lp, "a", stderr))) { setvbuf(stderr, 0, _IONBF, 0); dup2(fileno(stderr), 1); }
     }
+    if (getenv("OAH_AGENT") && !strcmp(getenv("OAH_AGENT"), "com.behistun.ppc.fontd")) {   /* what earlier versions did to macOS's font database (fontcache.c) */
+        int fontcache_repair(const char *); char d[PATH_MAX]; size_t n = confstr(_CS_DARWIN_USER_CACHE_DIR, d, sizeof d);
+        if (n > 1 && n < sizeof d - 32 && fontcache_repair(strcat(d, "com.apple.FontRegistry")) == 1)
+            fprintf(stderr, "[fonts] removed Snow Leopard's file from macOS's font database folder; macOS makes its own again\n");
+    }
     if (getenv("PPCX_FP") && !strcmp(getenv("PPCX_FP"), "g4")) g_fp_g4 = 1;
     if (getenv("PPCX_TRACE")) g_trace = atoi(getenv("PPCX_TRACE"));
     while (a < argc && argv[a][0] == '-') {

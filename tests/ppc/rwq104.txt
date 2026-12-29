@@ -1,0 +1,5 @@
+rwq.c for Mac OS X 10.4, to run with the Classic subsystem's libraries:
+  PPCX_ROOT=/Library/Behistun/Classic OAH_GTB=1 ppcx tests/ppc/rwq104 100
+Behistun 1.1.0 hung or crashed. Right: "rwlock rounds 100 sum 560000" and the same for mutex.
+Built on 10.6: gcc-4.0 '-DPTHREAD_RWLOCK_INITIALIZER={0x2DA8B3B4,{0}}' -arch ppc -isysroot /Developer/SDKs/MacOSX10.4u.sdk
+  -mmacosx-version-min=10.4 -o rwq104 rwq.c

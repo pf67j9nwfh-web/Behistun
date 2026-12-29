@@ -7,6 +7,7 @@
    The services behind these functions changed under the 10.6 userland (notifyd's MIG protocol,
    DirectoryService, dirhelper ...), so the guest's own code cannot do them on this macOS. */
 #include "ppcx.h"
+#include <sys/stat.h>
 #include <sys/xattr.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -136,8 +137,20 @@ static void br_notify_unsupported(cpu_t *c) { R(3) = NOTIFY_STATUS_FAILED; }
 
 /* ---- confstr: 10.6 asks launchd's dirhelper (gone) for the per-user folders ---- */
 static void br_confstr(cpu_t *c) {
-    char b[1024];
-    size_t n = confstr((int)R(3), b, sizeof b);
+    char b[1024 + 32];
+    size_t n = confstr((int)R(3), b, 1024);
+    /* 10.6's font server keeps com.apple.FontRegistry/fontregistry.user there, as this Mac's does: it
+       put its own file in place of the one macOS had open, and macOS's -wal beside it made that one malformed (GitHub
+       issue 13; fontcache.c puts such a file right). Its libraries alone get a folder of their own: some thirty others ask
+       for this one (Launch Services, Security, WebKit...), and nothing changes for them. */
+    if (R(3) == _CS_DARWIN_USER_CACHE_DIR && n > 1 && n < 1000 && !guest_tiger()) {
+        char w[128]; sys_where((u32)c->lr, w, sizeof w);
+        if (!strncmp(w, "libATSServer.", 13) || !strncmp(w, "libFontRegistry", 15)) {
+            strcat(b, "org.behistun.snowleopard/");
+            mkdir(b, 0700);                        /* (failed: no font cache, sooner than macOS's) */
+            n = strlen(b) + 1;
+        }
+    }
     if (n && R(4) && R(5)) { size_t m = n < R(5) ? n : R(5); mem_copyout(R(4), b, m); st8(R(4) + (u32)m - 1, 0); }
     R(3) = (u32)n;
 }

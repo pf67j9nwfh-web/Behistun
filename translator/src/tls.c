@@ -472,3 +472,26 @@ void svc_ossl_NOOP(cpu_t *c) {
     if (!ossl_get(A(0))) return;
     hook_skip(0);
 }
+/* SSL_get_peer_certificate: the server's own certificate, an X509 of the guest's libcrypto (the caller frees it). With
+   none, curl refused every site it was to check ("couldn't get peer certificate"). */
+void svc_ossl_PEERCERT(cpu_t *c) {
+    ossl_t *o = ossl_get(A(0)); SecTrustRef tr = NULL; SecCertificateRef cert; CFDataRef d = NULL; u32 x = 0, f;
+    if (!o) return;
+    f = guest_sym("libcrypto.0.9.8.dylib", "_d2i_X509");
+    if (f && !SSLCopyPeerTrust(o->h, &tr) && tr && (cert = SecTrustGetCertificateAtIndex(tr, 0))) d = SecCertificateCopyData(cert);
+    if (d) {
+        u32 m = guest_scratch_mark(), len = (u32)CFDataGetLength(d), gb = guest_scratch(len + 1), pp = guest_scratch(4);
+        if (gb && pp) { u32 a[3] = { 0, pp, len }; memcpy(GPTR(gb), CFDataGetBytePtr(d), len); st32(pp, gb); x = guest_call(c, f, 3, a); }
+        guest_scratch_release(m); CFRelease(d);
+    }
+    if (tr) CFRelease(tr);
+    TL("libssl SSL_get_peer_certificate %08x -> %08x\n", A(0), x);
+    hook_skip(x);
+}
+/* SSL_get_verify_result: X509_V_OK, or 20 (unable to get local issuer certificate) for one this Mac does not trust */
+void svc_ossl_VERIFYRES(cpu_t *c) {
+    ossl_t *o = ossl_get(A(0)); SecTrustRef tr = NULL; int ok = 0;
+    if (!o) return;
+    if (!SSLCopyPeerTrust(o->h, &tr) && tr) { ok = SecTrustEvaluateWithError(tr, NULL); CFRelease(tr); }
+    hook_skip(ok ? 0 : 20);
+}
