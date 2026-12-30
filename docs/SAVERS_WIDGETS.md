@@ -13,7 +13,8 @@ screen, above the screen saver engine's own window. Its mouse events pass throug
 mouse still ends the screen saver as usual. The host is stopped when the screen saver stops, and
 it also exits if its parent goes away.
 
-Limits: "Screen Saver Options" sheets of PowerPC savers are not shown.
+**Options…** in System Settings opens the PowerPC saver's own options in a window of Behistun Saver Host, since a PowerPC sheet cannot
+be part of System Settings. A saver installed before 1.2.0 has to be installed again for this.
 `bin/savers/PPCTestSaver.saver` is a small PowerPC saver for trying it out.
 
 ```
@@ -33,7 +34,8 @@ host for PowerPC and Universal `.wdgt` Dashboard widgets:
   its own desktop Space.
 - **Widget support**: pure HTML/JS/CSS widgets run in transparent WebViews with the `window.widget` API
   (`preferenceForKey`, `setPreferenceForKey`, `system`, `openURL`, `openApplication`, transitions, and
-  `AppleClasses` shims); widgets with PowerPC `.widgetplugin` Cocoa bundles run under Behistun's Snow
-  Leopard WebKit via `widgethost.py`.
+  `AppleClasses` shims); widgets with PowerPC `.widgetplugin` Cocoa bundles run under the WebKit of
+  Snow Leopard, or of Leopard with only the 64-bit subsystem or **App Settings** set so, via `widgethost.py`
+  (`tests/panel/widgets.py` tries widgets there without the Panel).
 - Open it from **Behistun Launcher › File › Behistun Panel** (`Cmd-Opt-D`), or enable the optional toolbar
   button via **File › Show Behistun Panel Button**.

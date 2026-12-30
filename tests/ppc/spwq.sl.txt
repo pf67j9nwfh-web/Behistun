@@ -1,0 +1,4 @@
+channel 0, volume 0, refcon 0, callbacks 0 0 0 0
+speak 0
+words 5, wrong 1, sync 1, text done 2, done 1
+synthesizer 1, words 3, right 3, finished 1

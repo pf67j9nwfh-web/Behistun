@@ -18,11 +18,16 @@
 
 /* 1: removed, 0: nothing to do, -1: could not */
 int fontcache_repair(const char *dir) {
-    char p[PATH_MAX]; unsigned char h[100]; int fd, pids[64]; ssize_t n;
+    char p[PATH_MAX];
+    unsigned char h[100];
+    int fd, pids[64];
+    ssize_t n;
     if (snprintf(p, sizeof p, "%s/fontregistry.user", dir) >= (int)sizeof p) return -1;
     if ((fd = open(p, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0) return 0;
-    n = read(fd, h, sizeof h); close(fd);
+    n = read(fd, h, sizeof h);
+    close(fd);
     if (n != sizeof h || memcmp(h, "SQLite format 3", 16) || h[96] || h[97] || h[98] || h[99]) return 0;
-    if (proc_listpidspath(PROC_ALL_PIDS, 0, p, 0, pids, sizeof pids)) return 0;   /* (open somewhere, or -1: not known) */
+    /* (open somewhere, or -1: not known) */
+    if (proc_listpidspath(PROC_ALL_PIDS, 0, p, 0, pids, sizeof pids)) return 0;
     return unlink(p) ? -1 : 1;
 }

@@ -1,12 +1,13 @@
 #!/bin/bash
-# build.sh: the four PowerPC menu bar test apps into ./build (Snow Leopard, Xcode 3.2 PowerPC compilers)
+# build.sh: the five PowerPC menu bar test apps into ./build (Snow Leopard, Xcode 3.2 PowerPC compilers)
+# with Xcode 3 in the 64-bit subsystem: GCC="/Library/Behistun/behistun-dev gcc-4.0" ARCHS="-arch ppc64" OUT=/tmp/menubar
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
-OUT="$HERE/build"; mkdir -p "$OUT"
+OUT="${OUT:-$HERE/build}"; mkdir -p "$OUT"
 mk() {   # mk DEFINE "App Name" bundle-id uielement(0/1)
   local APP="$OUT/$2.app"
   rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-  gcc-4.0 -arch ppc -O1 -isysroot /Developer/SDKs/MacOSX10.5.sdk -mmacosx-version-min=10.4 -D$1 \
+  ${GCC:-gcc-4.0} ${ARCHS:--arch ppc} -O1 -isysroot /Developer/SDKs/MacOSX10.5.sdk -mmacosx-version-min=${MIN:-10.4} -D$1 \
     -framework Cocoa -framework Carbon -o "$APP/Contents/MacOS/$2" "$HERE/main.m"
   local UI=""; [ "$4" = 1 ] && UI="<key>LSUIElement</key><string>1</string>"
   cat > "$APP/Contents/Info.plist" <<EOF
@@ -33,4 +34,5 @@ mk MODE_DOCK "PPC Menu Dock" io.github.behistun.test.menudock 0
 mk MODE_BAR "PPC Menu Bar Only" io.github.behistun.test.menubar 1
 mk MODE_DYN "PPC Menu Dynamic" io.github.behistun.test.menudyn 1
 mk MODE_ICON "PPC Menu Icon" io.github.behistun.test.menuicon 1
+mk MODE_MORE "PPC Menu More" io.github.behistun.test.menumore 1
 echo built

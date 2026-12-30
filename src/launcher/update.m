@@ -4,18 +4,20 @@
 #import "update.h"
 #import <CommonCrypto/CommonDigest.h>
 
-static NSString *const kBHDefaultRepo     = @"pf67j9nwfh-web/Behistun";
-static NSString *const kBHPrefRepo        = @"UpdateRepo";
-static NSString *const kBHPrefAutoCheck   = @"CheckForUpdatesAutomatically";
-static NSString *const kBHPrefLastCheck   = @"LastUpdateCheck";
+static NSString *const kBHDefaultRepo = @"pf67j9nwfh-web/Behistun";
+static NSString *const kBHPrefRepo = @"UpdateRepo";
+static NSString *const kBHPrefAutoCheck = @"CheckForUpdatesAutomatically";
+static NSString *const kBHPrefLastCheck = @"LastUpdateCheck";
 static NSString *const kBHPrefSkipVersion = @"UpdateSkipVersion";
-static const int64_t   kBHMaxAssetBytes   = 250LL * 1024LL * 1024LL;
+static const int64_t kBHMaxAssetBytes = 250LL * 1024LL * 1024LL;
 
 // Compare dotted numeric version strings (stripping an optional leading 'v').
 static BOOL bhVersionIsNewer(NSString *candidateVersion, NSString *currentVersion) {
     if (!candidateVersion.length) return NO;
-    NSString *candidate = [candidateVersion stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    NSString *current = [currentVersion stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *candidate =
+        [candidateVersion stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *current =
+        [currentVersion stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if ([candidate hasPrefix:@"v"] || [candidate hasPrefix:@"V"]) candidate = [candidate substringFromIndex:1];
     if ([current hasPrefix:@"v"] || [current hasPrefix:@"V"]) current = [current substringFromIndex:1];
 
@@ -60,15 +62,184 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
     return hexDigest;
 }
 
+// ---- The release's description, shown in the update alert ----
+
+static const NSUInteger kBHMaxNotesLength = 20000;
+
+// One line of Markdown as text: bold, italic and code become fonts; of links and images only the words stay, HTML tags
+// go.
+static NSAttributedString *bhInlineMarkdown(NSString *line, NSFont *font) {
+    NSDictionary *plain = @{NSFontAttributeName : font, NSForegroundColorAttributeName : [NSColor labelColor]};
+    if (@available(macOS 12.0, *)) {
+        NSAttributedStringMarkdownParsingOptions *options = [NSAttributedStringMarkdownParsingOptions new];
+        options.interpretedSyntax = NSAttributedStringMarkdownInterpretedSyntaxInlineOnlyPreservingWhitespace;
+        options.failurePolicy = NSAttributedStringMarkdownParsingFailureReturnPartiallyParsedIfPossible;
+        NSAttributedString *parsed = [[NSAttributedString alloc] initWithMarkdownString:line
+                                                                                options:options
+                                                                                baseURL:nil
+                                                                                  error:nil];
+        if (parsed) {
+            NSMutableAttributedString *text = [NSMutableAttributedString new];
+            [parsed enumerateAttribute:NSInlinePresentationIntentAttributeName
+                               inRange:NSMakeRange(0, parsed.length)
+                               options:0
+                            usingBlock:^(id value, NSRange range, BOOL *stop) {
+                              (void)stop;
+                              NSUInteger intent = [value unsignedIntegerValue];
+                              if (intent & (NSInlinePresentationIntentInlineHTML | NSInlinePresentationIntentBlockHTML))
+                                  return;
+                              NSFont *runFont = font;
+                              if (intent & NSInlinePresentationIntentCode)
+                                  runFont = [NSFont monospacedSystemFontOfSize:font.pointSize - 1
+                                                                        weight:NSFontWeightRegular];
+                              if (intent & NSInlinePresentationIntentStronglyEmphasized)
+                                  runFont = [[NSFontManager sharedFontManager] convertFont:runFont
+                                                                               toHaveTrait:NSBoldFontMask];
+                              if (intent & NSInlinePresentationIntentEmphasized)
+                                  runFont = [[NSFontManager sharedFontManager] convertFont:runFont
+                                                                               toHaveTrait:NSItalicFontMask];
+                              // (not the parsed ones: no links, no image addresses)
+                              NSMutableDictionary *attributes = [plain mutableCopy];
+                              attributes[NSFontAttributeName] = runFont;
+                              [text appendAttributedString:[[NSAttributedString alloc]
+                                                               initWithString:[parsed.string substringWithRange:range]
+                                                                   attributes:attributes]];
+                            }];
+            return text;
+        }
+    }
+    return [[NSAttributedString alloc] initWithString:line attributes:plain];
+}
+
+// The description of a GitHub release (Markdown, from the internet) as text to read; nil when nothing is left to show.
+static NSAttributedString *bhReleaseNotes(NSString *body) {
+    if (body.length > kBHMaxNotesLength) {
+        NSUInteger end = [body rangeOfComposedCharacterSequenceAtIndex:kBHMaxNotesLength].location;
+        body = [[body substringToIndex:end] stringByAppendingString:@"…"];
+    }
+    body = [body stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    body = [body stringByReplacingOccurrencesOfString:@"(?s)<!--.*?-->"
+                                           withString:@""
+                                              options:NSRegularExpressionSearch
+                                                range:NSMakeRange(0, body.length)];
+    body = [body stringByReplacingOccurrencesOfString:@"(?i)<br ?/?>"
+                                           withString:@"\n"
+                                              options:NSRegularExpressionSearch
+                                                range:NSMakeRange(0, body.length)];
+
+    NSFont *font = [NSFont systemFontOfSize:12], *bold = [NSFont boldSystemFontOfSize:12];
+    NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSMutableAttributedString *notes = [NSMutableAttributedString new];
+    BOOL inCode = NO, blankBefore = NO;
+    for (NSString *rawLine in [body componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *line = [rawLine stringByTrimmingCharactersInSet:space];
+        if ([line hasPrefix:@"```"] || [line hasPrefix:@"~~~"]) {
+            inCode = !inCode;
+            continue;
+        }
+
+        NSAttributedString *text;
+        CGFloat indent = 0;
+        BOOL bullet = NO;
+        if (inCode) {
+            text = [[NSAttributedString alloc]
+                initWithString:rawLine
+                    attributes:@{
+                        NSFontAttributeName : [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular],
+                        NSForegroundColorAttributeName : [NSColor labelColor]
+                    }];
+        } else {
+            // a rule
+            if ([line rangeOfString:@"^([-*_] ?){3,}$" options:NSRegularExpressionSearch].length) line = @"";
+            NSRange mark = [line rangeOfString:@"^(> ?)+" options:NSRegularExpressionSearch];
+            if (mark.length) line = [line substringFromIndex:NSMaxRange(mark)];
+            NSRange heading = [line rangeOfString:@"^#{1,6}\\s+" options:NSRegularExpressionSearch];
+            if (heading.length) line = [line substringFromIndex:NSMaxRange(heading)];
+            NSRange item = [line rangeOfString:@"^[-*+]\\s+" options:NSRegularExpressionSearch];
+            bullet = item.length > 0;
+            if (bullet) {
+                line = [line substringFromIndex:NSMaxRange(item)];
+                NSUInteger depth = [rawLine rangeOfString:@"^\\s*" options:NSRegularExpressionSearch].length;
+                indent = 14.0 * MIN(depth / 2, 4);
+            }
+            text = bhInlineMarkdown(line, heading.length ? bold : font);
+        }
+
+        NSString *words = [text.string stringByTrimmingCharactersInSet:space];
+        // the alert's own button does this
+        if ([words caseInsensitiveCompare:@"Use the auto-updater or package below to install:"] == NSOrderedSame)
+            continue;
+        if (!words.length) {
+            blankBefore = notes.length > 0;
+            continue;
+        }
+
+        NSMutableAttributedString *paragraph = [NSMutableAttributedString new];
+        if (bullet)
+            [paragraph appendAttributedString:[[NSAttributedString alloc]
+                                                  initWithString:@"•\t"
+                                                      attributes:@{
+                                                          NSFontAttributeName : font,
+                                                          NSForegroundColorAttributeName : [NSColor labelColor]
+                                                      }]];
+        [paragraph appendAttributedString:text];
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.firstLineHeadIndent = indent;
+        style.headIndent = indent + (bullet ? 14 : 0);
+        style.tabStops = bullet ? @[ [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentNatural
+                                                                     location:indent + 14
+                                                                      options:@{}] ]
+                                : @[];
+        style.paragraphSpacingBefore = !notes.length ? 0 : blankBefore ? 9 : 3;
+        [paragraph addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, paragraph.length)];
+        if (notes.length) [notes appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
+        [notes appendAttributedString:paragraph];
+        blankBefore = NO;
+    }
+    return notes.length ? notes : nil;
+}
+
+// Text that has been clicked has the keyboard: Return still presses the alert's default button.
+@interface BHNotesView : NSTextView
+@end
+@implementation BHNotesView
+
+- (void)keyDown:(NSEvent *)event {
+    if (![self.window performKeyEquivalent:event]) [super keyDown:event];
+}
+
+@end
+
+// The box in the alert: as high as the text needs, up to a limit; then it scrolls.
+static NSView *bhReleaseNotesBox(NSAttributedString *notes) {
+    NSScrollView *box = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 420, 220)];
+    box.borderType = NSBezelBorder;
+    box.hasVerticalScroller = YES;
+    box.autohidesScrollers = YES;
+    NSTextView *view = [[BHNotesView alloc] initWithFrame:(NSRect){NSZeroPoint, box.contentSize}];
+    view.editable = NO;
+    view.selectable = NO;  // until the alert is open
+    view.textContainerInset = NSMakeSize(4, 6);
+    view.autoresizingMask = NSViewWidthSizable;
+    view.accessibilityLabel = @"Release notes";
+    [view.textStorage setAttributedString:notes];
+    [view.layoutManager ensureLayoutForTextContainer:view.textContainer];
+    CGFloat height = ceil([view.layoutManager usedRectForTextContainer:view.textContainer].size.height) + 12;
+    [view setFrameSize:NSMakeSize(view.frame.size.width, height)];
+    [box setFrameSize:NSMakeSize(420, MIN(height + 4, 220))];
+    box.documentView = view;
+    return box;
+}
+
 @interface BHUpdater ()
-@property (assign) BOOL isChecking;
-@property (assign) BOOL downloadCancelled;
-@property (strong) NSPanel *progressPanel;
-@property (strong) NSProgressIndicator *progressBar;
-@property (strong) NSTextField *statusLabel;
-@property (strong) NSURLSession *downloadSession;
-@property (strong) NSURLSessionDownloadTask *downloadTask;
-@property (copy) NSDictionary *activeAsset;
+@property(assign) BOOL isChecking;
+@property(assign) BOOL downloadCancelled;
+@property(strong) NSPanel *progressPanel;
+@property(strong) NSProgressIndicator *progressBar;
+@property(strong) NSTextField *statusLabel;
+@property(strong) NSURLSession *downloadSession;
+@property(strong) NSURLSessionDownloadTask *downloadTask;
+@property(copy) NSDictionary *activeAsset;
 @end
 
 @implementation BHUpdater
@@ -82,7 +253,7 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
 
 - (NSString *)currentVersion {
     NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    return version.length ? version : @"1.1.0";
+    return version.length ? version : @"1.2.0";
 }
 
 - (NSString *)repositorySlug {
@@ -107,7 +278,8 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
 - (void)checkForUpdatesAtLaunch {
     if (![self autoCheckEnabled]) return;
     NSDate *lastCheck = [[NSUserDefaults standardUserDefaults] objectForKey:kBHPrefLastCheck];
-    if ([lastCheck isKindOfClass:[NSDate class]] && [[NSDate date] timeIntervalSinceDate:lastCheck] < 20.0 * 3600.0) return;
+    if ([lastCheck isKindOfClass:[NSDate class]] && [[NSDate date] timeIntervalSinceDate:lastCheck] < 20.0 * 3600.0)
+        return;
     [self startCheckManual:NO];
 }
 
@@ -121,55 +293,72 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
     if (self.isChecking || self.downloadTask) return;
     self.isChecking = YES;
 
-    NSString *apiURL = [NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest", [self repositorySlug]];
+    NSString *apiURL =
+        [NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest", [self repositorySlug]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:apiURL]
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                        timeoutInterval:20.0];
     [request setValue:[@"Behistun/" stringByAppendingString:[self currentVersion]] forHTTPHeaderField:@"User-Agent"];
     [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
 
-    NSURLSessionDataTask *dataTask = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSMutableDictionary *result = [NSMutableDictionary dictionary];
-        result[@"manual"] = @(manual);
-        NSHTTPURLResponse *httpResponse = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
+    NSURLSessionDataTask *dataTask = [[NSURLSession sharedSession]
+        dataTaskWithRequest:request
+          completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            NSMutableDictionary *result = [NSMutableDictionary dictionary];
+            result[@"manual"] = @(manual);
+            NSHTTPURLResponse *httpResponse =
+                [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
 
-        if (error) {
-            result[@"error"] = error.localizedDescription ?: @"The connection failed.";
-        } else if (httpResponse.statusCode == 404) {
-            result[@"error"] = @"none";
-        } else if (httpResponse.statusCode != 200) {
-            result[@"error"] = [NSString stringWithFormat:@"GitHub answered with status %ld.", (long)httpResponse.statusCode];
-        } else {
-            id parsedJSON = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-            if ([parsedJSON isKindOfClass:[NSDictionary class]] && [parsedJSON[@"tag_name"] isKindOfClass:[NSString class]]) {
-                result[@"tag"] = parsedJSON[@"tag_name"];
-                if ([parsedJSON[@"html_url"] isKindOfClass:[NSString class]]) result[@"url"] = parsedJSON[@"html_url"];
-                if ([parsedJSON[@"name"] isKindOfClass:[NSString class]]) result[@"name"] = parsedJSON[@"name"];
-
-                // Select a direct .pkg (preferred) or .pkg.zip installer asset from GitHub.
-                NSArray *assets = [parsedJSON[@"assets"] isKindOfClass:[NSArray class]] ? parsedJSON[@"assets"] : nil;
-                NSDictionary *selectedAsset = nil;
-                for (id entry in assets) {
-                    if (![entry isKindOfClass:[NSDictionary class]]) continue;
-                    NSString *assetName = [entry[@"name"] isKindOfClass:[NSString class]] ? entry[@"name"] : @"";
-                    NSString *downloadURL = [entry[@"browser_download_url"] isKindOfClass:[NSString class]] ? entry[@"browser_download_url"] : @"";
-                    int64_t assetSize = [entry[@"size"] longLongValue];
-                    NSString *lowerName = assetName.lowercaseString;
-                    BOOL isInstaller = [lowerName hasSuffix:@".pkg"] || [lowerName hasSuffix:@".pkg.zip"];
-                    if (!isInstaller || ![downloadURL hasPrefix:@"https://github.com/"] || assetSize <= 0 || assetSize >= kBHMaxAssetBytes) continue;
-
-                    NSString *digest = [entry[@"digest"] isKindOfClass:[NSString class]] ? entry[@"digest"] : @"";
-                    NSDictionary *candidate = @{ @"name": assetName, @"url": downloadURL, @"digest": digest, @"size": @(assetSize) };
-                    if (!selectedAsset || [lowerName hasSuffix:@".pkg"]) selectedAsset = candidate;
-                    if ([lowerName hasSuffix:@".pkg"]) break;
-                }
-                if (selectedAsset) result[@"asset"] = selectedAsset;
+            if (error) {
+                result[@"error"] = error.localizedDescription ?: @"The connection failed.";
+            } else if (httpResponse.statusCode == 404) {
+                result[@"error"] = @"none";
+            } else if (httpResponse.statusCode != 200) {
+                result[@"error"] =
+                    [NSString stringWithFormat:@"GitHub answered with status %ld.", (long)httpResponse.statusCode];
             } else {
-                result[@"error"] = @"GitHub's answer was not understood.";
+                id parsedJSON = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                if ([parsedJSON isKindOfClass:[NSDictionary class]] &&
+                    [parsedJSON[@"tag_name"] isKindOfClass:[NSString class]]) {
+                    result[@"tag"] = parsedJSON[@"tag_name"];
+                    if ([parsedJSON[@"html_url"] isKindOfClass:[NSString class]])
+                        result[@"url"] = parsedJSON[@"html_url"];
+                    if ([parsedJSON[@"name"] isKindOfClass:[NSString class]]) result[@"name"] = parsedJSON[@"name"];
+                    if ([parsedJSON[@"body"] isKindOfClass:[NSString class]]) result[@"body"] = parsedJSON[@"body"];
+
+                    // Select a direct .pkg (preferred) or .pkg.zip installer asset from GitHub.
+                    NSArray *assets =
+                        [parsedJSON[@"assets"] isKindOfClass:[NSArray class]] ? parsedJSON[@"assets"] : nil;
+                    NSDictionary *selectedAsset = nil;
+                    for (id entry in assets) {
+                        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                        NSString *assetName = [entry[@"name"] isKindOfClass:[NSString class]] ? entry[@"name"] : @"";
+                        NSString *downloadURL = [entry[@"browser_download_url"] isKindOfClass:[NSString class]]
+                                                    ? entry[@"browser_download_url"]
+                                                    : @"";
+                        int64_t assetSize = [entry[@"size"] longLongValue];
+                        NSString *lowerName = assetName.lowercaseString;
+                        BOOL isInstaller = [lowerName hasSuffix:@".pkg"] || [lowerName hasSuffix:@".pkg.zip"];
+                        if (!isInstaller || ![downloadURL hasPrefix:@"https://github.com/"] || assetSize <= 0 ||
+                            assetSize >= kBHMaxAssetBytes)
+                            continue;
+
+                        NSString *digest = [entry[@"digest"] isKindOfClass:[NSString class]] ? entry[@"digest"] : @"";
+                        NSDictionary *candidate =
+                            @{@"name" : assetName,
+                                @"url" : downloadURL,
+                                @"digest" : digest,
+                                @"size" : @(assetSize)};
+                        if (!selectedAsset || [lowerName hasSuffix:@".pkg"]) selectedAsset = candidate;
+                        if ([lowerName hasSuffix:@".pkg"]) break;
+                    }
+                    if (selectedAsset) result[@"asset"] = selectedAsset;
+                } else {
+                    result[@"error"] = @"GitHub's answer was not understood.";
+                }
             }
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{ [self handleCheckResult:result]; });
-    }];
+            dispatch_async(dispatch_get_main_queue(), ^{ [self handleCheckResult:result]; });
+          }];
     [dataTask resume];
 }
 
@@ -183,8 +372,8 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
             NSAlert *alert = [NSAlert new];
             alert.messageText = @"Could not check for updates";
             alert.informativeText = [errorText isEqualToString:@"none"]
-                ? @"No release of Behistun has been published on GitHub yet."
-                : errorText;
+                                        ? @"No release of Behistun has been published on GitHub yet."
+                                        : errorText;
             [alert addButtonWithTitle:@"OK"];
             [alert runModal];
         }
@@ -201,7 +390,8 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
         if (manual) {
             NSAlert *alert = [NSAlert new];
             alert.messageText = @"Behistun is up to date";
-            alert.informativeText = [NSString stringWithFormat:@"You have version %@, the latest release.", installedVersion];
+            alert.informativeText =
+                [NSString stringWithFormat:@"You have version %@, the latest release.", installedVersion];
             [alert addButtonWithTitle:@"OK"];
             [alert runModal];
         }
@@ -211,18 +401,33 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
     if (!manual && [latestTag isEqualToString:[defaults stringForKey:kBHPrefSkipVersion]]) return;
 
     [NSApp activateIgnoringOtherApps:YES];
-    NSString *displayVersion = ([latestTag hasPrefix:@"v"] || [latestTag hasPrefix:@"V"]) ? [latestTag substringFromIndex:1] : latestTag;
+    NSString *displayVersion =
+        ([latestTag hasPrefix:@"v"] || [latestTag hasPrefix:@"V"]) ? [latestTag substringFromIndex:1] : latestTag;
     NSDictionary *asset = result[@"asset"];
     BOOL hasDirectInstaller = (asset != nil);
 
     NSAlert *alert = [NSAlert new];
     alert.messageText = [NSString stringWithFormat:@"Behistun %@ is available", displayVersion];
-    alert.informativeText = hasDirectInstaller
-        ? [NSString stringWithFormat:@"You have version %@. Would you like to download and install the new version?", installedVersion]
-        : [NSString stringWithFormat:@"You have version %@. View the GitHub release page for update notes.", installedVersion];
+    alert.informativeText =
+        hasDirectInstaller
+            ? [NSString
+                  stringWithFormat:@"You have version %@. Would you like to download and install the new version?",
+                  installedVersion]
+            : [NSString stringWithFormat:
+                      @"You have version %@. The new version can be downloaded from its GitHub release page.",
+                  installedVersion];
+    NSAttributedString *notes = bhReleaseNotes(result[@"body"] ?: @"");
+    if (notes) alert.accessoryView = bhReleaseNotesBox(notes);
     [alert addButtonWithTitle:(hasDirectInstaller ? @"Download and Install" : @"Open Download Page")];
     [alert addButtonWithTitle:@"Not Now"];
     [alert addButtonWithTitle:@"Skip This Version"];
+
+    // text that can be selected gets the keyboard as the alert opens, which scrolls it to its middle: so only from then
+    // on (not dispatch_async: this may run in a block of the main queue, which then waits for the alert)
+    if (notes)
+        [[NSRunLoop mainRunLoop]
+            performInModes:@[ NSModalPanelRunLoopMode ]
+                     block:^{ ((NSTextView *)((NSScrollView *)alert.accessoryView).documentView).selectable = YES; }];
 
     NSModalResponse choice = [alert runModal];
     if (choice == NSAlertThirdButtonReturn) {
@@ -235,7 +440,9 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
     if (hasDirectInstaller) {
         [self startDownloadForAsset:asset];
     } else {
-        NSString *releaseURL = result[@"url"] ?: [NSString stringWithFormat:@"https://github.com/%@/releases/latest", [self repositorySlug]];
+        NSString *releaseURL =
+            result[@"url"]
+                ?: [NSString stringWithFormat:@"https://github.com/%@/releases/latest", [self repositorySlug]];
         [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:releaseURL]];
     }
 }
@@ -304,38 +511,55 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
 }
 
 // Enforce HTTPS on all GitHub CDN redirects.
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler {
-    (void)session; (void)task; (void)response;
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    (void)session;
+    (void)task;
+    (void)response;
     completionHandler([[request.URL.scheme lowercaseString] isEqualToString:@"https"] ? request : nil);
 }
 
-- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)totalBytesWritten totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
-    (void)session; (void)downloadTask; (void)bytesWritten;
+- (void)URLSession:(NSURLSession *)session
+                 downloadTask:(NSURLSessionDownloadTask *)downloadTask
+                 didWriteData:(int64_t)bytesWritten
+            totalBytesWritten:(int64_t)totalBytesWritten
+    totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
+    (void)session;
+    (void)downloadTask;
+    (void)bytesWritten;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.downloadCancelled) return;
-        if (totalBytesExpectedToWrite > 0) {
-            self.progressBar.indeterminate = NO;
-            self.progressBar.minValue = 0;
-            self.progressBar.maxValue = (double)totalBytesExpectedToWrite;
-            self.progressBar.doubleValue = (double)totalBytesWritten;
-            int percent = (int)((totalBytesWritten * 100.0) / totalBytesExpectedToWrite);
-            self.statusLabel.stringValue = [NSString stringWithFormat:@"%@ of %@ (%d%%)", bhFormatByteCount(totalBytesWritten), bhFormatByteCount(totalBytesExpectedToWrite), percent];
-        } else {
-            self.progressBar.indeterminate = YES;
-            self.statusLabel.stringValue = [NSString stringWithFormat:@"%@ downloaded", bhFormatByteCount(totalBytesWritten)];
-        }
+      if (self.downloadCancelled) return;
+      if (totalBytesExpectedToWrite > 0) {
+          self.progressBar.indeterminate = NO;
+          self.progressBar.minValue = 0;
+          self.progressBar.maxValue = (double)totalBytesExpectedToWrite;
+          self.progressBar.doubleValue = (double)totalBytesWritten;
+          int percent = (int)((totalBytesWritten * 100.0) / totalBytesExpectedToWrite);
+          self.statusLabel.stringValue = [NSString stringWithFormat:@"%@ of %@ (%d%%)",
+              bhFormatByteCount(totalBytesWritten), bhFormatByteCount(totalBytesExpectedToWrite), percent];
+      } else {
+          self.progressBar.indeterminate = YES;
+          self.statusLabel.stringValue =
+              [NSString stringWithFormat:@"%@ downloaded", bhFormatByteCount(totalBytesWritten)];
+      }
     });
 }
 
 // Verify SHA-256 digest (when provided by GitHub), move into ~/Downloads, unpack .zip if needed, and launch Installer.
-- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didFinishDownloadingToURL:(NSURL *)tempLocation {
-    (void)session; (void)downloadTask;
+- (void)URLSession:(NSURLSession *)session
+                 downloadTask:(NSURLSessionDownloadTask *)downloadTask
+    didFinishDownloadingToURL:(NSURL *)tempLocation {
+    (void)session;
+    (void)downloadTask;
     if (self.downloadCancelled) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.progressBar.indeterminate = YES;
-        [self.progressBar startAnimation:nil];
-        self.statusLabel.stringValue = @"Checking and preparing the installer…";
+      self.progressBar.indeterminate = YES;
+      [self.progressBar startAnimation:nil];
+      self.statusLabel.stringValue = @"Checking and preparing the installer…";
     });
 
     NSString *errorMessage = nil;
@@ -363,8 +587,9 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
         if (![fileManager moveItemAtPath:tempLocation.path toPath:savedPath error:&moveError]) {
             errorMessage = moveError.localizedDescription ?: @"The installer could not be saved in Downloads.";
         } else if ([[savedPath.lowercaseString pathExtension] isEqualToString:@"zip"]) {
-            NSString *unpackDir = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                [NSString stringWithFormat:@"behistun-update-%@", [[NSUUID UUID] UUIDString]]];
+            NSString *unpackDir =
+                [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"behistun-update-%@",
+                                                                           [[NSUUID UUID] UUIDString]]];
             [fileManager createDirectoryAtPath:unpackDir withIntermediateDirectories:YES attributes:nil error:nil];
             NSTask *unpackTask = [NSTask new];
             unpackTask.launchPath = @"/usr/bin/ditto";
@@ -397,7 +622,8 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
                         installerPath = destPkg;
                         [fileManager removeItemAtPath:savedPath error:nil];
                     } else {
-                        errorMessage = pkgMoveErr.localizedDescription ?: @"The unpacked installer could not be moved into Downloads.";
+                        errorMessage = pkgMoveErr.localizedDescription
+                                           ?: @"The unpacked installer could not be moved into Downloads.";
                     }
                 } else {
                     errorMessage = @"The unpacked installer package could not be found in the downloaded archive.";
@@ -410,37 +636,36 @@ static NSString *bhSHA256ForFile(NSString *filePath) {
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.downloadTask = nil;
-        [self.progressBar stopAnimation:nil];
-        [self.progressPanel orderOut:nil];
-        if (self.downloadCancelled) return;
-        if (errorMessage.length) {
-            NSAlert *alert = [NSAlert new];
-            alert.messageText = @"The update could not be installed";
-            alert.informativeText = errorMessage;
-            [alert addButtonWithTitle:@"OK"];
-            [alert runModal];
-            return;
-        }
-        if (installerPath.length) {
-            [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:installerPath]];
-        }
+      self.downloadTask = nil;
+      [self.progressBar stopAnimation:nil];
+      [self.progressPanel orderOut:nil];
+      if (self.downloadCancelled) return;
+      if (errorMessage.length) {
+          NSAlert *alert = [NSAlert new];
+          alert.messageText = @"The update could not be installed";
+          alert.informativeText = errorMessage;
+          [alert addButtonWithTitle:@"OK"];
+          [alert runModal];
+          return;
+      }
+      if (installerPath.length) { [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:installerPath]]; }
     });
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    (void)session; (void)task;
+    (void)session;
+    (void)task;
     if (!error) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        self.downloadTask = nil;
-        [self.progressBar stopAnimation:nil];
-        [self.progressPanel orderOut:nil];
-        if (self.downloadCancelled || error.code == NSURLErrorCancelled) return;
-        NSAlert *alert = [NSAlert new];
-        alert.messageText = @"The installer was not downloaded";
-        alert.informativeText = error.localizedDescription ?: @"The download failed.";
-        [alert addButtonWithTitle:@"OK"];
-        [alert runModal];
+      self.downloadTask = nil;
+      [self.progressBar stopAnimation:nil];
+      [self.progressPanel orderOut:nil];
+      if (self.downloadCancelled || error.code == NSURLErrorCancelled) return;
+      NSAlert *alert = [NSAlert new];
+      alert.messageText = @"The installer was not downloaded";
+      alert.informativeText = error.localizedDescription ?: @"The download failed.";
+      [alert addButtonWithTitle:@"OK"];
+      [alert runModal];
     });
 }
 

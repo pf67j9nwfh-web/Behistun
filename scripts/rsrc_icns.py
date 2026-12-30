@@ -16,7 +16,7 @@ n = struct.unpack('>H', tl[:2])[0] + 1
 best = None
 for i in range(n):
     typ, cnt, ref = struct.unpack('>4sHH', tl[2 + 8 * i:10 + 8 * i])
-    if typ != b'icns': continue
+    if typ.decode('latin-1') != 'icns': continue
     for j in range(cnt + 1):
         rid, nmo, attr_off = struct.unpack('>hHI', tl[ref + 12 * j:ref + 12 * j + 8])
         off = attr_off & 0xffffff

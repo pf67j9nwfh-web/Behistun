@@ -15,7 +15,7 @@ R="$(cd "$(dirname "$0")/.." && pwd)"
 # Refuse to package a bin/ file whose sources changed after it was built (see tools/binstamp.sh).
 "$R/tools/binstamp.sh" --check || [ -n "$BEHISTUN_ALLOW_STALE" ] || {
   echo "mkpkg: rebuild the files above and run tools/binstamp.sh --update NAME (or set BEHISTUN_ALLOW_STALE=1)"; exit 1; }
-V="${1:-1.1.2}"
+V="${1:-1.2.0}"
 V="${V#v}"
 NAME="Behistun"; PKGID=io.github.behistun.goldengate; HOSTARCH=arm64; OSMIN=11.0; OSBEFORE=99
 PLATFORM="Apple Silicon Macs Running macOS 27 Golden Gate (Possibly compatible with macOS 11 through 26 but untested)"
@@ -31,7 +31,6 @@ if git -C "$R" rev-parse --git-dir >/dev/null 2>&1; then
   git -C "$R" ls-files -o -i --exclude-standard --directory -- import bin scripts bridges agents tools |
     while IFS= read -r p; do rm -rf "$S/${p%/}"; done
 fi
-rm -rf "$S/scripts/apps"   # (in the 1.1.0 repository, where git does not ignore them)
 cp "$R/install.sh" "$R/uninstall.sh" "$R/LICENSE" "$R/RELEASE_NOTES.md" "$S/"
 # The Snow Leopard side (export_from_sl.sh) stays in
 # the Setup kit, and a copy the user can find goes to /Library/Behistun/Export Kits as the "Snow Leopard
@@ -52,11 +51,13 @@ T="$KD/Tiger Export Kit"
 mkdir -p "$T"
 cp "$R/import/tiger/export_java_from_tiger.sh" "$R/import/tiger/Export from Tiger.command" "$R/import/tiger/README.txt" "$T/"
 chmod 755 "$T"/*.sh "$T"/*.command
-# the Leopard Export Kit: for iDVD support from a Mac running Leopard (the ProKit export, no installer)
+# the Leopard Export Kit: for the 64-bit subsystem and for iDVD support (ProKit) from a Mac running Leopard
 L="$KD/Leopard Export Kit"
 mkdir -p "$L"
-cp "$R/import/leopard/export_from_leopard.sh" "$R/import/leopard/Export from Leopard.command" "$R/import/leopard/README.txt" "$L/"
+cp "$R/import/leopard/export_from_leopard.sh" "$R/import/leopard/Export from Leopard.command" "$R/import/leopard/README.txt" \
+   "$R/import/leopard/export_leopard64.sh" "$R/import/leopard/Export for 64-Bit PowerPC.command" "$R"/import/leopard/*.bom.gz "$L/"
 chmod 755 "$L"/*.sh "$L"/*.command
+rm -f "$S"/import/leopard/*.bom.gz      # (3.6 MB, only of use in the kit)
 find "$S" -name .DS_Store -delete
 cp -R "$R/bin/Behistun Launcher.app" "$W/root/Applications/"
 /usr/libexec/PlistBuddy -c "Delete :BehistunRoot" "$W/root/Applications/Behistun Launcher.app/Contents/Info.plist" 2>/dev/null || true
@@ -94,9 +95,9 @@ if [ -d /Library/Behistun/System/Library/Frameworks/Carbon.framework ]; then
     st=0; opensetup=1
     note="Behistun was installed, but its subsystem for Mac OS X programs could not be updated. Please run Behistun Setup again with your Snow Leopard files. The reason is at the end of /Library/Logs/BehistunInstall.log."
   fi
-elif [ -f /Library/Behistun/Classic/System/Library/CoreServices/SystemVersion.plist ]; then
+elif [ -f /Library/Behistun/Classic/System/Library/CoreServices/SystemVersion.plist ] || [ -f /Library/Behistun/Leopard/System/Library/CoreServices/SystemVersion.plist ]; then
   # (before the export: one left in Downloads installed the Mac OS X subsystem, unasked, in an update)
-  echo "updating Behistun and its subsystem for Classic"
+  echo "updating Behistun and its other subsystems"
   "$S/install.sh" --base --system --no-apps; st=$?
 elif [ -n "$EXPORT" ]; then
   echo "installing from $EXPORT"
@@ -104,7 +105,7 @@ elif [ -n "$EXPORT" ]; then
   # (Behistun Launcher and the Setup kit are installed either way: Behistun Setup can take the export again)
   [ $st = 0 ] || { echo "installing from the export failed ($st): Behistun Setup will ask for it"; "$S/install.sh" --base --system --no-apps; st=0; opensetup=1; }
 else
-  echo "no Snow Leopard export: what both subsystems share, then Behistun Setup asks which one to install"
+  echo "no Snow Leopard export: what the subsystems share, then Behistun Setup asks which one to install"
   "$S/install.sh" --base --system --no-apps; st=$?
   opensetup=1
 fi
@@ -160,16 +161,20 @@ if classic_runs; then
 fi
 # Stop any actively running Behistun apps, helpers, and translated PowerPC processes before upgrading
 echo "Stopping running Behistun processes..."
+# (by the program a process runs, at the start of its command line: a command that only names one of these files goes on.
+# PowerPC apps with a window run as ~/Library/Caches/ppcx/apps/NAME.app and stay open, with the files they have)
 stop() {
+  local b='^(/Users/[^/ ]+)?/Library/Behistun'
   for pat in \
-    "/Applications/Behistun Launcher.app/Contents/MacOS/Behistun Launcher" \
-    "/Library/Behistun/native/Behistun Panel.app/Contents/MacOS/Behistun Panel" \
-    "/Library/Behistun/native/Behistun Media.app/Contents/MacOS/Behistun Media" \
-    "/Library/Behistun/native/Behistun Subsystem for Classic.app/Contents/MacOS/Classic" \
-    "Behistun Preference Pane Host" \
-    "widgethost.py" \
-    "/Library/Behistun/ppcx" \
-    "/Library/Behistun/behistun"; do
+    "^(/Users/[^/ ]+)?/Applications/Behistun Launcher\.app/Contents/MacOS/Behistun Launcher" \
+    "$b/native/Behistun Panel\.app/Contents/" \
+    "$b/native/Behistun Media\.app/Contents/" \
+    "$b/native/Behistun Subsystem for Classic\.app/Contents/MacOS/Classic" \
+    "$b/native/Behistun /" \
+    "$b/((Leopard|native)/)?ppcx(64)?( |$)" \
+    "^/[^ ]*/Library/Caches/ppcx/apps/Preference Pane\.app/Contents/MacOS/Preference Pane " \
+    "^/[^ ]*/Library/Caches/ppcx/apps/Python\.app/Contents/MacOS/Python .*/widgethost\.py" \
+    "^(/bin/(ba)?sh )?(/Users/[^/ ]+)?/Library/Behistun/behistun( |$)"; do
     pkill "$1" -f "$pat" 2>/dev/null || true
   done
 }
@@ -216,7 +221,7 @@ cat > "$W/res/welcome.html" <<EOF
 <p>Runs PowerPC Mac OS X applications and Mac OS 9 applications on $PLATFORM with a native arm64 translator called ppcx and system files from your own Mac OS X discs.</p>
 <p>This package installs Behistun along with its launcher for every user account on this Mac.</p>
 <p><b>No Apple software is included with Behistun.</b> After installing, Behistun Setup asks which
-subsystem you want and walks you through gathering its dependencies. You can add the other one at any time.</p>
+subsystem you want and walks you through gathering its dependencies. You can add the others at any time.</p>
 <h3>Behistun Subsystem for 32-bit Mac OS X PowerPC</h3>
 <p>Needs $NEEDS.</p>
 <ul>
@@ -230,6 +235,9 @@ of Java. These can be downloaded directly from Apple with this setup program or 
 Leopard for applications such as iDVD. These packages require providing a Mac OS X 10.5 Leopard installation disc
 image (or an export from a Mac running Leopard).</li>
 </ul>
+<h3>Behistun Subsystem for 64-bit Mac OS X PowerPC</h3>
+<p>Runs applications with 64-bit PowerPC code. Needs a Mac OS X 10.5 Leopard installation disc image and Apple's updates
+for it, which this setup program can download directly from Apple. It doesn't need Snow Leopard.</p>
 <h3>Behistun Subsystem for Classic</h3>
 <p>Runs Mac OS 9 applications. Needs a Mac OS X 10.4 Tiger installation disc for PowerPC Macs (or an export from a Mac running
 Tiger) and Mac OS 9.1 or later. It doesn't need Snow Leopard.</p>

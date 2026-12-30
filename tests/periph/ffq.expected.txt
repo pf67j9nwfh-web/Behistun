@@ -1,0 +1,19 @@
+lib: command 0x1
+is 0 create 0
+caps 0 version 1 effects 0x88 axes 2: 0 4 storage 40 playback 10 driver 3
+state 0x50
+gain 6000
+escape 0 b
+lib: sine size 1 flags 0x12 duration 3000000 period 4 gain 5000 trigger 0xffffffff repeat 8 axes 2 delay 77 axis 0 axis 4 dir 1 dir -2 envelope 1 1000 250000 2000 500000 7000 -30 9000 100000
+sine 0
+lib: start 3 0x1
+status 0x1
+lib: set size 1 flags 0x12 duration 3000000 period 4 gain 1234 trigger 0xffffffff repeat 8 axes 2 delay 77 axis 0 axis 4 dir 1 dir -2 envelope 1 1000 250000 2000 500000 7000 -30 9000 100000
+get 0 size 1 gain 1234 duration 3000000 axes 0 4 dir 1 -2 envelope 1 sine 1
+release effect 0
+lib: spring size 1 flags 0x12 duration 3000000 period 4 gain 1234 trigger 0xffffffff repeat 8 axes 2 delay 77 axis 0 axis 4 dir 1 dir -2 1 2 3 4 5 6 -1 -2 -3 40 50 60
+spring 0
+lib: custom size 1 flags 0x12 duration 3000000 period 4 gain 1234 trigger 0xffffffff repeat 8 axes 2 delay 77 axis 0 axis 4 dir 1 dir -2 custom 1 5000: 100 -200 300 -400
+custom 0
+lib: release 1
+release 0

@@ -18,18 +18,26 @@
 #include <dlfcn.h>
 #include <string.h>
 
-typedef float rj_float;                                   /* CGFloat on 32-bit */
-typedef struct { rj_float width, height; } rj_size;       /* CGSize */
-typedef unsigned short rj_glyph;                          /* CGGlyph */
-typedef const void *rj_ref;                               /* CTFontRef, CTLineRef, CGFontRef */
+typedef float rj_float; /* CGFloat on 32-bit */
+
+/* CGSize */
+typedef struct {
+    rj_float width, height;
+} rj_size;
+
+typedef unsigned short rj_glyph; /* CGGlyph */
+typedef const void *rj_ref; /* CTFontRef, CTLineRef, CGFontRef */
 
 static void *rj_sym(const char *name) {
     static void *as;
-    if (!as) as = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY | RTLD_LOCAL);
+    if (!as)
+        as = dlopen(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY | RTLD_LOCAL);
     return as ? dlsym(as, name) : 0;
 }
 
 rj_ref rj_get_graphics_font(rj_ref font, rj_ref *attributes) __asm__("_CTFontGetGraphicsFont");
+
 rj_ref rj_get_graphics_font(rj_ref font, rj_ref *attributes) {
     /* "Get": not retained for the caller (libawt retains it). The CTFont keeps its CGFont alive,
        so the reference from the Copy call is dropped right away. */
@@ -42,17 +50,23 @@ rj_ref rj_get_graphics_font(rj_ref font, rj_ref *attributes) {
     return g;
 }
 
-rj_size rj_get_advances(rj_ref font, const rj_glyph *glyphs, rj_size *advances, CFIndex count) __asm__("_CTFontGetAdvancesForGlyphs");
+rj_size rj_get_advances(rj_ref font, const rj_glyph *glyphs, rj_size *advances, CFIndex count) __asm__(
+    "_CTFontGetAdvancesForGlyphs");
+
 rj_size rj_get_advances(rj_ref font, const rj_glyph *glyphs, rj_size *advances, CFIndex count) {
     static double (*adv)(rj_ref, unsigned int, const rj_glyph *, rj_size *, CFIndex);
-    rj_size total = { 0, 0 };
-    if (!adv) adv = (double (*)(rj_ref, unsigned int, const rj_glyph *, rj_size *, CFIndex))rj_sym("CTFontGetAdvancesForGlyphs");
+    rj_size total = {0, 0};
+    if (!adv)
+        adv = (double (*)(rj_ref, unsigned int, const rj_glyph *, rj_size *, CFIndex))rj_sym(
+            "CTFontGetAdvancesForGlyphs");
     if (!adv || !font || !glyphs || count <= 0) return total;
     total.width = (rj_float)adv(font, 0 /* kCTFontDefaultOrientation */, glyphs, advances, count);
     return total;
 }
 
-double rj_line_bounds(rj_ref line, CFRange range, rj_float *ascent, rj_float *descent, rj_float *leading) __asm__("_CTLineGetTypographicBounds");
+double rj_line_bounds(rj_ref line, CFRange range, rj_float *ascent, rj_float *descent, rj_float *leading) __asm__(
+    "_CTLineGetTypographicBounds");
+
 double rj_line_bounds(rj_ref line, CFRange range, rj_float *ascent, rj_float *descent, rj_float *leading) {
     static double (*bounds)(rj_ref, rj_float *, rj_float *, rj_float *);
     static CFRange (*srange)(rj_ref);
@@ -77,20 +91,32 @@ double rj_line_bounds(rj_ref line, CFRange range, rj_float *ascent, rj_float *de
 
 /* ---- Java 1.3.1 (libgraphics.dylib, librealawt.jnilib): CoreGraphics and Process Manager calls of
    Mac OS X 10.1-10.4 that Snow Leopard no longer exports ---- */
-typedef struct { unsigned int hi, lo; } rj_psn;
+typedef struct {
+    unsigned int hi, lo;
+} rj_psn;
+
 rj_ref rj_cgfont_copy(rj_ref font) __asm__("_CGFontCopy");
-rj_ref rj_cgfont_copy(rj_ref font) {   /* a CGFont is immutable: a retained reference serves as a copy */
+
+rj_ref rj_cgfont_copy(rj_ref font) { /* a CGFont is immutable: a retained reference serves as a copy */
     static rj_ref (*retain)(rj_ref);
     if (!retain) retain = (rj_ref (*)(rj_ref))rj_sym("CGFontRetain");
     return font && retain ? retain(font) : 0;
 }
+
 /* the font's names as C strings: [0] PostScript name, [1] family name, [2] full name (AWT copies
    [0] and [1] right away) */
 static void rj_cstr(CFStringRef s, char *buf, size_t n) {
     buf[0] = 0;
-    if (s) { if (!CFStringGetCString(s, buf, n, kCFStringEncodingUTF8)) buf[0] = 0; CFRelease(s); }
+    if (s) {
+        if (!CFStringGetCString(s, buf, n, kCFStringEncodingUTF8)) buf[0] = 0;
+        CFRelease(s);
+    }
 }
+
 const char **rj_cgfont_monikers(rj_ref font) __asm__("_CGFontGetMonikers");
+
+/* The PostScript name, family and full name of a font, ended by a null pointer. In static buffers, good for the
+   next seven calls. */
 const char **rj_cgfont_monikers(rj_ref font) {
     static CFStringRef (*psname)(rj_ref), (*fullname)(rj_ref), (*family)(rj_ref);
     static rj_ref (*ctcreate)(rj_ref, double, const void *, rj_ref);
@@ -112,8 +138,14 @@ const char **rj_cgfont_monikers(rj_ref font) {
     /* family: the PostScript name up to its style suffix ("Helvetica-Bold" -> "Helvetica").
        CTFontCreateWithGraphicsFont crashed in CoreText (NULL+0x18) for the fonts Java 1.3.1's AWT
        gets from the obsolete CGFontFindByName. OAH_JAVASHIM_CTFAMILY=1 asks CoreText instead. */
-    if (getenv("OAH_JAVASHIM_CTFAMILY") && family && ctcreate && (ct = ctcreate(font, 12.0, 0, 0))) { rj_cstr(family(ct), buf[k][1], sizeof buf[k][1]); CFRelease(ct); }
-    else { char *d; memcpy(buf[k][1], buf[k][0], sizeof buf[k][1]); if ((d = strchr(buf[k][1], '-'))) *d = 0; }
+    if (getenv("OAH_JAVASHIM_CTFAMILY") && family && ctcreate && (ct = ctcreate(font, 12.0, 0, 0))) {
+        rj_cstr(family(ct), buf[k][1], sizeof buf[k][1]);
+        CFRelease(ct);
+    } else {
+        char *d;
+        memcpy(buf[k][1], buf[k][0], sizeof buf[k][1]);
+        if ((d = strchr(buf[k][1], '-'))) *d = 0;
+    }
     rj_cstr(fullname ? fullname(font) : 0, buf[k][2], sizeof buf[k][2]);
     if (!buf[k][1][0]) memcpy(buf[k][1], buf[k][0], sizeof buf[k][1]);
     if (!buf[k][2][0]) memcpy(buf[k][2], buf[k][0], sizeof buf[k][2]);
@@ -121,29 +153,55 @@ const char **rj_cgfont_monikers(rj_ref font) {
     names[k][3] = 0;
     return names[k];
 }
+
 CFIndex rj_cgfont_mapsize(rj_ref font) __asm__("_CGFontGetUnicodeToGlyphMapSize");
+
 CFIndex rj_cgfont_mapsize(rj_ref font) {
     static size_t (*nglyphs)(rj_ref);
     if (!nglyphs) nglyphs = (size_t (*)(rj_ref))rj_sym("CGFontGetNumberOfGlyphs");
     return font && nglyphs ? (CFIndex)nglyphs(font) : 0;
 }
+
 /* rendering hints Snow Leopard sets per context instead: accepted and ignored */
 static Boolean g_rj_intadv;
 Boolean rj_cgfont_get_intadv(rj_ref font) __asm__("_CGFontGetUseIntegerAdvances");
-Boolean rj_cgfont_get_intadv(rj_ref font) { (void)font; return g_rj_intadv; }
+
+Boolean rj_cgfont_get_intadv(rj_ref font) {
+    (void)font;
+    return g_rj_intadv;
+}
+
 void rj_cgfont_set_intadv(rj_ref font, Boolean on) __asm__("_CGFontSetUseIntegerAdvances");
-void rj_cgfont_set_intadv(rj_ref font, Boolean on) { (void)font; g_rj_intadv = on; }
+
+void rj_cgfont_set_intadv(rj_ref font, Boolean on) {
+    (void)font;
+    g_rj_intadv = on;
+}
+
 void rj_cgfont_set_bitmaps(rj_ref font, Boolean on) __asm__("_CGFontSetDisplayBitmaps");
-void rj_cgfont_set_bitmaps(rj_ref font, Boolean on) { (void)font; (void)on; }
+
+void rj_cgfont_set_bitmaps(rj_ref font, Boolean on) {
+    (void)font;
+    (void)on;
+}
+
 void rj_cgfont_set_aa(rj_ref font, Boolean on) __asm__("_CGFontSetShouldAntialias");
-void rj_cgfont_set_aa(rj_ref font, Boolean on) { (void)font; (void)on; }
+
+void rj_cgfont_set_aa(rj_ref font, Boolean on) {
+    (void)font;
+    (void)on;
+}
+
 /* the 10.1-era call AWT made to turn a command-line Java program into a foreground (Dock) app */
 int rj_enable_fg(const void *a, const void *b, const void *c) __asm__("_EnableForegroundWithDockInfo");
+
 int rj_enable_fg(const void *a, const void *b, const void *c) {
     static int (*transform)(const rj_psn *, unsigned int);
     static int (*front)(const rj_psn *);
-    rj_psn me = { 0, 2 /* kCurrentProcess */ };
-    (void)a; (void)b; (void)c;
+    rj_psn me = {0, 2 /* kCurrentProcess */};
+    (void)a;
+    (void)b;
+    (void)c;
     if (!transform) {
         transform = (int (*)(const rj_psn *, unsigned int))rj_sym("TransformProcessType");
         front = (int (*)(const rj_psn *))rj_sym("SetFrontProcess");
@@ -152,9 +210,11 @@ int rj_enable_fg(const void *a, const void *b, const void *c) {
     if (front) front(&me);
     return 0;
 }
+
 /* 10.1-10.4: a pointer to the font's ATSFontRef. 10.6's private function of that name has another
    signature (it returned NULL here and AWT dereferenced it). */
 const unsigned int *rj_cgfont_platform(rj_ref font) __asm__("_CGFontGetPlatformFont");
+
 const unsigned int *rj_cgfont_platform(rj_ref font) {
     static rj_ref (*ctcreate)(rj_ref, double, const void *, rj_ref);
     static unsigned int (*ctplatform)(rj_ref, rj_ref *);

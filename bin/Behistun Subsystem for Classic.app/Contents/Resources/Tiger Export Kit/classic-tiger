@@ -3,6 +3,7 @@
 # classic-tiger get <source|-> <folder> [<languages|-> [<base>]]
 #                                                             puts Apple's Classic, and the Mac OS X 10.4 it runs on, into <folder>
 # classic-tiger export / <archive>                            the same from this Mac with Tiger into an archive (.cpgz), for the Tiger Export Kit
+# classic-tiger files <Classic Startup.app>                   are Classic's files for the System Folder complete? An ERROR line if not
 #
 # A source is: a Mac OS X 10.4 install disc (mounted: a DVD, Disc 1 of the CDs, or a disc image), a disk with Mac OS X 10.4 installed ("/" for
 # this Mac), or an archive made by the Tiger Export Kit. Classic is the same in every PowerPC 10.4 (10.4.0 to 10.4.11);
@@ -75,7 +76,18 @@ unpack_languages() {     # folder with the packages, dest root, from, to
     i=$((i + 1)); echo "PROGRESS $(($3 + ($4 - $3) * i / n))"
   done
 }
+# the files that Classic adds to a System Folder. If one is missing or has lost its resource fork (a copy of Tiger made without them), Classic only
+# says "There is a problem with updating the Classic-specific files". Their names are translated, so they are counted, as Classic does it
+good_files() {     # Classic Startup.app
+  r="$1/Contents/Resources"; n=`find "$r/UniversalForks" -type f ! -name '.*' 2>/dev/null | grep -c .`
+  for l in "$r/UniversalForks" "$r"/*.lproj/SystemFiles; do
+    [ "$n" -gt 0 ] && [ `find "$l" -type f ! -name '.*' | grep -c .` = $n ] || fail "Classic files are missing from this copy of Tiger (${l#"$r/"}). Choose the Tiger disc or another copy."
+    [ `find "$l" -type f ! -name '.*' -exec test -s "{}/..namedfork/rsrc" \; -print | grep -c .` = $n ] ||
+      fail "Classic files have lost their resource forks in this copy of Tiger (${l#"$r/"}). Choose the Tiger disc or another copy."
+  done
+}
 good_root() {   # what Setup needs afterwards
+  chmod -R u+rwX "$1" 2>/dev/null     # (usr/lib/php is read-only in Tiger, also for its owner: every export failed at the rm)
   # without Tiger's commands (programs under ppcx would find those before this Mac's own: Tiger's "open" can't open anything here) and what is for its kernel
   (cd "$1" && mv usr/sbin/distnoted usr/distnoted && rm -rf bin usr/bin usr/sbin usr/libexec usr/lib/php System/Library/Extensions* System/Library/Perl System/Library/Tcl "System/Library/User Template" \
     && mkdir usr/sbin && mv usr/distnoted usr/sbin/) || fail "Tiger's files are incomplete."
@@ -83,6 +95,7 @@ good_root() {   # what Setup needs afterwards
   [ -e "$r/TruBlueEnvironment.orig" ] && mv -f "$r/TruBlueEnvironment.orig" "$r/TruBlueEnvironment"; rm -f "$r/TBETrace"
   for p in "$1/System/Library/PreferencePanes/Classic.prefPane/Contents/MacOS/Classic.classicus-orig" "${r%Resources}MacOS/Classic Startup.orig"; do [ -e "$p" ] && mv -f "$p" "${p%.*orig}"; done     # a Tiger with Classicus
   good_tbe "$r/TruBlueEnvironment" || fail "This is a different version of Classic than the one in Mac OS X 10.4 for PowerPC."
+  good_files "$1/System/Library/CoreServices/Classic Startup.app"
   for i in "$1/System/Library/PreferencePanes/Classic.prefPane" "$1/System/Library/Frameworks/Carbon.framework" "$1/usr/lib/dyld" "$1/System/Library/CoreServices/SystemVersion.plist"; do
     [ -e "$i" ] || fail "`basename "$i"` is missing there."
   done
@@ -141,5 +154,6 @@ case "$1" in
   check) check "$2" ;;
   get) get "$2" "$3" "$4" "$5" ;;
   export) export_disk "$2" "$3" ;;
+  files) good_files "$2" ;;
   *) echo "usage: classic-tiger check <source> | get <source|-> <folder> [<languages|-> [<base>]] | export <disk> <archive>" >&2; exit 2 ;;
 esac

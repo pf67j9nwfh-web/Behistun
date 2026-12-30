@@ -5,15 +5,36 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdio.h>
 #include <dlfcn.h>
+
 int main(void) {
-    AXUIElementRef sys = AXUIElementCreateSystemWide(); CFTypeRef app = NULL, el = NULL, role = NULL; pid_t p = 0; AXError e;
+    AXUIElementRef sys = AXUIElementCreateSystemWide();
+    CFTypeRef app = NULL, el = NULL, role = NULL;
+    pid_t p = 0;
+    AXError e;
     char b[256] = "";
-    ProcessSerialNumber psn = { 0, 0 }; unsigned char flag = 0; int r;
-    int (*gfp2)(ProcessSerialNumber *, unsigned char *) = (int (*)(ProcessSerialNumber *, unsigned char *))dlsym(RTLD_DEFAULT, "_SLPSGetFrontProcess");
+    ProcessSerialNumber psn = {0, 0};
+    unsigned char flag = 0;
+    int r;
+    int (*gfp2)(ProcessSerialNumber *, unsigned char *) =
+        (int (*)(ProcessSerialNumber *, unsigned char *))dlsym(RTLD_DEFAULT, "_SLPSGetFrontProcess");
     int (*gfp1)(ProcessSerialNumber *) = (int (*)(ProcessSerialNumber *))dlsym(RTLD_DEFAULT, "SLPSGetFrontProcess");
-    OSStatus (*gpid)(const ProcessSerialNumber *, pid_t *) = (OSStatus (*)(const ProcessSerialNumber *, pid_t *))dlsym(RTLD_DEFAULT, "GetProcessPID");
-    if (gfp2) { r = gfp2(&psn, &flag); p = -1; if (!r && gpid) r = gpid(&psn, &p) ? -2 : 0; printf("_SLPSGetFrontProcess (2): psn %u.%u flag %u -> pid %d (%d)\n", (unsigned)psn.highLongOfPSN, (unsigned)psn.lowLongOfPSN, flag, (int)p, r); }
-    if (gfp1) { psn.highLongOfPSN = psn.lowLongOfPSN = 0; r = gfp1(&psn); p = -1; if (!r && gpid) gpid(&psn, &p); printf("SLPSGetFrontProcess: psn %u.%u -> pid %d (%d)\n", (unsigned)psn.highLongOfPSN, (unsigned)psn.lowLongOfPSN, (int)p, r); }
+    OSStatus (*gpid)(const ProcessSerialNumber *, pid_t *) =
+        (OSStatus (*)(const ProcessSerialNumber *, pid_t *))dlsym(RTLD_DEFAULT, "GetProcessPID");
+    if (gfp2) {
+        r = gfp2(&psn, &flag);
+        p = -1;
+        if (!r && gpid) r = gpid(&psn, &p) ? -2 : 0;
+        printf("_SLPSGetFrontProcess (2): psn %u.%u flag %u -> pid %d (%d)\n", (unsigned)psn.highLongOfPSN,
+            (unsigned)psn.lowLongOfPSN, flag, (int)p, r);
+    }
+    if (gfp1) {
+        psn.highLongOfPSN = psn.lowLongOfPSN = 0;
+        r = gfp1(&psn);
+        p = -1;
+        if (!r && gpid) gpid(&psn, &p);
+        printf("SLPSGetFrontProcess: psn %u.%u -> pid %d (%d)\n", (unsigned)psn.highLongOfPSN,
+            (unsigned)psn.lowLongOfPSN, (int)p, r);
+    }
     p = 0;
     e = AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute, &app);
     if (app) AXUIElementGetPid(app, &p);

@@ -10,7 +10,7 @@
 # when there is one, else to a list of the pages made at the end; with none, the link is dropped.
 # Each page also gets an anchor "bhp:<path in the book>" for an app that asks for a page
 # (AHGotoPage); the one asked for goes in target.js beside the book. Prints the page to open.
-# Runs with Python 2.6 (Behistun's rpython) or 3.
+# Runs with Python 2.5 or 2.6 (Behistun's rpython) or 3.
 import os, posixpath, re, shutil, sys
 
 HREF = re.compile(r'''(\s(?:href|src)\s*=\s*)(["'])(.*?)\2''', re.I | re.S)
@@ -96,7 +96,7 @@ def main():
     # the place an app asked for: Behistun writes it into target.js before opening the book (a file
     # URL's #fragment does not survive /usr/bin/open)
     go = '<script src="target.js"></script><script>if (window.bhTarget) location.hash = window.bhTarget;</script>\n'
-    open(os.path.join(out, 'target.js'), 'wb').write(b'var bhTarget = "";\n')
+    open(os.path.join(out, 'target.js'), 'wb').write('var bhTarget = "";\n'.encode('ascii'))
     open(dst, 'wb').write(('<html><head>%s</head><body>\n%s%s</body></html>\n' % (head, ''.join(body), go)).encode('latin-1'))
     print(dst)
 

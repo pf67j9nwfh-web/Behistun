@@ -6,11 +6,11 @@
 	<dict>
 		<key>Resources/Assets.car</key>
 		<data>
-		KlD7sPkzhYCYfh6Dsa0cxHbEuGA=
+		FoN/aCLdh62c896l8d1+V9dnVxo=
 		</data>
 		<key>Resources/BehistunPanel.icns</key>
 		<data>
-		aoFeBAOTcV4vTnZvdOOzxEel8Yk=
+		QJdEIjgBExI2QAkrK8i/+JxUqJs=
 		</data>
 		<key>Resources/Restorer/LICENSE</key>
 		<data>
@@ -39,6 +39,10 @@
 		<key>Resources/Restorer/espn.js</key>
 		<data>
 		U7g+KohVDoT7s19VU9QQ0gR6cuU=
+		</data>
+		<key>Resources/Restorer/flight-combo.js</key>
+		<data>
+		G3A0acc6bpubYglZdBOMFr/FvdE=
 		</data>
 		<key>Resources/Restorer/flight.js</key>
 		<data>
@@ -102,7 +106,7 @@
 		</data>
 		<key>Resources/widgethost.py</key>
 		<data>
-		e6Mrklys5yqqsXo2jZl61B9C8d8=
+		VSAKzNlTeRamfKTUPhAn8Liwb8s=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -111,14 +115,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			TFShd/9tq0R0t/6YvcjzEddgR+yRy1gbPGP/dzQZV5o=
+			Yi4Mar+jtbxvcvAfbLH9LFHGaOVpZvR93s3UJRJ+VF0=
 			</data>
 		</dict>
 		<key>Resources/BehistunPanel.icns</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			6p6WanP/BPGQ0b9tGVbFflM//CwqRdL5Bu42geRZwjk=
+			9+/Kl775a81QpX1DBoDpggCgnKkuvIRBeeda8IvmL60=
 			</data>
 		</dict>
 		<key>Resources/Restorer/LICENSE</key>
@@ -168,6 +172,13 @@
 			<key>hash2</key>
 			<data>
 			karOBvU/1QcBG8HbFnEIcEV+rMWHX7k3JDkBvdbJ6so=
+			</data>
+		</dict>
+		<key>Resources/Restorer/flight-combo.js</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			EIrMK/+x8V9Vb+C01X9gcfklbZo1VFX/5hxoOQb/zNg=
 			</data>
 		</dict>
 		<key>Resources/Restorer/flight.js</key>
@@ -279,7 +290,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			XbHyHjEvnxsz506CR8kA3txt9eB4YngzwT4vjMpH+4s=
+			1bzqlnZT6vyPydnaF6QVCvZDv8SUXHLBWz57YaXO3qw=
 			</data>
 		</dict>
 	</dict>

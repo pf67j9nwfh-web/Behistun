@@ -14,6 +14,10 @@ checksums), import_java_from_media.sh (Behistun-Java-PPC.tar.gz from Apple's ins
 /Library/Behistun/tools/install_java.sh (the install). Then Java programs run with
 /Library/Behistun/rjava (rjava -version; rjava -j 1.4 / -j 1.3 for the older versions).
 
+For Behistun Subsystem for 64-bit PowerPC Mac OS X (Leopard), Setup has the same step: Java 5 (1.5.0_30) comes
+with Leopard's updates, and 1.3.1 and 1.4.2 are added next to it (tools/install_java.sh --leopard ARCHIVE;
+rjava --leopard -j 1.4 -version).
+
 Without Internet access, an install DVD image works as well:
   ./import_java_from_media.sh "Mac OS X Leopard Install DVD.iso"     -> Java 1.4.2_16, 1.5.0_13
 Disc images are attached read-only. A Tiger DVD carries Java 1.3.1_15 (stops at start under Behistun;

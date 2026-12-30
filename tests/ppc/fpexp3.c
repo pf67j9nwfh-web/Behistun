@@ -2,7 +2,12 @@
 #include <stdio.h>
 #include <math.h>
 static volatile double big = 1e4, v = 123.456;
-#define T(what, stmt) do { stmt; printf("after %-10s exp %g\n", what, exp(big)); } while (0)
+#define T(what, stmt)                                   \
+    do {                                                \
+        stmt;                                           \
+        printf("after %-10s exp %g\n", what, exp(big)); \
+    } while (0)
+
 int main(void) {
     char b[200];
     T("nothing", (void)0);
@@ -18,7 +23,10 @@ int main(void) {
     T("%f inf", snprintf(b, sizeof b, "%f", INFINITY));
     T("exp", (void)exp(big));
     printf("%g %g\n", exp(big), exp(big));
-    {   double e = exp(big), s = sqrt(1e6); printf("pair %g %g\n", e, s); }
+    {
+        double e = exp(big), s = sqrt(1e6);
+        printf("pair %g %g\n", e, s);
+    }
     printf("direct %.6f %.6f\n", exp(big), sqrt(1e6));
     return 0;
 }

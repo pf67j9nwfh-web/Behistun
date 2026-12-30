@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run a PowerPC Mac OS X program (Mach-O, CFM/PEF or an .app bundle) with ppcx, Behistun's native
-# PowerPC translator, on Snow Leopard's own PowerPC system in $ROOT.
+# PowerPC translator, on Snow Leopard's own PowerPC system in $ROOT, or on Leopard's in $ROOT/Leopard,
+# which has 64-bit PowerPC code too (ppcx64).
 # Usage: behistun /path/to/ppc_binary_or_App.app [args...]
 # (no program, or an empty name - a shell variable that was not set: ppcx only said ": cannot open")
 if [ -z "$1" ]; then
@@ -8,8 +9,16 @@ if [ -z "$1" ]; then
   exit 64
 fi
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+# (a link to it in the PATH: /usr/local/bin/behistun)
+oah_me=$0
+while [ ! -x "$ROOT/ppcx" ] && [ -L "$oah_me" ]; do
+  t=$(readlink "$oah_me"); case "$t" in /*) ;; *) t="$ROOT/$t";; esac
+  oah_me=$t; ROOT="$(cd "$(dirname "$oah_me")" && pwd -P)"
+done
+# (started through its link in the Leopard subsystem's folder, by a program that runs there: stay there)
+case "$ROOT" in */Leopard) ROOT="${ROOT%/Leopard}"; export OAH_USE_LEOPARD=1;; esac
 [ -z "$LANG" ] && [ -z "$LC_ALL" ] && export LANG=en_US.UTF-8
-F=$ROOT/System/Library/Frameworks
+SYS=$ROOT; F=$SYS/System/Library/Frameworks
 # Settings chosen in Behistun Launcher (App Settings): ~/Library/Application Support/Behistun/Settings,
 # global.env for every app and apps/<key>.env for one (key: the bundle's CFBundleIdentifier, else
 # its file name; a flat Carbon app's or a tool's file name). Lines NAME=value (OAH_*, PPCX_*, VC_*
@@ -27,9 +36,9 @@ oah_settings() {
     for f in "$b/Contents/Info.plist" "$b/Contents/Info-macos.plist"; do
       [ -f "$f" ] && id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$f" 2>/dev/null | grep -v "^Error") && [ -n "$id" ] && break
     done
-    k=${id:-$(basename "$b")}
+    k=${id:-$(basename -- "$b")}
   else
-    k=$(basename "$p")
+    k=$(basename -- "$p")
   fi
   k=${k//\//_}
   local -a names=() vals=()
@@ -39,6 +48,8 @@ oah_settings() {
       line=${line%$'\r'}; line=${line#export }
       case "$line" in ''|'#'*) continue;; esac
       n=${line%%=*}; v=${line#*=}
+      # (its name before there were more choices than on and off)
+      [ "$n" = PPCX_NO_NETWORK ] && { n=PPCX_NETWORK; case "$v" in ''|0|-) v=all;; *) v=mac;; esac; }
       [[ "$n" =~ ^(OAH|PPCX|VC)_[A-Z0-9_]+$ ]] || continue
       local i found=-1
       for i in "${!names[@]}"; do [ "${names[$i]}" = "$n" ] && found=$i; done
@@ -54,6 +65,18 @@ oah_settings() {
   done
   [ -n "$applied" ] && echo "[behistun] settings ($k):$applied" >&2
 }
+# a command's name alone (behistun ppctool): as a shell finds it, once it is not a file here
+case "$1" in */*) ;; *) if [ ! -e "$1" ] && t=$(type -P -- "$1"); then shift; set -- "$t" "$@"; fi;; esac
+# A Behistun Launcher wrapper (/Applications/Behistun/Name.app, whose executable is a native launcher)
+# given here runs the PowerPC app it stands for (its Info.plist's BehistunGuestApp: a bundle or a bare
+# CFM application) instead of being refused as an Intel program. Unwrap before oah_settings so per-app
+# settings are looked up under the guest app's bundle ID rather than the wrapper's.
+if [ -d "$1" ] && [ -f "$1/Contents/Info.plist" ] &&
+   oah_g=$(/usr/libexec/PlistBuddy -c "Print :BehistunGuestApp" "$1/Contents/Info.plist" 2>/dev/null) &&
+   [ -n "$oah_g" ] && [ "$oah_g" != "${1%/}" ]; then
+  echo "behistun: $(basename -- "$1") is a Behistun launcher; running $oah_g" >&2
+  shift; set -- "$oah_g" "$@"
+fi
 oah_settings "$1"
 # A shell script given directly (Wireshark's bin/tshark, bin/capinfos: they set DYLD_LIBRARY_PATH and
 # exec the PowerPC tshark-bin): run it with ROOT/native/bash and libppcexec.dylib, as Snow Leopard ran
@@ -67,23 +90,6 @@ if [ -f "$1" ] && [ "$(head -c 2 "$1" 2>/dev/null)" = "#!" ] && [ -z "$OAH_NO_SC
       exec "$ROOT/native/bash" "$s" "$@";;
   esac
 fi
-export XYLD_DISABLE_DOFS=1
-export XYLD_LIBRARY_PATH="$ROOT/usr/lib:$ROOT/usr/lib/system:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries${XYLD_LIBRARY_PATH:+:$XYLD_LIBRARY_PATH}"
-[ -d "$ROOT/usr/X11/lib" ] && export XYLD_LIBRARY_PATH="$XYLD_LIBRARY_PATH:$ROOT/usr/X11/lib"   # Snow Leopard X11 (PowerPC X11 apps)
-export XYLD_FRAMEWORK_PATH="$F:$ROOT/System/Library/PrivateFrameworks:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Print.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Quartz.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/OpenDirectory.framework/Versions/A/Frameworks:$ROOT/System/Library/PrivateFrameworks/CommerceKit.framework/Versions/A/Frameworks${XYLD_FRAMEWORK_PATH:+:$XYLD_FRAMEWORK_PATH}"
-# every umbrella framework's sub-framework folder (Quartz, WebKit, ...) is a search location too
-for d in "$ROOT"/System/Library/Frameworks/*.framework/Versions/A/Frameworks "$ROOT"/System/Library/PrivateFrameworks/*.framework/Versions/A/Frameworks; do
-  case ":$XYLD_FRAMEWORK_PATH:" in *":$d:"*) ;; *) XYLD_FRAMEWORK_PATH="$XYLD_FRAMEWORK_PATH:$d";; esac
-done
-# Guest-toolbox mode: the PowerPC HIToolbox/QD/CoreGraphics run from gtb/ (made by install.sh), their
-# WindowServer (CGS) calls answered by ppcx (cgs.c). It is the default; OAH_NO_GTB=1 runs the root's
-# main frameworks instead.
-[ -z "$OAH_NO_GTB" ] && export OAH_GTB=${OAH_GTB:-1}
-if [ -n "$OAH_GTB" ]; then export XYLD_FRAMEWORK_PATH="$ROOT/gtb/Frameworks:$XYLD_FRAMEWORK_PATH"; fi
-# Retina: windows at 2x when chosen in Behistun Launcher (File > Sharp Text on Retina Displays), or with
-# PPCX_HIDPI=1; CoreUI then draws its 1x artwork through the 2x transform (PPCX_CUISCALE, cgs_retina.h)
-if [ -z "$PPCX_HIDPI" ] && [ "$(defaults read com.behistun Retina 2>/dev/null)" = 1 ]; then export PPCX_HIDPI=1; fi
-[ -n "$PPCX_HIDPI" ] && [ "$PPCX_HIDPI" != 0 ] && export PPCX_CUISCALE=${PPCX_CUISCALE:-1}
 # oah_alert TITLE TEXT: why a program cannot run, shown as an alert when there is no terminal to read it on
 # (started from the Finder, the Dock or the Launcher: the reason otherwise went only to
 # ~/Library/Logs/Behistun and the app's icon just bounced). OAH_NO_ALERT=1: log only.
@@ -92,6 +98,21 @@ oah_alert() {
   /usr/bin/osascript - "$1" "$2" > /dev/null 2>&1 <<"AS" &
 on run argv
   display alert (item 1 of argv) message (item 2 of argv) as critical
+end run
+AS
+}
+# oah_ask_setup TITLE TEXT [64]: the same with a button that opens Behistun Setup, for that subsystem
+oah_ask_setup() {
+  { [ -t 2 ] || [ -n "$OAH_NO_ALERT" ] || [ ! -x /usr/bin/osascript ]; } && return 0
+  /usr/bin/osascript - "$1" "$2" "$3" > /dev/null 2>&1 <<"AS" &
+on run argv
+  set r to display alert (item 1 of argv) message (item 2 of argv) as critical buttons {"Cancel", "Open Setup"} default button 2 cancel button 1
+  set n to "setup" & (item 3 of argv)
+  if application id "io.github.behistun.launcher" is running then
+    do shell script "/usr/bin/osascript -l JavaScript -e 'ObjC.import(\"Foundation\"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately(\"io.github.behistun.launcher." & n & "\", $(), $(), true)'"
+  else
+    do shell script "/usr/bin/open -b io.github.behistun.launcher --args -" & n
+  end if
 end run
 AS
 }
@@ -115,15 +136,6 @@ oah_take_docs() {
 }$urls"
   return 0
 }
-# A Behistun Launcher wrapper (/Applications/Behistun/Name.app, whose executable is a native launcher)
-# given here runs the PowerPC app it stands for (its Info.plist's BehistunGuestApp: a bundle or a bare
-# CFM application) instead of being refused as an Intel program.
-if [ -d "$1" ] && [ -f "$1/Contents/Info.plist" ] &&
-   oah_g=$(/usr/libexec/PlistBuddy -c "Print :BehistunGuestApp" "$1/Contents/Info.plist" 2>/dev/null) &&
-   [ -n "$oah_g" ] && [ "$oah_g" != "${1%/}" ]; then
-  echo "behistun: $(basename "$1") is a Behistun launcher; running $oah_g" >&2
-  shift; set -- "$oah_g" "$@"
-fi
 # A path that is not there (an app moved or deleted since its Launcher wrapper was made): say so, with an
 # alert when there is no terminal, rather than ppcx's "cannot open" alone. (A bare name is left to ppcx.)
 case "$1" in
@@ -133,7 +145,7 @@ case "$1" in
   fi
   if [ ! -e "$1" ]; then
     echo "behistun: $1: no such file or application" >&2
-    oah_alert "$(basename "${1%/}" .app) cannot be found" "Nothing is at $1 any more. If the application was moved or renamed, open it from its new place (and make its launcher again in Behistun Launcher)."
+    oah_alert "$(basename -- "${1%/}" .app) cannot be found" "Nothing is at $1 any more. If the application was moved or renamed, open it from its new place (and make its launcher again in Behistun Launcher)."
     exit 66
   fi;;
 esac
@@ -146,7 +158,7 @@ if [ -d "$1" ]; then
   if [ ! -r "$B" ] || [ ! -x "$B" ]; then
     t="$B"; [ -L "$B" ] && t=$(/usr/bin/stat -f %Y "$B")
     echo "behistun: $t cannot be read by this account ($(id -un)): its permissions allow its owner only." >&2
-    oah_alert "$(basename "$B" .app) cannot be opened" "$t can be read only by its owner, not by this account ($(id -un)). Copy it to /Applications, or give everyone Read access in its Get Info window."
+    oah_alert "$(basename -- "$B" .app) cannot be opened" "$t can be read only by its owner, not by this account ($(id -un)). Copy it to /Applications, or give everyone Read access in its Get Info window."
     exit 77
   fi
   for pl in "$B/Contents/Info.plist" "$B/Contents/Info-macos.plist"; do
@@ -154,7 +166,7 @@ if [ -d "$1" ]; then
     [ -f "$pl" ] && X=$(/usr/libexec/PlistBuddy -c "Print :BehistunOriginalExecutable" "$pl" 2>/dev/null) && [ -n "$X" ] && break
     [ -f "$pl" ] && X=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$pl" 2>/dev/null) && [ -n "$X" ] && break
   done
-  [ -z "$X" ] && X=$(basename "$B" .app)
+  [ -z "$X" ] && X=$(basename -- "$B" .app)
   # A bundle reached through a symlink (apps/Keynote.app -> /Applications/iWork '09/Keynote.app) runs
   # from its real path. Otherwise CFBundle resolves the link for the main bundle's path while other
   # paths keep it: Keynote's theme chooser compares the two and showed no theme previews. A patched
@@ -211,8 +223,24 @@ oah_classic_part() {
   fi
   [ -f "$1" ] && oah_is_cfm "$1" && oah_type_appl "$1"
 }
+# The PowerPC code an executable has: ARCHS is 32, 64, "32 64", or empty for none (Skitch's i386-only build, a
+# wrapper's own x86_64 launcher). What is not Mach-O (CFM, a script) counts as 32.
+oah_archs() {
+  local w i n p32= p64=
+  w=($(head -c 656 "$1" 2>/dev/null | od -An -v -tx1 | tr -d ' \n' | sed 's/......../& /g'))
+  case "${w[0]}" in
+    cefaedfe|cffaedfe) ;;
+    feedfacf) [ "${w[1]}" = 01000012 ] && p64=64;;
+    cafebabe)
+      n=$((0x${w[1]:-0})); [ "$n" -gt 0 ] && [ "$n" -lt 32 ] || { n=0; p32=32; }
+      for ((i = 0; i < n; i++)); do case "${w[$((2 + 5 * i))]}" in 00000012) p32=32;; 01000012) p64=64;; esac; done;;
+    *) p32=32;;
+  esac
+  ARCHS="$p32${p32:+${p64:+ }}$p64"
+}
 CLASSIC="$ROOT/native/Behistun Subsystem for Classic.app"
 HAVE_X=; [ -d "$F/Carbon.framework" ] && HAVE_X=1
+HAVE_L=; [ -d "$ROOT/Leopard/System/Library/Frameworks/Carbon.framework" ] && [ -x "$ROOT/Leopard/ppcx64" ] && HAVE_L=1
 if [ -f "$1" ] && [ -z "$OAH_ALLOW_CLASSIC" ]; then
   # for Mac OS 9 only: a program without PowerPC code (68K: only its Finder type tells), or one that links
   # InterfaceLib instead of CarbonLib. Mac OS X ran those only inside the Classic environment. OAH_ALLOW_CLASSIC=1 starts it here anyway.
@@ -222,19 +250,58 @@ if [ -f "$1" ] && [ -z "$OAH_ALLOW_CLASSIC" ]; then
   elif oah_type_appl "$1"; then
     case "$(head -c 4 "$1" | od -An -tx1 | tr -d " \n")" in feedface|cefaedfe|cafebabe|feedfacf|cffaedfe) ;; *) only=1;; esac
   fi
-  if [ -n "$only" ] || { { [ "$OAH_USE_CLASSIC" = 1 ] || [ -z "$HAVE_X" ]; } && oah_classic_part "$1"; }; then
+  if [ -n "$only" ] || { { [ "$OAH_USE_CLASSIC" = 1 ] || [ -z "$HAVE_X$HAVE_L" ]; } && oah_classic_part "$1"; }; then
     [ -d "$CLASSIC" ] && oah_to_classic "${B:-$1}" "${@:2}"
-    echo "behistun: $(basename "$1") is a Mac OS 9 application: it needs Behistun Subsystem for Classic, which is not installed." >&2
-    oah_alert "$(basename "$1") needs Behistun Subsystem for Classic" "It is a Mac OS 9 application, and Behistun Subsystem for Classic is not installed on this Mac. Please reinstall Behistun to get it."
+    echo "behistun: $(basename -- "$1") is a Mac OS 9 application: it needs Behistun Subsystem for Classic, which is not installed." >&2
+    oah_alert "$(basename -- "$1") needs Behistun Subsystem for Classic" "It is a Mac OS 9 application, and Behistun Subsystem for Classic is not installed on this Mac. Please reinstall Behistun to get it."
     exit 86
   fi
 fi
-if [ -z "$HAVE_X" ]; then
-  n=$(basename "${B:-$1}" .app)
-  echo "behistun: $n is a Mac OS X application: it needs Behistun Subsystem for 32-bit Mac OS X PowerPC, which is not installed (Behistun Launcher, File > Behistun Setup)." >&2
-  oah_alert "$n needs Behistun Subsystem for 32-bit Mac OS X PowerPC" "It is a Mac OS X application for PowerPC Macs, and that subsystem is not installed on this Mac. To install it, open Behistun Launcher and choose Behistun Setup from the File menu."
+# Which subsystem: 64-bit code needs Leopard's, and a program with both kinds runs as 64-bit there, as a G5 ran it,
+# unless its bundle puts the 32-bit code first (LSArchitecturePriority). A program with 32-bit code only runs on Snow
+# Leopard's system unless only Leopard's is installed. OAH_USE_LEOPARD=1 or 0 (Application Settings, "Always Open in"
+# in the Launcher) chooses for any that both can run.
+oah_archs "$1"
+# (a screen saver's host has a setting of its own. Leopard's ScreenSaver framework is 32-bit too)
+case "$1" in */"Behistun Saver Host.app"/*) OAH_USE_LEOPARD=${OAH_SAVER_LEOPARD:-0};;
+  "$ROOT"/Leopard/*) OAH_USE_LEOPARD=1;; "$ROOT"/Developer/*|"$ROOT"/usr/*) OAH_USE_LEOPARD=0;; esac   # (Xcode 3 of each subsystem)
+WANT64=
+case "$ARCHS" in *64)
+  WANT64=1
+  [ "$ARCHS" != 64 ] && [ -n "$B" ] && [ "$(/usr/libexec/PlistBuddy -c "Print :LSArchitecturePriority" "$B/Contents/Info.plist" 2>/dev/null | grep -Ewo -m1 'ppc|ppc64')" = ppc ] && WANT64=;;
+esac
+USE_L=
+if [ -n "$HAVE_L" ] && { [ "$OAH_USE_LEOPARD" = 1 ] || [ -z "$HAVE_X" ] || [ "$ARCHS" = 64 ] || { [ -n "$WANT64" ] && [ "$OAH_USE_LEOPARD" != 0 ]; }; }; then USE_L=1; fi
+if [ -z "$USE_L" ] && { [ -z "$HAVE_X" ] || [ "$ARCHS" = 64 ]; }; then
+  n=$(basename -- "${B:-$1}" .app); s="Behistun Subsystem for 32-bit PowerPC Mac OS X"; [ "$ARCHS" = 64 ] && s="Behistun Subsystem for 64-bit PowerPC Mac OS X"
+  echo "behistun: $n is a Mac OS X application: it needs $s, which is not installed (Behistun Launcher, File > Behistun Setup)." >&2
+  oah_ask_setup "$n needs $s" "$([ "$ARCHS" = 64 ] && echo "It has only 64-bit PowerPC code, and" || echo "It is a Mac OS X application for PowerPC Macs, and") that subsystem is not installed on this Mac. Behistun Setup installs it from a Mac OS X $([ "$ARCHS" = 64 ] && echo "10.5 Leopard" || echo "10.6 Snow Leopard") installation disc, or a disc image of one." $([ "$ARCHS" = 64 ] && echo 64)
   exit 78
 fi
+[ -n "$USE_L" ] && { SYS="$ROOT/Leopard"; F=$SYS/System/Library/Frameworks; }
+export XYLD_DISABLE_DOFS=1
+[ -z "$OAH_NO_GTB" ] && export OAH_GTB=${OAH_GTB:-1}
+if [ -n "$USE_L" ]; then
+  # Leopard's dyld finds everything where the programs name it. (A Snow Leopard program that starts one hands on its paths.)
+  export OAH_USE_LEOPARD=1; unset XYLD_LIBRARY_PATH XYLD_FRAMEWORK_PATH
+else
+unset OAH_USE_LEOPARD
+export XYLD_LIBRARY_PATH="$ROOT/usr/lib:$ROOT/usr/lib/system:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries${XYLD_LIBRARY_PATH:+:$XYLD_LIBRARY_PATH}"
+[ -d "$ROOT/usr/X11/lib" ] && export XYLD_LIBRARY_PATH="$XYLD_LIBRARY_PATH:$ROOT/usr/X11/lib"   # Snow Leopard X11 (PowerPC X11 apps)
+export XYLD_FRAMEWORK_PATH="$F:$ROOT/System/Library/PrivateFrameworks:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Print.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Quartz.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/OpenDirectory.framework/Versions/A/Frameworks:$ROOT/System/Library/PrivateFrameworks/CommerceKit.framework/Versions/A/Frameworks${XYLD_FRAMEWORK_PATH:+:$XYLD_FRAMEWORK_PATH}"
+# every umbrella framework's sub-framework folder (Quartz, WebKit, ...) is a search location too
+for d in "$ROOT"/System/Library/Frameworks/*.framework/Versions/A/Frameworks "$ROOT"/System/Library/PrivateFrameworks/*.framework/Versions/A/Frameworks; do
+  case ":$XYLD_FRAMEWORK_PATH:" in *":$d:"*) ;; *) XYLD_FRAMEWORK_PATH="$XYLD_FRAMEWORK_PATH:$d";; esac
+done
+# Guest-toolbox mode: the PowerPC HIToolbox/QD/CoreGraphics run from gtb/ (made by install.sh), their
+# WindowServer (CGS) calls answered by ppcx (cgs.c). It is the default; OAH_NO_GTB=1 runs the root's
+# main frameworks instead.
+if [ -n "$OAH_GTB" ]; then export XYLD_FRAMEWORK_PATH="$ROOT/gtb/Frameworks:$XYLD_FRAMEWORK_PATH"; fi
+fi
+# Retina: windows at 2x when chosen in Behistun Launcher (File > Sharp Text on Retina Displays), or with
+# PPCX_HIDPI=1; CoreUI then draws its 1x artwork through the 2x transform (PPCX_CUISCALE, cgs_retina.h)
+if [ -z "$PPCX_HIDPI" ] && [ "$(defaults read com.behistun Retina 2>/dev/null)" = 1 ]; then export PPCX_HIDPI=1; fi
+[ -n "$PPCX_HIDPI" ] && [ "$PPCX_HIDPI" != 0 ] && export PPCX_CUISCALE=${PPCX_CUISCALE:-1}
 # DYLD_* settings from the caller are meant for the PowerPC program (on Snow Leopard the same
 # process ran it; Wireshark's launcher script sets DYLD_LIBRARY_PATH to its bundled libraries):
 # hand them to the guest dyld, ahead of the Snow Leopard paths, and keep them from the translator.
@@ -263,7 +330,7 @@ oah_needs_x11() {
   local exe="$1" b="$2" f
   if [ -f "$exe" ]; then
     case "$(head -c 4 "$exe" 2>/dev/null | od -An -tx1 | tr -d ' \n')" in
-      feedface|cafebabe)
+      feedface|feedfacf|cafebabe)
         head -c 262144 "$exe" 2>/dev/null | LC_ALL=C grep -q -E "/(usr/X11R?6?|opt/X11|sw)/lib/libX11\.[0-9.]*dylib|libgtk-x11" && return 0;;
     esac
   fi
@@ -278,7 +345,7 @@ oah_needs_x11() {
   return 1
 }
 oah_x11_app_name() {
-  if [ -n "$B" ]; then basename "$B" .app; else basename "$1"; fi
+  if [ -n "$B" ]; then basename -- "$B" .app; else basename -- "$1"; fi
 }
 if [ -z "$OAH_NO_X11START" ] && ! oah_x_live "$DISPLAY" && oah_needs_x11 "$1" "$B"; then
   if [ -d /Applications/Utilities/XQuartz.app ] || [ -x /opt/X11/bin/Xquartz ]; then
@@ -322,7 +389,7 @@ AS
   fi
 fi
 # Per-app settings an app cannot run without (an explicit setting in the environment wins).
-case "$(basename "$OAH_GUEST_EXE")" in
+case "$(basename -- "$OAH_GUEST_EXE")" in
   # Kid Pix Deluxe 4 refuses to start without a 16-bit ("thousands of colors") screen, which
   # macOS no longer offers: report the main screen as 16 bpp to it (windows stay 32 bpp).
   "Kid Pix Deluxe 4"*) export OAH_GD_DEPTH="${OAH_GD_DEPTH:-16}";;
@@ -339,38 +406,23 @@ if oah_is_cfm "$1"; then
   if oah_take_docs "$@"; then set --; fi
   set -- "$F/Carbon.framework/Versions/A/Support/LaunchCFMApp" "$oah_app" "$@"
 fi
-# The translator only takes PowerPC code: an executable without a PowerPC slice (Skitch's i386-only
-# build, a wrapper's own x86_64 launcher) would start the PowerPC dyld on Intel bytes and crash. Say so and stop (exit 86, as for Classic).
-# OAH_ALLOW_NOPPC=1 tries anyway.
-oah_has_ppc() {
-  local m n i c
-  m=$(head -c 4 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  case "$m" in
-    cefaedfe|cffaedfe) return 1;;
-    cafebabe)
-      n=$((0x$(head -c 8 "$1" | tail -c 4 | od -An -tx1 | tr -d ' \n')))
-      [ "$n" -gt 0 ] && [ "$n" -lt 32 ] || return 0
-      for ((i = 0; i < n; i++)); do
-        c=$(dd if="$1" bs=1 skip=$((8 + 20 * i)) count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
-        [ "$c" = 00000012 ] && return 0
-      done
-      return 1;;
-  esac
-  return 0
-}
 # A guest system program (Snow Leopard's AppleSpell.service, started for the spell checker) is the
 # guest tree's copy, with a PowerPC slice: the translator opens that one, not this Mac's program at
 # the same path.
 oah_chk="$1"
-case "$1" in /System/*|/usr/*) [ -f "$ROOT$1" ] && oah_chk="$ROOT$1";; esac
-if [ -z "$OAH_ALLOW_NOPPC" ] && [ -f "$oah_chk" ] && ! oah_has_ppc "$oah_chk"; then
-  echo "behistun: $(basename "$1") has no PowerPC code (it is an Intel program): Behistun translates PowerPC programs only." >&2
+case "$1" in /System/*|/usr/*) [ -f "$SYS$1" ] && oah_chk="$SYS$1";; esac
+oah_archs "$oah_chk"
+# (an executable without PowerPC code would start the PowerPC dyld on Intel bytes and crash: say so and stop, exit 86, as
+# for Classic. OAH_ALLOW_NOPPC=1 tries anyway.)
+if [ -z "$OAH_ALLOW_NOPPC" ] && [ -f "$oah_chk" ] && [ -z "$ARCHS" ]; then
+  echo "behistun: $(basename -- "$1") has no PowerPC code (it is an Intel program): Behistun translates PowerPC programs only." >&2
   echo "behistun: open a 64-bit Intel program directly; a 32-bit-only one needs macOS 10.14 or earlier." >&2
-  oah_alert "$(basename "$1") has no PowerPC code" "It is an Intel program; Behistun translates PowerPC programs only. Open a 64-bit Intel program directly; a 32-bit-only one needs macOS 10.14 or earlier."
+  oah_alert "$(basename -- "$1") has no PowerPC code" "It is an Intel program; Behistun translates PowerPC programs only. Open a 64-bit Intel program directly; a 32-bit-only one needs macOS 10.14 or earlier."
   exit 86
 fi
-# ppcx: the native PowerPC translator (translator/, installed as $ROOT/ppcx)
-[ -x "$ROOT/ppcx" ] || { echo "behistun: $ROOT/ppcx is missing: run install.sh again" >&2; exit 69; }
+# ppcx: the native PowerPC translator (translator/, installed as $ROOT/ppcx); ppcx64 for 64-bit code
+X=ppcx; [ "$USE_L$WANT64" = 11 ] && X=ppcx64
+[ -x "$SYS/$X" ] || { echo "behistun: $SYS/$X is missing: run install.sh again" >&2; exit 69; }
 unset OAH_ENGINE OAH_TRANSLATE_LINK   # (settings of the Rosetta engine, removed in December 2026)
-export PPCX_ROOT="$ROOT"
-exec "$ROOT/ppcx" "$@"
+export PPCX_ROOT="$SYS"
+exec "$SYS/$X" "$@"

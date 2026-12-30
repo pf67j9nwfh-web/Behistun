@@ -17,6 +17,9 @@ except ImportError: from urllib.parse import unquote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if not os.path.isdir(os.path.join(ROOT, 'System')) and os.path.isdir('/Library/Behistun/System'): ROOT = '/Library/Behistun'   # (run from the source tree)
+# the system a package sees and adds to: Snow Leopard's, or Leopard's if only that subsystem is installed
+LEO = not os.path.isdir(os.path.join(ROOT, 'System')) and os.path.isdir(os.path.join(ROOT, 'Leopard', 'System'))
+GUEST = LEO and os.path.join(ROOT, 'Leopard') or ROOT
 SHIM = os.path.join(ROOT, 'native', 'installer-shim')
 
 SYSCTL = {   # a Snow Leopard Rosetta process on a PowerPC-presenting Mac
@@ -24,7 +27,7 @@ SYSCTL = {   # a Snow Leopard Rosetta process on a PowerPC-presenting Mac
     'hw.cputype': 18, 'hw.cpusubtype': 10, 'hw.ncpu': 2, 'hw.memsize': 4294967296,
     'hw.cpufrequency': 2000000000, 'hw.cpufrequency_max': 2000000000, 'hw.busfrequency': 800000000,
     'hw.physmem': 2147483648, 'hw.machine': 'Power Macintosh', 'hw.model': 'PowerMac',
-    'kern.osrelease': '10.8.0', 'kern.ostype': 'Darwin', 'hw.l2cachesize': 4194304,
+    'kern.osrelease': LEO and '9.8.0' or '10.8.0', 'kern.ostype': 'Darwin', 'hw.l2cachesize': 4194304,
 }
 
 JS_PRELUDE = r'''
@@ -51,7 +54,7 @@ function __cmpv(a, b) {
 var __SYSCTL = %(sysctl)s;
 var __TARGET = %(target)s;
 var system = {
-    version: { ProductVersion: '10.6.8', ProductBuildVersion: '10K549', ProductName: 'Mac OS X' },
+    version: { ProductVersion: '%(osv)s', ProductBuildVersion: '%(osb)s', ProductName: 'Mac OS X' },
     compareVersions: __cmpv,
     sysctl: function (n) { return (n in __SYSCTL) ? __SYSCTL[n] : null; },
     gestalt: function (s) { if (s == 'sysa') return 2; if (s == 'cput') return 0x10c; return null; },
@@ -75,7 +78,7 @@ var system = {
     applications: { fromPID: function () { return null; }, all: function () { return []; } },
 };
 var __target = {
-    mountpoint: __TARGET, systemVersion: { ProductVersion: '10.6.8' }, availableKilobytes: %(freek)s,
+    mountpoint: __TARGET, systemVersion: { ProductVersion: '%(osv)s' }, availableKilobytes: %(freek)s,
     receiptForIdentifier: function (id) {
         var r = __plist(__TARGET.replace(/\/$/, '') + '/Library/Receipts/' + id + '.pkg/Contents/Info.plist');
         return r;
@@ -162,7 +165,7 @@ def plan_from_dist(mpkg, dist, target):
     # (distributions compare it with byte counts - iWork '09's "1.2 GB" check is 1073741824 * 1.2 -
     # and passed on real Macs: the free space in bytes, as 10.6's Installer evidently gave)
     freek = st.f_bavail * st.f_frsize
-    js = (JS_PRELUDE % { 'sysctl': json.dumps(SYSCTL), 'target': json.dumps(target), 'guest': json.dumps(ROOT), 'freek': freek }) + scripts + \
+    js = (JS_PRELUDE % { 'sysctl': json.dumps(SYSCTL), 'target': json.dumps(target), 'guest': json.dumps(GUEST), 'osv': LEO and '10.5.8' or '10.6.8', 'osb': LEO and '9L31a' or '10K549', 'freek': freek }) + scripts + \
          (JS_EVAL % { 'choices': json.dumps([dict((k, c[k]) for k in ('id', 'title', 'selected', 'start_selected', 'enabled')) for c in chs]),
                       'checks': json.dumps(checks) })
     fd, jf = tempfile.mkstemp(suffix='.js'); os.write(fd, js.encode('utf-8')); os.close(fd)

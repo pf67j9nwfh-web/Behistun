@@ -3,6 +3,7 @@
    gcc -arch ppc -O1 -o svcq svcq.m -framework Cocoa */
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
+
 static void run(NSString *svc, NSString *text) {
     NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
     [pb declareTypes:[NSArray arrayWithObject:NSStringPboardType] owner:nil];
@@ -12,6 +13,7 @@ static void run(NSString *svc, NSString *text) {
     printf("%-28s ok %d -> '%s'\n", [svc UTF8String], ok, r ? [r UTF8String] : "(none)");
     [pb releaseGlobally];
 }
+
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [NSApplication sharedApplication];

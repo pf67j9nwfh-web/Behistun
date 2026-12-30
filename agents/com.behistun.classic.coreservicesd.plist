@@ -8,6 +8,7 @@
 	</array>
 	<key>ProgramArguments</key>
 	<array>
+		<string>__ROOT__/native/Behistun</string>
 		<string>__ROOT__/ppcx</string>
 		<string>__ROOT__/Classic/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/Support/coreservicesd</string>
 	</array>

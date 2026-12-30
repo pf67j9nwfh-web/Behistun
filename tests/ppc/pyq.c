@@ -9,6 +9,7 @@ int main(int argc, char **argv) {
     char self[1024], script[1100], *av[2];
     snprintf(self, sizeof self, "%s", argv[0]);
     snprintf(script, sizeof script, "%s/pyq.py", dirname(self));
-    av[0] = argv[0]; av[1] = script;
+    av[0] = argv[0];
+    av[1] = script;
     return Py_Main(2, av);
 }

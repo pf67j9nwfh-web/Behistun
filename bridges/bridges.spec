@@ -433,6 +433,7 @@ CoreGraphicsG CGSGetCursorData T:
 CoreGraphicsG CGSGetCursorDataSize T:
 CoreGraphicsG CGSGetCursorScale T:
 CoreGraphicsG CGSGetDisplayAliasList T:
+CoreGraphicsG CGSGetDisplayAddress T:
 CoreGraphicsG CGSGetDisplayBaseAddress T:
 CoreGraphicsG CGSGetDisplayBounds T:
 CoreGraphicsG CGSGetDisplayDepth T:

@@ -6,17 +6,25 @@
 #include <mach/mach_time.h>
 #include <CoreFoundation/CoreFoundation.h>
 
-static double now(void) { struct timeval t; gettimeofday(&t, 0); return t.tv_sec + t.tv_usec / 1e6; }
-static double due; static int n;
+static double now(void) {
+    struct timeval t;
+    gettimeofday(&t, 0);
+    return t.tv_sec + t.tv_usec / 1e6;
+}
+
+static double due;
+static int n;
 
 static void fire(CFRunLoopTimerRef t, void *info) {
-    double late = now() - due; due += 0.1;
+    double late = now() - due;
+    due += 0.1;
     printf("CFRunLoop timer %d: %.1f ms late\n", n, late * 1000);
     if (++n >= 8) CFRunLoopStop(CFRunLoopGetCurrent());
 }
 
 int main(void) {
-    mach_timebase_info_data_t tb; int i;
+    mach_timebase_info_data_t tb;
+    int i;
     mach_timebase_info(&tb);
     for (i = 0; i < 3; i++) {
         double t0 = now();

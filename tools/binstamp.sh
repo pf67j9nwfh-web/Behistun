@@ -11,10 +11,10 @@
 set -e
 R="$(cd "$(dirname "$0")/.." && pwd)"
 ST="$R/bin/SOURCES.sha1"
-ARTS="ppcx gl rlaunch libppcexec.dylib libjavashim.dylib Behistun_Launcher.app prefpanes savers versioncue behistun-kc hfs2hfsplus Behistun_Media.app Behistun_Panel.app ilmbplugins Behistun_Subsystem_for_Classic.app"
+ARTS="ppcx gl rlaunch libppcexec.dylib libjavashim.dylib Behistun_Launcher.app prefpanes savers versioncue behistun-kc hfs2hfsplus Behistun_Media.app Behistun_Panel.app ilmbplugins xcode3 Behistun Behistun_Subsystem_for_Classic.app expected.sha1"
 srcdir() {
   case "$1" in
-    ppcx) echo translator/src translator/build.sh ;;   # the native translator (translator/build.sh, then cp translator/build/ppcx bin/)
+    ppcx) echo translator/src translator/build.sh ;;   # the native translator (translator/build.sh, then cp translator/build/ppcx{,64} bin/)
     gl) echo tools/build_metal_gl.sh third_party ;;   # bin/gl: gl4es and ANGLE (third_party/README.md)
     rlaunch) echo src/rlaunch ;;
     libppcexec.dylib) echo src/ppcexec ;;
@@ -26,15 +26,19 @@ srcdir() {
     ilmbplugins) echo src/ilmbplugins ;;   # bin/ilmbplugins: PowerPC, built on Snow Leopard (src/ilmbplugins/build.sh)
     hfs2hfsplus) echo src/hfs2hfsplus ;;
     Behistun_Launcher.app) echo src/launcher ;;
+    Behistun) echo src/agentstart ;;   # bin/Behistun: never rebuilt (src/agentstart/Behistun.c)
+    xcode3) echo src/xcode3 ;;   # bin/xcode3: commands for Xcode 3 in the 32-bit subsystem (src/xcode3/build.sh)
     prefpanes) echo src/prefpanes ;;
     savers) echo src/savers ;;
     versioncue) echo src/versioncue ;;
+    expected.sha1) echo bridges scripts/mkgtb.sh ;;   # import/expected.sha1: the guest-toolbox overlay's checksums (tools/mkexpected.sh); an old one stops a new install
     *) echo "unknown artifact $1" >&2; exit 2 ;;
   esac
 }
 hashof() {
   local d; d="$(srcdir "$1")"
-  (cd "$R" && find $d -type f ! -name .DS_Store | LC_ALL=C sort | while read -r f; do
+  # (not what Python and the Finder leave there: with bridges/__pycache__ the checksums looked out of date)
+  (cd "$R" && find $d -type f ! -name .DS_Store ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort | while read -r f; do
      printf '%s %s\n' "$(shasum "$f" | cut -c1-40)" "$f"; done) | shasum | cut -c1-40
 }
 recorded() { [ -f "$ST" ] && awk -v a="$1" '$2==a{print $1}' "$ST"; }

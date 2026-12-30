@@ -1,0 +1,76 @@
+raw            1 ch: GetCompressionInfo 0: 20 72617720 id 0, samples/packet 1 bytes/packet 1 bytes/frame 1 bytes/sample 1
+raw            2 ch: GetCompressionInfo 0: 20 72617720 id 0, samples/packet 1 bytes/packet 1 bytes/frame 2 bytes/sample 1
+NONE 8         1 ch: GetCompressionInfo 0: 20 72617720 id 0, samples/packet 1 bytes/packet 1 bytes/frame 1 bytes/sample 1
+NONE 8         2 ch: GetCompressionInfo 0: 20 72617720 id 0, samples/packet 1 bytes/packet 1 bytes/frame 2 bytes/sample 1
+NONE 16        1 ch: GetCompressionInfo 0: 20 74776f73 id -1, samples/packet 1 bytes/packet 2 bytes/frame 2 bytes/sample 2
+NONE 16        2 ch: GetCompressionInfo 0: 20 74776f73 id -1, samples/packet 1 bytes/packet 2 bytes/frame 4 bytes/sample 2
+twos 8         1 ch: GetCompressionInfo 0: 20 72617720 id 0, samples/packet 1 bytes/packet 1 bytes/frame 1 bytes/sample 1
+twos 8         2 ch: GetCompressionInfo 0: 20 72617720 id 0, samples/packet 1 bytes/packet 1 bytes/frame 2 bytes/sample 1
+twos 16        1 ch: GetCompressionInfo 0: 20 74776f73 id -1, samples/packet 1 bytes/packet 2 bytes/frame 2 bytes/sample 2
+twos 16        2 ch: GetCompressionInfo 0: 20 74776f73 id -1, samples/packet 1 bytes/packet 2 bytes/frame 4 bytes/sample 2
+sowt           1 ch: GetCompressionInfo 0: 20 736f7774 id -1, samples/packet 1 bytes/packet 2 bytes/frame 2 bytes/sample 2
+sowt           2 ch: GetCompressionInfo 0: 20 736f7774 id -1, samples/packet 1 bytes/packet 2 bytes/frame 4 bytes/sample 2
+MACE 3:1       1 ch: GetCompressionInfo 0: 20 4d414333 id 3, samples/packet 6 bytes/packet 2 bytes/frame 2 bytes/sample 1
+MACE 3:1       2 ch: GetCompressionInfo 0: 20 4d414333 id 3, samples/packet 6 bytes/packet 2 bytes/frame 4 bytes/sample 1
+MACE 6:1       1 ch: GetCompressionInfo 0: 20 4d414336 id 4, samples/packet 6 bytes/packet 1 bytes/frame 1 bytes/sample 1
+MACE 6:1       2 ch: GetCompressionInfo 0: 20 4d414336 id 4, samples/packet 6 bytes/packet 1 bytes/frame 2 bytes/sample 1
+MACE 3:1 fixed 1 ch: GetCompressionInfo 0: 20 4d414333 id 3, samples/packet 6 bytes/packet 2 bytes/frame 2 bytes/sample 1
+MACE 3:1 fixed 2 ch: GetCompressionInfo 0: 20 4d414333 id 3, samples/packet 6 bytes/packet 2 bytes/frame 4 bytes/sample 1
+IMA 4:1        1 ch: GetCompressionInfo 0: 20 696d6134 id -1, samples/packet 64 bytes/packet 34 bytes/frame 34 bytes/sample 2
+IMA 4:1        2 ch: GetCompressionInfo 0: 20 696d6134 id -1, samples/packet 64 bytes/packet 34 bytes/frame 68 bytes/sample 2
+u-law          1 ch: GetCompressionInfo 0: 20 756c6177 id -1, samples/packet 1 bytes/packet 1 bytes/frame 1 bytes/sample 2
+u-law          2 ch: GetCompressionInfo 0: 20 756c6177 id -1, samples/packet 1 bytes/packet 1 bytes/frame 2 bytes/sample 2
+A-law          1 ch: GetCompressionInfo 0: 20 616c6177 id -1, samples/packet 1 bytes/packet 1 bytes/frame 1 bytes/sample 2
+A-law          2 ch: GetCompressionInfo 0: 20 616c6177 id -1, samples/packet 1 bytes/packet 1 bytes/frame 2 bytes/sample 2
+24 bit         1 ch: GetCompressionInfo 0: 20 696e3234 id -1, samples/packet 1 bytes/packet 3 bytes/frame 3 bytes/sample 2
+24 bit         2 ch: GetCompressionInfo 0: 20 696e3234 id -1, samples/packet 1 bytes/packet 3 bytes/frame 6 bytes/sample 2
+32 bit         1 ch: GetCompressionInfo 0: 20 696e3332 id -1, samples/packet 1 bytes/packet 4 bytes/frame 4 bytes/sample 2
+32 bit         2 ch: GetCompressionInfo 0: 20 696e3332 id -1, samples/packet 1 bytes/packet 4 bytes/frame 8 bytes/sample 2
+float          1 ch: GetCompressionInfo 0: 20 666c3332 id -1, samples/packet 1 bytes/packet 4 bytes/frame 4 bytes/sample 2
+float          2 ch: GetCompressionInfo 0: 20 666c3332 id -1, samples/packet 1 bytes/packet 4 bytes/frame 8 bytes/sample 2
+MACE 3:1       1 ch: converter 0, 11022 frames, 22044 bytes, sum 7a10ee91, peak 32640; -258 -258 -515 -1029 -515 -258 -772 -515
+MACE 3:1       2 ch: converter 0, 11022 frames, 44088 bytes, sum 623cea13, peak 32640; -258 -1 -258 -1 -515 257 -1029 514
+MACE 6:1       1 ch: converter 0, 11022 frames, 22044 bytes, sum 18eaa872, peak 32640; -1 -1 -1 -1 -1 -1 -1 -1
+MACE 6:1       2 ch: converter 0, 11022 frames, 44088 bytes, sum 7f12b856, peak 32640; -1 0 -1 0 -1 0 -1 0
+MACE 3:1 fixed 1 ch: converter 0, 11022 frames, 22044 bytes, sum 7a10ee91, peak 32640; -258 -258 -515 -1029 -515 -258 -772 -515
+MACE 3:1 fixed 2 ch: converter 0, 11022 frames, 44088 bytes, sum 623cea13, peak 32640; -258 -1 -258 -1 -515 257 -1029 514
+IMA 4:1        1 ch: converter 0, 11008 frames, 22016 bytes, sum 3281d8a9, peak 32768; 68 186 105 32 -167 -82 -369 -560
+IMA 4:1        2 ch: converter 0, 11008 frames, 44032 bytes, sum 73acc111, peak 32768; 68 -93 186 -239 105 -532 32 -69
+u-law          1 ch: converter 0, 11025 frames, 22050 bytes, sum 60083b94, peak 32124; 492 -28028 -292 5372 -8316 4604 -9340 -556
+u-law          2 ch: converter 0, 11025 frames, 44100 bytes, sum 460187a8, peak 32124; 492 -28028 -292 5372 -8316 4604 -9340 -556
+A-law          1 ch: converter 0, 11025 frames, 22050 bytes, sum 4b2b4b70, peak 32256; 152 -4480 -1056 32256 -3392 25088 -3136 -248
+A-law          2 ch: converter 0, 11025 frames, 44100 bytes, sum 195e90b8, peak 32256; 152 -4480 -1056 32256 -3392 25088 -3136 -248
+24 bit         1 ch: converter 0, 11025 frames, 22050 bytes, sum db918211, peak 32766; -9212 -21985 7514 -6740 7775 28793 -752 6575
+24 bit         2 ch: converter 0, 11025 frames, 44100 bytes, sum 8cb002b5, peak 32766; -9212 -21985 7514 -6740 7775 28793 -752 6575
+32 bit         1 ch: converter 0, 11025 frames, 22050 bytes, sum 2eaff64b, peak 32763; -9212 8109 -9499 7775 31084 -231 7428 7426
+32 bit         2 ch: converter 0, 11025 frames, 44100 bytes, sum e98cd2f5, peak 32764; -9212 8109 -9499 7775 31084 -231 7428 7426
+float          1 ch: converter 0, 11025 frames, 22050 bytes, sum e2b4dc39, peak 8191; -8191 -7864 -7536 -7208 -6881 -6553 -6225 -5898
+float          2 ch: converter 0, 11025 frames, 44100 bytes, sum 59005067, peak 8191; -8191 -7864 -7536 -7208 -6881 -6553 -6225 -5898
+SndNewChannel 0
+MACE 3:1       1 ch: bufferCmd 0, callback 1, half a second yes
+MACE 3:1       2 ch: bufferCmd 0, callback 1, half a second yes
+MACE 6:1       1 ch: bufferCmd 0, callback 1, half a second yes
+MACE 6:1       2 ch: bufferCmd 0, callback 1, half a second yes
+MACE 3:1 fixed 1 ch: bufferCmd 0, callback 1, half a second yes
+MACE 3:1 fixed 2 ch: bufferCmd 0, callback 1, half a second yes
+IMA 4:1        1 ch: bufferCmd 0, callback 1, half a second yes
+IMA 4:1        2 ch: bufferCmd 0, callback 1, half a second yes
+u-law          1 ch: bufferCmd 0, callback 1, half a second yes
+u-law          2 ch: bufferCmd 0, callback 1, half a second yes
+A-law          1 ch: bufferCmd 0, callback 1, half a second yes
+A-law          2 ch: bufferCmd 0, callback 1, half a second yes
+24 bit         1 ch: bufferCmd 0, callback 1, half a second yes
+24 bit         2 ch: bufferCmd 0, callback 1, half a second yes
+32 bit         1 ch: bufferCmd 0, callback 1, half a second yes
+32 bit         2 ch: bufferCmd 0, callback 1, half a second yes
+float          1 ch: bufferCmd 0, callback 1, half a second yes
+float          2 ch: bufferCmd 0, callback 1, half a second yes
+MACE 3:1       SndPlay 0, half a second yes
+MACE 6:1       SndPlay 0, half a second yes
+MACE 3:1 fixed SndPlay 0, half a second yes
+IMA 4:1        SndPlay 0, half a second yes
+u-law          SndPlay 0, half a second yes
+A-law          SndPlay 0, half a second yes
+24 bit         SndPlay 0, half a second yes
+32 bit         SndPlay 0, half a second yes
+float          SndPlay 0, half a second yes

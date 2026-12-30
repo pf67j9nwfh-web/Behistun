@@ -8,6 +8,7 @@
 	</array>
 	<key>ProgramArguments</key>
 	<array>
+		<string>__ROOT__/native/Behistun</string>
 		<string>__ROOT__/ppcx</string>
 		<string>__ROOT__/Classic/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/ATSServer</string>
 	</array>

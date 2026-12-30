@@ -1,0 +1,8 @@
+any input: sensible, sensible; it counts
+mouse moved: sensible, not later than any input 1
+event source: sensible, sensible; it counts
+secure input at the start 0
+enable 0, then 1
+again 0, disable 0, still 1
+disable 0, then 0
+disable once more -50

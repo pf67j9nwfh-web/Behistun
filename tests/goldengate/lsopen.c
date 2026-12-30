@@ -2,8 +2,8 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdio.h>
 #include <string.h>
-int main(int argc, char **argv)
-{
+
+int main(int argc, char **argv) {
     CFURLRef u;
     OSStatus e;
     if (argc < 2) return 2;

@@ -1,6 +1,7 @@
 /* crashg N: a guest that dies: 1 store to page zero, 2 unmapped store, 3 tw trap, 4 illegal instruction, 5 abort */
 #include <stdlib.h>
 #include <signal.h>
+
 int main(int argc, char **argv) {
     int n = argc > 1 ? atoi(argv[1]) : 1;
     if (n == 1) *(volatile int *)16 = 1;

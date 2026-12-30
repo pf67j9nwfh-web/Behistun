@@ -1,0 +1,9 @@
+# Apple's updates for Mac OS X 10.5 Leopard that import_leopard.sh applies, in order: name, size in bytes, Apple's URL.
+# Keep in step with the leopardupdates group of src/launcher/downloads.json (Behistun Setup downloads from there).
+MacOSXUpdCombo10.5.8.pkg	805319878	http://swcdn.apple.com/content/downloads/57/15/041-88057-A_QUE2KJIVGK/avgg6l2va668ewzkpr6ldv5gq3m6cv21xm/MacOSXUpdCombo10.5.8.pkg
+SecUpd2011-004.pkg	258977779	http://swcdn.apple.com/content/downloads/28/62/041-87998-A_NBPQ2OCMPU/f3hp18657ercp4dl8yxwv1s0e0n9zd7gfz/SecUpd2011-004.pkg
+Safari5.0.6Leopard.pkg	55106891	http://swcdn.apple.com/content/downloads/06/14/041-85126-A_LQFD9HSQU4/glkxuf5aewcdrfw2xj44np9xp7upuarutb/Safari5.0.6Leopard.pkg
+JavaForMacOSX10.5Update10.pkg	126389229	http://swcdn.apple.com/content/downloads/53/38/041-85057-A_3GW9PC09JW/pv86xntmxno6sqpfg22l8jjot6ija2x7gr/JavaForMacOSX10.5Update10.pkg
+iLifeMediaBrowser_215.pkg	2473507	http://swcdn.apple.com/content/downloads/29/34/041-88099-A_S1MAC4TY4L/ds3jxqea3w7o90jdvzkjhywvirr6dn4puc/iLifeMediaBrowser_215.pkg
+iLifeSlideshow_11.pkg	67411018	http://swcdn.apple.com/content/downloads/29/34/041-88099-A_S1MAC4TY4L/ds3jxqea3w7o90jdvzkjhywvirr6dn4puc/iLifeSlideshow_11.pkg
+AppleProRes422.tar	931840	http://swcdn.apple.com/content/downloads/30/03/061-5825/Qh4h6Fhgw6Q6njxKp6vSPvzt36g8V8Yvqb/AppleProRes422.tar

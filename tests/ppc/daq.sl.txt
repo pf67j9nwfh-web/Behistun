@@ -1,0 +1,5 @@
+attached: appeared 1, mounted 1
+renamed: answer 1, name changed 1, mounted 1
+unmounted: answer 1, path changed 1, mounted 0, still there 1
+mounted: answer 1, path changed 1, mounted 1
+ejected: answer 1, disappeared 1, its name then "DaQ2"; the callbacks for another name 0

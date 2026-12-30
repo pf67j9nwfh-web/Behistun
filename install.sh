@@ -7,8 +7,9 @@
 # the Command Line Tools.
 #
 # usage: ./install.sh SL-EXPORT.tar.gz [--root DIR] [--no-agents] [--no-apps]
-#        ./install.sh --base              (only what both subsystems share, and Behistun Subsystem for Classic,
-#                                         which needs no Snow Leopard; its own Setup takes Tiger and Mac OS 9)
+#        ./install.sh --base              (only what the subsystems share, and Behistun Subsystem for Classic,
+#                                         which needs no Snow Leopard; its own Setup takes Tiger and Mac OS 9.
+#                                         Also after import/leopard64/import_leopard.sh, for the 64-bit subsystem)
 #        ./install.sh --update            (re-install this repository's files into an existing root)
 #        sudo ./install.sh SL-EXPORT --system    (for every user account; the installer package does this)
 #
@@ -38,7 +39,7 @@ while [ $# -gt 0 ]; do
     --update) UPDATE=1;;
     --base) BASE=1;;
     --system) SYSTEM=1; ROOT=/Library/Behistun;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0;;
     *) [ -z "$EXPORT" ] || { echo "error: one Snow Leopard export only ($EXPORT, $1)" >&2; exit 1; }
        EXPORT="$1";;
   esac
@@ -76,18 +77,23 @@ case "$ver" in 11*|12*|13*|14*|15*|26*) echo "note: Behistun on Apple silicon is
 PY="$ROOT/rpython"
 install_ppcx() {   # (rpython runs Snow Leopard's Python under it: before setup_python)
   install -m 755 "$REPO/bin/ppcx" "$ROOT/ppcx.new" && mv -f "$ROOT/ppcx.new" "$ROOT/ppcx"
+  # the same for 64-bit PowerPC code: only Leopard's files have that, and ROOT/Leopard has a link to it (ppcx takes a
+  # ppcx64 next to it for a sign that its system has 64-bit libraries)
+  mkdir -p "$ROOT/native"
+  install -m 755 "$REPO/bin/ppcx64" "$ROOT/native/ppcx64.new" && mv -f "$ROOT/native/ppcx64.new" "$ROOT/native/ppcx64"
   # gl4es and ANGLE (Metal) for guest OpenGL where this Mac's OpenGL has no hardware renderer (a virtual
   # machine; not loaded otherwise), with their licenses (third_party/README.md)
   if [ -d "$REPO/bin/gl/arm64" ]; then
     mkdir -p "$ROOT/gl/arm64" && cp "$REPO/bin/gl/arm64/"*.dylib "$ROOT/gl/arm64/" && chmod 644 "$ROOT/gl/arm64/"*.dylib &&
       { [ ! -f "$REPO/bin/gl/NOTICES.txt" ] || install -m 644 "$REPO/bin/gl/NOTICES.txt" "$ROOT/gl/NOTICES.txt"; }
   fi
-}
-setup_python() {
-  install_ppcx
   install -m 755 "$REPO/scripts/rpython" "$ROOT/rpython"
   mkdir -p "$ROOT/native/py26compat"
   install -m 644 "$REPO/scripts/py26compat/sitecustomize.py" "$ROOT/native/py26compat/sitecustomize.py"
+  mkdir -p "$ROOT/native/py25compat"; install -m 644 "$REPO/scripts/py25compat/json.py" "$ROOT/native/py25compat/json.py"
+}
+setup_python() {
+  install_ppcx
   "$PY" -c 'import sys, struct, gzip, plistlib' || die "Python 2 ($PY) does not run"
 }
 
@@ -100,6 +106,14 @@ if [ $BASE = 1 ]; then
 elif [ $UPDATE = 0 ]; then
   [ -n "$EXPORT" ] || die "give the Snow Leopard export: ./install.sh Behistun-SL-export.tar.gz"
   [ -e "$EXPORT" ] || die "$EXPORT not found"
+  # A copy made without resource forks is refused before anything is replaced: CarbonLib's says that it is a library
+  # (AppleWorks, Office 2004 and other CFM apps quit without it), and many fonts are nothing but their resource fork (one is looked
+  # at, too: CarbonLib can come from an update).
+  CL=System/Library/CFMSupport/CarbonLib; FT="System/Library/Fonts/Times LT MM"; T=$(mktemp -d "${TMPDIR:-/tmp}/behistun.XXXXXX")
+  if [ -d "$EXPORT" ]; then D="$EXPORT"; else D="$T"; tar xzqf "$EXPORT" -C "$T" "./$CL" "./$FT" 2>/dev/null || true; fi
+  forks=1; for f in "$CL" "$FT"; do [ ! -f "$D/$f" ] || [ -s "$D/$f/..namedfork/rsrc" ] || forks=0; done
+  rm -rf "$T"
+  [ $forks = 1 ] || die "the files in this copy of Snow Leopard have lost their resource forks. Choose the original disc image, or make a new export with the Snow Leopard Export Kit."
   mkdir -p "$ROOT"
   say "Unpacking the Snow Leopard files into $ROOT (3.3 GB)..."
   if [ -d "$EXPORT" ]; then (cd "$EXPORT" && tar cf - .) | (cd "$ROOT" && tar xf -)
@@ -130,12 +144,6 @@ PY
     echo "WARNING: $nmiss files this release needs are not in the Snow Leopard export (made by an older"
     echo "         Behistun?). X11 programs, some QuickTime codecs and spell checking will not work."
     echo "         Make a new export with this release's Snow Leopard Export Kit and install again."
-  fi
-  if ! xattr -p com.apple.FinderInfo "$ROOT/System/Library/CFMSupport/CarbonLib" >/dev/null 2>&1; then
-    echo "WARNING: this export has no resource forks (it was copied without them)."
-    echo "         Carbon CFM apps (AppleWorks, Office 2004, ...) will fail with cfragNoLibraryErr and"
-    echo "         suitcase fonts will be empty. Re-export with this release's export_from_sl.sh, or"
-    echo "         repair in place:  tools/copy_forks.sh \"/Volumes/<Snow Leopard disk>\" \"$ROOT\""
   fi
   if [ -s "$ROOT/mismatch.txt" ] && grep -q 'install DVD' "$ROOT/sl_version.txt" 2>/dev/null; then
     # an install DVD's Snow Leopard is another build of many files (machine-specific discs above all)
@@ -189,6 +197,7 @@ install -m 755 "$REPO/bin/rlaunch" "$ROOT/rlaunch"
 # shell scripts started by PowerPC programs run with a copy of /bin/bash (copies outside /bin honour
 # DYLD_INSERT_LIBRARIES) and libppcexec.dylib, so they can start PowerPC tools (src/ppcexec)
 mkdir -p "$ROOT/native"
+cmp -s "$REPO/bin/Behistun" "$ROOT/native/Behistun" || install -m 755 "$REPO/bin/Behistun" "$ROOT/native/Behistun"   # starts the agents; the same file in every release (src/agentstart)
 install -m 755 "$REPO/bin/libppcexec.dylib" "$ROOT/native/libppcexec.dylib"
 install -m 755 "$REPO/bin/hfs2hfsplus" "$ROOT/hfs2hfsplus"   # HFS (Mac OS Standard) disc images -> HFS+ (src/hfs2hfsplus)
 install -m 755 "$REPO/bin/behistun-kc" "$ROOT/native/behistun-kc"   # keychain item data for PowerPC programs (src/kchelper)
@@ -204,7 +213,7 @@ else
   rm -f "$ROOT/native/bash.new"
   echo "warning: no native bash for PowerPC programs' shell scripts (they cannot start PowerPC tools)"
 fi
-for f in behistun rjava mkwrapper.sh mkgtb.sh behistun_patch.py rsrc_icns.py helpbook.py; do install -m 755 "$REPO/scripts/$f" "$ROOT/$f"; done
+for f in behistun behistun-dev rjava mkwrapper.sh mkgtb.sh behistun_patch.py rsrc_icns.py helpbook.py; do install -m 755 "$REPO/scripts/$f" "$ROOT/$f"; done
 # refresh the native front end of existing launchers (single-copy check, documents)
 for d in /Applications/Behistun "$HOME/Applications/Behistun"; do
   for w in "$d"/*.app; do
@@ -238,9 +247,10 @@ done 2>/dev/null || true
 # Palatino, Bank Gothic, Snell Roundhand... on a Mac whose export came from an install disc): PowerPC programs
 # read the root's Library/Fonts, so they never saw them. Copied in with their resource forks (the PowerPC font
 # server skips symbolic links there).
-if [ -d "$ROOT/Library/Fonts" ] && [ -d /Library/Fonts ]; then
+for lf in "$ROOT/Library/Fonts" "$ROOT/Leopard/Library/Fonts"; do
+  [ -d "$lf" ] && [ -d /Library/Fonts ] || continue
   for f in /Library/Fonts/*; do
-    b=$(basename "$f"); t="$ROOT/Library/Fonts/$b"
+    b=$(basename "$f"); t="$lf/$b"
     { [ -e "$t" ] || [ -L "$t" ] || [ ! -f "$f" ] || [ -L "$f" ]; } && continue
     case "$b" in
       *.ttf|*.TTF|*.otf|*.OTF|*.ttc|*.TTC|*.dfont|*.suit) ;;
@@ -249,7 +259,7 @@ if [ -d "$ROOT/Library/Fonts" ] && [ -d /Library/Fonts ]; then
     esac
     ditto "$f" "$t" 2>/dev/null || rm -f "$t"
   done
-fi
+done
 # current time zone rules for ICU 4.0 (CFTimeZone, NSTimeZone): Snow Leopard's icudt40b.dat has
 # tzdata 2008c, and ICU prefers a loose zoneinfo.res next to it (tools/tz/build.sh)
 if [ $BASE = 0 ] && [ -f "$REPO/tools/tz/zoneinfo.res" ]; then
@@ -265,6 +275,7 @@ done
 for f in import_java_from_media.sh fetch_java_update.sh; do   # PowerPC Java from Apple's installers
   [ -f "$REPO/import/java/$f" ] && install -m 755 "$REPO/import/java/$f" "$ROOT/tools/$f"
 done
+[ -f "$ROOT/xcode-manifest.txt" ] && for f in "$REPO"/bin/xcode3/*; do install -m 755 "$f" "$ROOT/usr/bin/.new" && mv -f "$ROOT/usr/bin/.new" "$ROOT/usr/bin/${f##*/}"; done   # (Xcode 3's, import_xcode.sh)
 [ -d "$REPO/bin/savers" ] && { rm -rf "$ROOT/savers"; cp -R "$REPO/bin/savers" "$ROOT/savers"; }
 [ -d "$ROOT/savers" ] && install -m 755 "$REPO/scripts/saverhelper.py" "$ROOT/savers/saverhelper.py"   # the screen saver agent (sandboxed savers)
 [ -d "$REPO/bin/prefpanes" ] && { rm -rf "$ROOT/prefpanes"; cp -R "$REPO/bin/prefpanes" "$ROOT/prefpanes"; }
@@ -361,6 +372,10 @@ if [ "$(id -u)" = 0 ]; then
     fi
   fi
 fi
+restart_agent() {   # JOB PLIST: 1 when it isn't loaded. Started again if it runs or starts at login
+  local st; st=$(launchctl print "$1" 2>/dev/null) || return 1
+  if grep -q RunAtLoad "$2" || echo "$st" | grep -q '^[[:space:]]*pid = '; then launchctl kickstart -k "$1" >/dev/null 2>&1 || true; fi
+}
 if [ $AGENTS = 1 ]; then
   say "Installing the helper agents (started on demand, exit when no PowerPC app runs)..."
   mkdir -p "$AGENTDIR"
@@ -371,7 +386,10 @@ if [ $AGENTS = 1 ]; then
     # roots imported before): not installed, and an installed copy removed. Loaded, launchd started it in a
     # loop (exit 66) while holding its name, CoreFoundation's distributed-notification client got error 1100
     # and trapped, so the translated fontd died at start and every PowerPC app waited for fonts.
-    prog=$(sed -n "s#.*<string>\($ROOT/[^<]*\)</string>.*#\1#p" "$a.new" | grep -v "^$ROOT/behistun\$" | head -1)
+    # (the program itself, not what runs it. Classic's agents are installed without Classic, too: Classic Setup
+    # runs without a password and can't add them later, and Classic never finished starting without them)
+    prog=$(sed -n "s#.*<string>\($ROOT/[^<]*\)</string>.*#\1#p" "$a.new" | grep -vE "/(behistun|Behistun|ppcx|Classic|Leopard)\$" | tail -1)
+    case "$t" in *com.behistun.classic.*) prog=;; esac
     if [ -n "$prog" ] && [ ! -e "$prog" ]; then
       rm -f "$a.new"
       if [ -e "$a" ]; then
@@ -383,35 +401,44 @@ if [ $AGENTS = 1 ]; then
         fi
         rm -f "$a"
       fi
-      [ $BASE = 1 ] || say "Not installing $(basename "$t" .plist): $prog is not in this Snow Leopard import (import it again with Behistun Setup)."
+      case "$BASE:$t" in 0:*com.behistun.ppc.*) say "Not installing $(basename "$t" .plist): $prog is not in this Snow Leopard import (import it again with Behistun Setup).";; esac      # (another subsystem's: that one is not installed)
       continue
     fi
+    # An agent that has not changed keeps its file and stays loaded; it is only restarted, for the new translator.
+    # macOS takes a replaced file or program for a new background item, and said "can run in the background" for
+    # every agent again at each update, at the login after it and whenever another subsystem was added
+    # (native/Behistun, which starts them, is the same in every release for that reason: src/agentstart).
+    l=$(basename "$t" .plist); chmod 644 "$a.new"
+    [ $SYSTEM = 1 ] && chown root:wheel "$a.new"
+    same=0
+    if cmp -s "$a.new" "$a" && [ "$(stat -f %u:%Lp "$a")" = "$(stat -f %u:%Lp "$a.new")" ]; then same=1; rm -f "$a.new"; fi
     if [ $SYSTEM = 1 ]; then
-      chown root:wheel "$a.new"; chmod 644 "$a.new"
       # replace any per-user copy of the agent for the person logged in now, then load the shared one
-      u=$(console_user); uid=$(id -u "$u" 2>/dev/null || echo)
+      u=$(console_user); uid=$(id -u "$u" 2>/dev/null || echo); h=""
       if [ -n "$uid" ] && [ "$uid" != 0 ]; then
-        launchctl bootout "gui/$uid/$(basename "$t" .plist)" 2>/dev/null || true
+        h=$(dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+        if [ $same = 1 ] && [ ! -e "$h/Library/LaunchAgents/$l.plist" ] && restart_agent "gui/$uid/$l" "$a"; then continue; fi
+        launchctl bootout "gui/$uid/$l" 2>/dev/null || true
         # bootout returns before a running job has ended; bootstrapping it again then fails
         # (the translated fontd was left unloaded after an upgrade: no font server for PowerPC apps)
-        for i in $(seq 1 100); do launchctl print "gui/$uid/$(basename "$t" .plist)" >/dev/null 2>&1 || break; sleep 0.1; done
-        h=$(dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
-        [ -n "$h" ] && rm -f "$h/Library/LaunchAgents/$(basename "$t")"
+        for i in $(seq 1 100); do launchctl print "gui/$uid/$l" >/dev/null 2>&1 || break; sleep 0.1; done
+        [ -n "$h" ] && rm -f "$h/Library/LaunchAgents/$l.plist"
       fi
-      mv -f "$a.new" "$a"
+      [ $same = 1 ] || mv -f "$a.new" "$a"
       if [ -n "$uid" ] && [ "$uid" != 0 ]; then
         for i in 1 2 3 4 5 6 7 8 9 10; do
           # (|| true: set -e ended the whole install here, and the installer package with it, when an agent was
           # still stopping or the person had turned Behistun off in System Settings > Login Items)
           launchctl bootstrap "gui/$uid" "$a" 2>/dev/null || true
-          launchctl print "gui/$uid/$(basename "$t" .plist)" >/dev/null 2>&1 && break
+          launchctl print "gui/$uid/$l" >/dev/null 2>&1 && break
           sleep 0.5
         done
-        launchctl print "gui/$uid/$(basename "$t" .plist)" >/dev/null 2>&1 || say "Could not load $(basename "$t" .plist); it is loaded at the next login (if Behistun is allowed in System Settings > General > Login Items)."
+        launchctl print "gui/$uid/$l" >/dev/null 2>&1 || say "Could not load $l; it is loaded at the next login (if Behistun is allowed in System Settings > General > Login Items)."
       fi
     else
+      if [ $same = 1 ] && restart_agent "gui/$(id -u)/$l" "$a"; then continue; fi
       launchctl unload "$a" 2>/dev/null || true
-      mv -f "$a.new" "$a"
+      [ $same = 1 ] || mv -f "$a.new" "$a"
       launchctl load "$a" || true
     fi
   done
@@ -453,7 +480,7 @@ fi
 IW="$ROOT/Library/Application Support/iWork '09"
 if [ -d "$IW" ] && [ -z "$(find "$IW" -type f -print -quit)" ]; then rm -rf "$IW"; say "Removed an empty iWork '09 folder (links only) from the Snow Leopard files"; fi
 say "Done."
-[ $BASE = 1 ] && { echo "Choose the subsystem to install:   open \"$APPDIR/Behistun Launcher.app\""; exit 0; }
+[ $BASE = 1 ] && { [ -d "$ROOT/Leopard/System" ] || [ -d "$ROOT/Classic/System" ] || echo "Choose the subsystem to install:   open \"$APPDIR/Behistun Launcher.app\""; exit 0; }
 echo "Run a PowerPC app:   open \"$APPDIR/Behistun Launcher.app\"   (or: $ROOT/behistun /path/App.app)"
 echo "Command-line tools:  $ROOT/behistun /path/to/tool ARGS"
 echo "Patch an app so a double-click just works:   $ROOT/rpython $ROOT/behistun_patch.py /path/App.app"

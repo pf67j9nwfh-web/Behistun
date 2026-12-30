@@ -22,7 +22,11 @@
 #include <stdio.h>
 #include <string.h>
 
-static void reply(NSString *s) { fputs(s.UTF8String, stdout); fputc('\n', stdout); fflush(stdout); }
+static void reply(NSString *s) {
+    fputs(s.UTF8String, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
 
 static NSString *json(id obj) {
     NSData *d = [NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL];
@@ -30,12 +34,13 @@ static NSString *json(id obj) {
 }
 
 static void windows(BOOL all) {
-    CFArrayRef wl = CGWindowListCopyWindowInfo(all ? kCGWindowListOptionAll : kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+    CFArrayRef wl =
+        CGWindowListCopyWindowInfo(all ? kCGWindowListOptionAll : kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *w in (__bridge NSArray *)wl) {
         NSMutableDictionary *m = [NSMutableDictionary dictionary];
         [w enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *stop) {
-            if ([NSJSONSerialization isValidJSONObject:@[v]]) m[k] = v;
+          if ([NSJSONSerialization isValidJSONObject:@[ v ]]) m[k] = v;
         }];
         [out addObject:m];
     }
@@ -48,8 +53,12 @@ static void grab(double x, double y, double w, double h) {
     typedef CGImageRef (*grab_fn)(CGRect, CGWindowListOption, CGWindowID, CGWindowImageOption);
     static grab_fn fn;
     if (!fn) fn = (grab_fn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
-    CGImageRef img = fn ? fn(CGRectMake(x, y, w, h), kCGWindowListOptionOnScreenOnly, kCGNullWindowID, kCGWindowImageDefault) : NULL;
-    if (!img) { reply(@"0 0 0 0"); return; }
+    CGImageRef img =
+        fn ? fn(CGRectMake(x, y, w, h), kCGWindowListOptionOnScreenOnly, kCGNullWindowID, kCGWindowImageDefault) : NULL;
+    if (!img) {
+        reply(@"0 0 0 0");
+        return;
+    }
     CFDataRef d = CGDataProviderCopyData(CGImageGetDataProvider(img));
     size_t n = d ? CFDataGetLength(d) : 0;
     printf("%zu %zu %zu %zu\n", CGImageGetBytesPerRow(img), CGImageGetWidth(img), CGImageGetHeight(img), n);
@@ -59,6 +68,7 @@ static void grab(double x, double y, double w, double h) {
     CGImageRelease(img);
 }
 
+// Carries out one line of input and prints one line for it.
 static void command(char *line) {
     char op[32] = "";
     double a = 0, b = 0, c = 0, e = 0;
@@ -70,18 +80,21 @@ static void command(char *line) {
         int n = sscanf(args, "%lf %lf %lf %lf", &a, &b, &c, &e);
         CGEventRef ev = CGEventCreateMouseEvent(NULL, (CGEventType)a, CGPointMake(b, c), kCGMouseButtonLeft);
         if (n > 3 && e > 1) CGEventSetIntegerValueField(ev, kCGMouseEventClickState, (int64_t)e);
-        CGEventPost(kCGHIDEventTap, ev); CFRelease(ev);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
         reply(@"ok");
     } else if (!strcmp(op, "key")) {
         sscanf(args, "%lf %lf %lf", &a, &b, &c);
         CGEventRef ev = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)a, b != 0);
         CGEventSetFlags(ev, (CGEventFlags)(uint64_t)c);
-        CGEventPost(kCGHIDEventTap, ev); CFRelease(ev);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
         reply(@"ok");
     } else if (!strcmp(op, "scroll")) {
         sscanf(args, "%lf", &a);
         CGEventRef ev = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, (int32_t)a);
-        CGEventPost(kCGHIDEventTap, ev); CFRelease(ev);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
         reply(@"ok");
     } else if (!strcmp(op, "grab")) {
         sscanf(args, "%lf %lf %lf %lf", &a, &b, &c, &e);
@@ -90,13 +103,16 @@ static void command(char *line) {
         CGRect r = CGDisplayBounds(CGMainDisplayID());
         reply([NSString stringWithFormat:@"%.0f %.0f", r.size.width, r.size.height]);
     } else if (!strcmp(op, "pos")) {
-        CGEventRef ev = CGEventCreate(NULL); CGPoint p = CGEventGetLocation(ev); CFRelease(ev);
+        CGEventRef ev = CGEventCreate(NULL);
+        CGPoint p = CGEventGetLocation(ev);
+        CFRelease(ev);
         reply([NSString stringWithFormat:@"%.1f %.1f", p.x, p.y]);
     } else if (!strcmp(op, "flags")) {
-        reply([NSString stringWithFormat:@"%llu", (unsigned long long)CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)]);
+        reply([NSString
+            stringWithFormat:@"%llu", (unsigned long long)CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState)]);
     } else if (!strcmp(op, "pbget")) {
         NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
-        reply(s ? json(@[s]) : @"[null]");
+        reply(s ? json(@[ s ]) : @"[null]");
     } else if (!strcmp(op, "pbclear")) {
         [[NSPasteboard generalPasteboard] clearContents];
         reply(@"ok");
@@ -111,15 +127,21 @@ static void command(char *line) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc > 1 && strcmp(argv[1], "serve")) {   // one command from the arguments
+        if (argc > 1 && strcmp(argv[1], "serve")) {  // one command from the arguments
             char line[1024] = "";
-            for (int i = 1; i < argc; i++) { strlcat(line, argv[i], sizeof line); strlcat(line, " ", sizeof line); }
+            for (int i = 1; i < argc; i++) {
+                strlcat(line, argv[i], sizeof line);
+                strlcat(line, " ", sizeof line);
+            }
             command(line);
             return 0;
         }
         char line[1024];
         while (fgets(line, sizeof line, stdin)) {
-            @autoreleasepool { line[strcspn(line, "\n")] = 0; if (*line) command(line); }
+            @autoreleasepool {
+                line[strcspn(line, "\n")] = 0;
+                if (*line) command(line);
+            }
         }
     }
     return 0;

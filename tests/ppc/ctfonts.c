@@ -8,19 +8,23 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
 int main(int argc, char **argv) {
-    static const char *names[] = { "Helvetica", "Times-Roman", "LucidaGrande", "Monaco", "ArialMT",
-        "TimesNewRomanPSMT", "Georgia", "Verdana", "CourierNewPSMT", "MarkerFelt-Thin", "MarkerFelt-Wide",
-        "TrebuchetMS", "Tahoma", "Baskerville", "Futura-Medium", "Optima-Regular", "Papyrus", "Zapfino", 0 };
+    static const char *names[] = {"Helvetica", "Times-Roman", "LucidaGrande", "Monaco", "ArialMT", "TimesNewRomanPSMT",
+        "Georgia", "Verdana", "CourierNewPSMT", "MarkerFelt-Thin", "MarkerFelt-Wide", "TrebuchetMS", "Tahoma",
+        "Baskerville", "Futura-Medium", "Optima-Regular", "Papyrus", "Zapfino", 0};
     int i;
-    if (argc > 1 && !strcmp(argv[1], "list")) {   /* ctfonts list: every PostScript name the registry has */
+    if (argc > 1 && !strcmp(argv[1], "list")) { /* ctfonts list: every PostScript name the registry has */
         CFArrayRef a = CTFontManagerCopyAvailablePostScriptNames();
         for (i = 0; a && i < CFArrayGetCount(a); i++) {
-            char b[256]; CFStringGetCString((CFStringRef)CFArrayGetValueAtIndex(a, i), b, sizeof b, kCFStringEncodingUTF8); printf("%s\n", b);
+            char b[256];
+            CFStringGetCString((CFStringRef)CFArrayGetValueAtIndex(a, i), b, sizeof b, kCFStringEncodingUTF8);
+            printf("%s\n", b);
         }
         return 0;
     }
-    if (argc > 1 && !strcmp(argv[1], "wait")) {   /* ctfonts wait: seconds until ArialMT (a /Library/Fonts font) resolves */
+    /* ctfonts wait: seconds until ArialMT (a /Library/Fonts font) resolves */
+    if (argc > 1 && !strcmp(argv[1], "wait")) {
         time_t t0 = time(0);
         for (;;) {
             CTFontRef f = CTFontCreateWithName(CFSTR("ArialMT"), 12, 0);
@@ -28,11 +32,15 @@ int main(int argc, char **argv) {
             int ok = got && CFStringCompare(got, CFSTR("ArialMT"), 0) == 0;
             if (got) CFRelease(got);
             if (f) CFRelease(f);
-            if (ok || time(0) - t0 > 300) { printf("ArialMT %s after %d s\n", ok ? "found" : "NOT found", (int)(time(0) - t0)); return !ok; }
+            if (ok || time(0) - t0 > 300) {
+                printf("ArialMT %s after %d s\n", ok ? "found" : "NOT found", (int)(time(0) - t0));
+                return !ok;
+            }
             sleep(2);
         }
     }
-    if (argc > 1) {   /* ctfonts SECS: ask once first, wait, then ask again (a registry that indexes in the background) */
+    /* ctfonts SECS: ask once first, wait, then ask again (a registry that indexes in the background) */
+    if (argc > 1) {
         CTFontRef f = CTFontCreateWithName(CFSTR("Helvetica"), 12, 0);
         if (f) CFRelease(f);
         sleep(atoi(argv[1]));
@@ -43,7 +51,8 @@ int main(int argc, char **argv) {
         CFStringRef got = f ? CTFontCopyPostScriptName(f) : 0;
         char b[256] = "-";
         if (got) CFStringGetCString(got, b, sizeof b, kCFStringEncodingUTF8);
-        printf("%-20s %s%s\n", names[i], CFStringCompare(n, got ? got : CFSTR(""), 0) ? "MISSING -> " : "ok ", CFStringCompare(n, got ? got : CFSTR(""), 0) ? b : "");
+        printf("%-20s %s%s\n", names[i], CFStringCompare(n, got ? got : CFSTR(""), 0) ? "MISSING -> " : "ok ",
+            CFStringCompare(n, got ? got : CFSTR(""), 0) ? b : "");
         if (got) CFRelease(got);
         if (f) CFRelease(f);
         CFRelease(n);

@@ -4,6 +4,7 @@
 # usage: tools/mkexpected.sh [WORKROOT]   (default /Library/Behistun)
 set -e
 W="${1:-/Library/Behistun}"
+[ -d "$W/gtb" ] || { echo "usage: tools/mkexpected.sh [WORKROOT]   (no folder gtb in $W)" >&2; exit 2; }   # (before the list is overwritten)
 R="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$R/import/patches"
 {

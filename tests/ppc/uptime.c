@@ -5,6 +5,7 @@
 #include <CoreServices/CoreServices.h>
 #include <stdio.h>n#include <stdlib.h>
 #include <unistd.h>
+
 int main(void) {
     Duration a, b;
     a = AbsoluteToDuration(UpTime());

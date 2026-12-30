@@ -1,0 +1,20 @@
+window 0
+blur 0
+filter 0
+filter id yes
+add filter 0
+remove filter 0
+release filter 0
+filter values 0
+add filter 0
+transform 0
+list brightness 0
+list alpha 0
+alpha 0.50
+sharing 1
+sharing 0
+transition 0
+transition id yes
+invoke 0
+release transition 1003
+release 0

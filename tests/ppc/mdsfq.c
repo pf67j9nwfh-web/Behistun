@@ -6,11 +6,18 @@
 #include <dlfcn.h>
 #include <stdio.h>
 extern void MDQuerySetMatchesSupportFiles(MDQueryRef, Boolean);
+
 int main(void) {
-    MDQueryRef q = MDQueryCreate(NULL, CFSTR("(kMDItemContentModificationDate >= $time.today(-30)) && (true)"), NULL, NULL);
-    CFStringRef sc[1] = { kMDQueryScopeHome }; CFArrayRef scope = CFArrayCreate(NULL, (const void **)sc, 1, &kCFTypeArrayCallBacks);
-    void (*onlyfinder)(MDQueryRef, Boolean) = (void (*)(MDQueryRef, Boolean))dlsym(RTLD_DEFAULT, "_MDQuerySetMatchesOnlyFinderFiles");
-    if (!q) { printf("query: none\n"); return 0; }
+    MDQueryRef q =
+        MDQueryCreate(NULL, CFSTR("(kMDItemContentModificationDate >= $time.today(-30)) && (true)"), NULL, NULL);
+    CFStringRef sc[1] = {kMDQueryScopeHome};
+    CFArrayRef scope = CFArrayCreate(NULL, (const void **)sc, 1, &kCFTypeArrayCallBacks);
+    void (*onlyfinder)(MDQueryRef, Boolean) =
+        (void (*)(MDQueryRef, Boolean))dlsym(RTLD_DEFAULT, "_MDQuerySetMatchesOnlyFinderFiles");
+    if (!q) {
+        printf("query: none\n");
+        return 0;
+    }
     MDQuerySetSearchScope(q, scope, 0);
     MDQuerySetMatchesSupportFiles(q, false);
     printf("private call: %s\n", onlyfinder ? "found" : "missing");
@@ -21,13 +28,17 @@ int main(void) {
     printf("results: %s\n", MDQueryGetResultCount(q) > 0 ? "some" : "none");
     if (MDQueryGetResultCount(q) > 0) {
         MDItemRef it = (MDItemRef)MDQueryGetResultAtIndex(q, 0);
-        CFStringRef p = it ? MDItemCopyAttribute(it, kMDItemPath) : NULL; FSRef r; char b[1024];
+        CFStringRef p = it ? MDItemCopyAttribute(it, kMDItemPath) : NULL;
+        FSRef r;
+        char b[1024];
         printf("first path: %s\n", p ? "yes" : "none");
-        if (p && CFStringGetFileSystemRepresentation(p, b, sizeof b)) printf("its FSRef: %s\n", FSPathMakeRef((const UInt8 *)b, &r, NULL) == noErr ? "ok" : "failed");
+        if (p && CFStringGetFileSystemRepresentation(p, b, sizeof b))
+            printf("its FSRef: %s\n", FSPathMakeRef((const UInt8 *)b, &r, NULL) == noErr ? "ok" : "failed");
         if (p) CFRelease(p);
     }
     printf("stopped: %s\n", MDQueryIsStopped(q) ? "yes" : "no");
     MDQueryStop(q);
-    CFRelease(q); CFRelease(scope);
+    CFRelease(q);
+    CFRelease(scope);
     return 0;
 }

@@ -1,4 +1,5 @@
 root yes platform expert yes model set
+kernel cpu 7 3, same in all properties yes
 power sources info yes list yes
 IOUSBDevice some IOHIDDevice some IODisplayConnect some IONetworkInterface some IOMedia some
 hid manager open 0 devices some

@@ -1,15 +1,14 @@
 # Troubleshooting
 
 **Start with the log.** Every run writes `~/Library/Logs/Behistun/<App>.log` (and `~/Library/Logs/Classic.log` for Behistun Subsystem for Classic). In Behistun Launcher,
-select the app and click *Show Log*. Crashes and hangs leave a report in
-`~/Library/Logs/Behistun/Reports/` with the PowerPC backtrace, the native backtrace and the last 16 KB
-of the log.
+select the app and click *Show Log*. After a crash, macOS may also leave a report in
+`~/Library/Logs/DiagnosticReports/`: a `.ips` file whose name starts with `ppcx` or the app's name.
 
 | Symptom | What to do |
 |---|---|
 | The app opens and quits at once | Look in the log for `[exit] n` (the app called exit, with where from) or a crash line. Some apps quit on their own when they find something they don't expect. To check, run the same app under the real Rosetta on Snow Leopard (`arch -ppc /path/App.app/Contents/MacOS/App`) and see whether it behaves the same there. |
 | `install.sh`: *patches did not apply* | The export does not match the Snow Leopard build this release was made for (10.6.8). `mismatch.txt` in the install folder lists the files that differ. |
-| CFM apps (AppleWorks, Office 2004) quit at once; the log says `Launch failed with error code -2804 (cfragNoLibraryErr)` and `Error preparing app, -2804, <...><CarbonLib>` | The install has no resource forks: the export was copied in a way that dropped them. To check, run `xattr -l <root>/System/Library/CFMSupport/CarbonLib`; it should list `com.apple.FinderInfo` with type `shlb`. Re-export with `export_from_sl.sh` and reinstall, or run `tools/copy_forks.sh "/Volumes/<Snow Leopard disk>" <root>`. |
+| CFM apps (AppleWorks, Office 2004) quit at once; the log says `Launch failed with error code -2804 (cfragNoLibraryErr)` and `Error preparing app, -2804, <...><CarbonLib>` | The install has no resource forks: the export was copied in a way that dropped them (an install by 1.2.0 or later refuses such an export). To check, run `xattr -l <root>/System/Library/CFMSupport/CarbonLib`; it should list `com.apple.FinderInfo` with type `shlb`. Re-export with `export_from_sl.sh` and reinstall, or run `tools/copy_forks.sh "/Volumes/<Snow Leopard disk>" <root>`. |
 | Office 2004: *Microsoft Word cannot load the Microsoft Office shared libraries*, Entourage shows no window, Database Utility quits at once | Office keeps shared state in POSIX semaphores and shared memory named after your login session (`ShMemIntCrit<n>`, `PT_ShMemRef<n>`). An Office app that was force-quit or crashed leaves them behind, and the next Office app in the same session refuses to start. Behistun removes these stale objects when an Office app opens them and no other Office app is running; the log then says `[shmem] removed stale Office ShMem objects`. If the error still appears, quit every Office app, including *Microsoft Database Daemon*, and open the app again. Logging out also clears them. |
 | `install.sh` from an install-DVD export: *a different build; left unpatched* or a few thousand *different build* files | Expected: an install DVD carries different builds of some files than an updated Snow Leopard Mac. If it stops with *some patches did not apply*, the disc has a build of a patched file that this release has no patch for. Report the file named and the disc's part number. |
 | A game (Build-a-lot 2) stops at its first logo screen with full CPU, and a restart of the Mac fixes it | The game's millisecond clock stops after 24.8 days of uptime. Behistun works around it on a Mac up for 12 days or more; check that `PPCX_NO_UPTIMEFIX` (or `PPCX_NO_CTIME`) is not set. `PPCX_UPTIMEFIX_LOG=1` logs `[uptime]` when the workaround is on. |
@@ -52,4 +51,4 @@ Include:
 
 * the app's name and version;
 * the log;
-* the report from `Reports/`, if there is one (a hang: `kill -USR2 <pid>` adds every thread's backtrace to the log).
+* macOS's crash report, if there is one (a hang: `kill -USR2 <pid>` adds every thread's backtrace to the log).

@@ -2,12 +2,10 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 
-int main(void)
-{
-    const char *zones[] = { "America/Chicago", "Europe/Kyiv", "Europe/Kiev",
-        "America/Nuuk", "America/Ciudad_Juarez", "Asia/Qostanay",
-        "Pacific/Kanton", "America/Sao_Paulo", "Europe/Moscow",
-        "Asia/Tehran", "Africa/Casablanca", "Australia/Sydney", "EST", "PST", 0 };
+int main(void) {
+    const char *zones[] = {"America/Chicago", "Europe/Kyiv", "Europe/Kiev", "America/Nuuk", "America/Ciudad_Juarez",
+        "Asia/Qostanay", "Pacific/Kanton", "America/Sao_Paulo", "Europe/Moscow", "Asia/Tehran", "Africa/Casablanca",
+        "Australia/Sydney", "EST", "PST", 0};
     CFAbsoluteTime t = 1783000000.0 - 978307200.0; /* 2026-07-02 */
     CFLocaleRef loc = CFLocaleCreate(NULL, CFSTR("en_US"));
     int i;
@@ -22,9 +20,9 @@ int main(void)
             CFStringRef s = CFDateFormatterCreateStringWithAbsoluteTime(NULL, f, t);
             CFStringGetCString(s, out, sizeof out, kCFStringEncodingUTF8);
             CFStringGetCString(CFTimeZoneGetName(tz), nm, sizeof nm, kCFStringEncodingUTF8);
-            CFRelease(s); CFRelease(f);
-            printf("%s: %s, name %s, dst %d\n", zones[i], out, nm,
-                   (int)CFTimeZoneIsDaylightSavingTime(tz, t));
+            CFRelease(s);
+            CFRelease(f);
+            printf("%s: %s, name %s, dst %d\n", zones[i], out, nm, (int)CFTimeZoneIsDaylightSavingTime(tz, t));
             CFRelease(tz);
         } else
             printf("%s: %s\n", zones[i], out);

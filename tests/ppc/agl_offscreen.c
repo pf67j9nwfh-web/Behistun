@@ -9,10 +9,12 @@
 #define W 40
 #define H 20
 
-static void px(const char *tag, const unsigned char *p) { printf("%-28s %02x %02x %02x %02x\n", tag, p[0], p[1], p[2], p[3]); }
+static void px(const char *tag, const unsigned char *p) {
+    printf("%-28s %02x %02x %02x %02x\n", tag, p[0], p[1], p[2], p[3]);
+}
 
 int main(void) {
-    GLint at[] = { AGL_RGBA, AGL_OFFSCREEN, AGL_PIXEL_SIZE, 32, AGL_NONE };
+    GLint at[] = {AGL_RGBA, AGL_OFFSCREEN, AGL_PIXEL_SIZE, 32, AGL_NONE};
     AGLPixelFormat pf = aglChoosePixelFormat(0, 0, at);
     AGLContext c;
     unsigned char *buf = calloc(W * H, 4);
@@ -24,10 +26,15 @@ int main(void) {
     printf("set off screen            %d (error %d)\n", (int)aglSetOffScreen(c, W, H, W * 4, buf), (int)aglGetError());
     printf("set current               %d\n", (int)aglSetCurrentContext(c));
     glViewport(0, 0, W, H);
-    glClearColor(0, 0, 1, 1);                  /* blue */
+    glClearColor(0, 0, 1, 1); /* blue */
     glClear(GL_COLOR_BUFFER_BIT);
-    glColor4f(1, 1, 1, 1);                     /* white: the right half */
-    glBegin(GL_QUADS); glVertex2f(0, -1); glVertex2f(1, -1); glVertex2f(1, 1); glVertex2f(0, 1); glEnd();
+    glColor4f(1, 1, 1, 1); /* white: the right half */
+    glBegin(GL_QUADS);
+    glVertex2f(0, -1);
+    glVertex2f(1, -1);
+    glVertex2f(1, 1);
+    glVertex2f(0, 1);
+    glEnd();
     glFinish();
     px("row 0, x 0", buf);
     px("row 0, x 39", buf + (W - 1) * 4);

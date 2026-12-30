@@ -1,0 +1,21 @@
+#!/bin/bash
+# behistun-dev [--32 | --64] [COMMAND [ARGUMENTS...]]
+#   Runs a command using Apple's Xcode 3 from a Mac OS X subsystem, or opens an interactive shell if no command is given.
+#   If Xcode is installed in both subsystems, the 64-bit subsystem (Leopard) is used by default (it can run all PowerPC
+#   programs it builds); pass --32 for the 32-bit subsystem (Snow Leopard).
+#     behistun-dev gcc -arch ppc -arch ppc64 -o hello hello.c        behistun-dev ./hello
+#     behistun-dev xcodebuild -configuration Release                 behistun-dev make
+#   In it /Developer, /usr/include and gcc, make, ld, gdb are the subsystem's, as on a Mac of that time, and PowerPC
+#   programs start by their name. Everything else is this Mac's; outside it nothing changes for today's Xcode.
+P="$0"; while [ -L "$P" ]; do l=$(readlink "$P"); case "$l" in /*) P="$l";; *) P="$(dirname "$P")/$l";; esac; done
+ROOT="$(cd "$(dirname "$P")" && pwd)"; L="$ROOT/Leopard"; W=
+case "${1:-}" in -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$P"; exit 0;; --32) W=1; shift;; --64) shift;; *) [ -d "$L/Developer/usr/bin" ] || W=1;; esac
+[ -n "$W" ] && L="$ROOT"
+[ -d "$L/Developer/usr/bin" ] || { echo "behistun-dev: Xcode 3 is not installed in the $([ -n "$W" ] && echo 32 || echo 64)-bit PowerPC subsystem (Behistun Setup installs it from its disk image)." >&2; exit 78; }
+export PPCX_ROOT="$L" OAH_USE_LEOPARD=1 PATH="$L/Developer/usr/bin:$L/usr/bin:$PATH"
+[ -n "$W" ] && export OAH_USE_LEOPARD=0
+J="$L/System/Library/Frameworks/JavaVM.framework/Home"; [ -d "$J" ] && export JAVA_HOME="$J"
+unset DEVELOPER_DIR SDKROOT TOOLCHAINS     # (today's Xcode's)
+export DYLD_INSERT_LIBRARIES="$L/native/libppcexec.dylib"
+[ $# = 0 ] && { export PS1='xcode3:\W \u\$ '; exec "$L/native/bash" --norc --noprofile -i; }
+exec "$L/native/bash" -c '"$@"' behistun-dev "$@"

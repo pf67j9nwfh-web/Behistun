@@ -24,7 +24,7 @@ case "$SRC" in
     *.dmg|*.iso|*.cdr|*.toast)
         IMG=$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")
         # already attached? (hdiutil says "Resource busy") then use its volume
-        AT=$(hdiutil info -plist | python -c '
+        AT=$(hdiutil info -plist | "$ROOT/rpython" -c '
 import plistlib, sys, os
 img = sys.argv[1]
 for i in plistlib.readPlist(sys.stdin).get("images", []):
@@ -63,7 +63,7 @@ B="$COMP/Contents/MacOS/QuickTimeComponents"
 [ -f "$R" ] && [ -f "$B" ] || { echo "no QuickTimeComponents.component in $1"; exit 1; }
 OUT="$T/BehistunFlash.component"
 DeRez -useDF "$R" > "$T/all.r"
-python - "$T/all.r" "$T/flash.r" <<'EOF'
+"$ROOT/rpython" - "$T/all.r" "$T/flash.r" <<'EOF'
 import sys, re
 src, dst = sys.argv[1], sys.argv[2]
 text = open(src).read()
@@ -92,7 +92,7 @@ Rez -useDF -o "$OUT/Contents/Resources/BehistunFlash.rsrc" "$T/flash.r"
 cp "$B" "$OUT/Contents/MacOS/BehistunFlash"
 # Its install name is QuickTimeComponents' own: dyld then handed back the QuickTime 7 component
 # binary that is already loaded, and the Flash entry points were not found (OpenComponent -50).
-python - "$OUT/Contents/MacOS/BehistunFlash" <<'EOF'
+"$ROOT/rpython" - "$OUT/Contents/MacOS/BehistunFlash" <<'EOF'
 import struct, sys
 p = sys.argv[1]; d = bytearray(open(p, 'rb').read())
 if d[:4] != b'\xfe\xed\xfa\xce': sys.exit('QuickTimeComponents is not a thin PowerPC Mach-O')

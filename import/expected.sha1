@@ -75,7 +75,7 @@ affb04dced6320a35e673fea9143b87e13c119e5  usr/lib/libSystem.B.dylib
 df5c3e6b5c187b1ba3c14b8b3966010366430a0a  usr/lib/libobjc.A.dylib
 2dbb3500c988a66ed1a3e8adc04a15346b9f7203  gtb/Frameworks/AE.framework/Versions/A/AE
 145b6eadec284def8337edcdd8b44b5c168c0565  gtb/Frameworks/AGL.framework/Versions/A/AGL
-9d2bbc37280999c6dd02c6225d33b27c2638f79c  gtb/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
-4d5f8d6753727582056da8e58901573304f8532b  gtb/Frameworks/HIToolbox.framework/Versions/A/HIToolbox
+b378517f28806e0a7731299592650b06198b13e2  gtb/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+509f065a7ffc5aacee8ec2fed666420f944a83cc  gtb/Frameworks/HIToolbox.framework/Versions/A/HIToolbox
 c117fb2d6eaea3431c494e4e1bea1611adc3ee11  gtb/Frameworks/QD.framework/Versions/A/QD
-830752bacfc52bc6bcedabdf00333d92f67b2ffe  gtb/Frameworks/Security.framework/Versions/A/Security
+2390dde3061d141cccc55a93a77e4804790857f7  gtb/Frameworks/Security.framework/Versions/A/Security

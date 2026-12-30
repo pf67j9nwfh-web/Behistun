@@ -5,7 +5,7 @@
 # them: preflight/postflight/InstallationCheck tools and Installer plug-ins. This script:
 #   1. scans the package (flat .pkg, bundle .pkg/.mpkg, nested packages);
 #   2. if nothing is PowerPC-only, opens it in Installer unchanged;
-#   3. otherwise makes a copy in which each PowerPC-only script/tool runs through Rosetta (a small
+#   3. otherwise makes a copy in which each PowerPC-only script/tool runs through Behistun (a small
 #      shell wrapper calls ROOT/behistun with the original) and PowerPC-only Installer plug-ins are
 #      left out (they would have to load into macOS's Installer), then opens the copy in Installer.
 # Installer asks for the administrator password itself when the package needs it.

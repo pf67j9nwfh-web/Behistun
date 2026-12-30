@@ -1,0 +1,5 @@
+exception ports: 700 threads, new ones without 700, set 700, read back 700
+pasteboards made 40, promises kept 4, right 4 of 4
+windows 700, moved 700, tracking areas 700
+drags 600
+asked through a handler: 5 of 5 right

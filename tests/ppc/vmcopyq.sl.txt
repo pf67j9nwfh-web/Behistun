@@ -1,0 +1,4 @@
+vm_copy: entry 0, copy 0, map 0, copied 1, shared 1, later writes shared 1, source apart 1
+vm_read_overwrite: entry 0, copy 0, map 0, copied 1, shared 1, later writes shared 1, source apart 1
+vm_write: entry 0, copy 0, map 0, copied 1, shared 1, later writes shared 1, source apart 1
+read-only destination: 2, unchanged 1

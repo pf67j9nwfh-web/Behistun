@@ -9,9 +9,16 @@
 #include <pthread.h>
 
 static char out[2][2048];
-static volatile float fin[4] = { 0.3f, 1.7f, -2.25f, 1e-39f };
+static volatile float fin[4] = {0.3f, 1.7f, -2.25f, 1e-39f};
+
 static void work(char *o) {
-    int n = 0; union { double d; unsigned long long u; } fs;
+    int n = 0;
+
+    union {
+        double d;
+        unsigned long long u;
+    } fs;
+
     float a = fin[0], b = fin[1], c = fin[2], dn = fin[3];
     double x = a, y = b;
     __asm__ volatile("mffs %0" : "=f"(fs.d));
@@ -23,15 +30,27 @@ static void work(char *o) {
     n += sprintf(o + n, "denormal: %a %a\n", dn * 2.0f, dn * a);
     n += sprintf(o + n, "fma-ish: %a\n", a * b + c);
     n += sprintf(o + n, "to int: %d %d %u\n", (int)(c * 3.7f), (int)(b * 1e9f), (unsigned)(b * 3e9f));
-    {   float m[16]; int i; for (i = 0; i < 16; i++) m[i] = (float)i * a - c;
-        float s = 0; for (i = 0; i < 16; i++) s += m[i] * m[(i * 5) & 15];
-        n += sprintf(o + n, "matrix: %a\n", s); }
+    {
+        float m[16];
+        int i;
+        for (i = 0; i < 16; i++) m[i] = (float)i * a - c;
+        float s = 0;
+        for (i = 0; i < 16; i++) s += m[i] * m[(i * 5) & 15];
+        n += sprintf(o + n, "matrix: %a\n", s);
+    }
 }
-static void *thr(void *p) { (void)p; work(out[1]); return 0; }
+
+static void *thr(void *p) {
+    (void)p;
+    work(out[1]);
+    return 0;
+}
+
 int main(void) {
     pthread_t t;
     work(out[0]);
-    pthread_create(&t, 0, thr, 0); pthread_join(t, 0);
+    pthread_create(&t, 0, thr, 0);
+    pthread_join(t, 0);
     printf("main thread:\n%s\nsecond thread:\n%s\n%s\n", out[0], out[1], strcmp(out[0], out[1]) ? "DIFFERENT" : "same");
     return 0;
 }

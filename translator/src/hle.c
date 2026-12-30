@@ -14,48 +14,86 @@ typedef double (*d1_t)(double);
 typedef double (*d2_t)(double, double);
 typedef float (*f1_t)(float);
 typedef float (*f2_t)(float, float);
+
 enum { K_D1, K_D2, K_F1, K_F2 };
-static const struct { const char *name; int kind; void *fn; } g_fns[] = {
-    { "_sin", K_D1, (void *)sin }, { "_cos", K_D1, (void *)cos }, { "_tan", K_D1, (void *)tan },
-    { "_asin", K_D1, (void *)asin }, { "_acos", K_D1, (void *)acos }, { "_atan", K_D1, (void *)atan },
-    { "_sinh", K_D1, (void *)sinh }, { "_cosh", K_D1, (void *)cosh }, { "_tanh", K_D1, (void *)tanh },
-    { "_asinh", K_D1, (void *)asinh }, { "_acosh", K_D1, (void *)acosh }, { "_atanh", K_D1, (void *)atanh },
-    { "_exp", K_D1, (void *)exp }, { "_exp2", K_D1, (void *)exp2 }, { "_expm1", K_D1, (void *)expm1 },
-    { "_log", K_D1, (void *)log }, { "_log2", K_D1, (void *)log2 }, { "_log10", K_D1, (void *)log10 }, { "_log1p", K_D1, (void *)log1p },
-    { "_cbrt", K_D1, (void *)cbrt }, { "_erf", K_D1, (void *)erf }, { "_erfc", K_D1, (void *)erfc },
-    { "_atan2", K_D2, (void *)atan2 }, { "_pow", K_D2, (void *)pow }, { "_hypot", K_D2, (void *)hypot },
-    { "_fmod", K_D2, (void *)fmod },
-    { "_sinf", K_F1, (void *)sinf }, { "_cosf", K_F1, (void *)cosf }, { "_tanf", K_F1, (void *)tanf },
-    { "_asinf", K_F1, (void *)asinf }, { "_acosf", K_F1, (void *)acosf }, { "_atanf", K_F1, (void *)atanf },
-    { "_expf", K_F1, (void *)expf }, { "_logf", K_F1, (void *)logf }, { "_log10f", K_F1, (void *)log10f },
-    { "_atan2f", K_F2, (void *)atan2f }, { "_powf", K_F2, (void *)powf }, { "_hypotf", K_F2, (void *)hypotf },
-    { "_fmodf", K_F2, (void *)fmodf },
+
+static const struct {
+    const char *name;
+    int kind;
+    void *fn;
+} g_fns[] = {
+    {"_sin", K_D1, (void *)sin},
+    {"_cos", K_D1, (void *)cos},
+    {"_tan", K_D1, (void *)tan},
+    {"_asin", K_D1, (void *)asin},
+    {"_acos", K_D1, (void *)acos},
+    {"_atan", K_D1, (void *)atan},
+    {"_sinh", K_D1, (void *)sinh},
+    {"_cosh", K_D1, (void *)cosh},
+    {"_tanh", K_D1, (void *)tanh},
+    {"_asinh", K_D1, (void *)asinh},
+    {"_acosh", K_D1, (void *)acosh},
+    {"_atanh", K_D1, (void *)atanh},
+    {"_exp", K_D1, (void *)exp},
+    {"_exp2", K_D1, (void *)exp2},
+    {"_expm1", K_D1, (void *)expm1},
+    {"_log", K_D1, (void *)log},
+    {"_log2", K_D1, (void *)log2},
+    {"_log10", K_D1, (void *)log10},
+    {"_log1p", K_D1, (void *)log1p},
+    {"_cbrt", K_D1, (void *)cbrt},
+    {"_erf", K_D1, (void *)erf},
+    {"_erfc", K_D1, (void *)erfc},
+    {"_atan2", K_D2, (void *)atan2},
+    {"_pow", K_D2, (void *)pow},
+    {"_hypot", K_D2, (void *)hypot},
+    {"_fmod", K_D2, (void *)fmod},
+    {"_sinf", K_F1, (void *)sinf},
+    {"_cosf", K_F1, (void *)cosf},
+    {"_tanf", K_F1, (void *)tanf},
+    {"_asinf", K_F1, (void *)asinf},
+    {"_acosf", K_F1, (void *)acosf},
+    {"_atanf", K_F1, (void *)atanf},
+    {"_expf", K_F1, (void *)expf},
+    {"_logf", K_F1, (void *)logf},
+    {"_log10f", K_F1, (void *)log10f},
+    {"_atan2f", K_F2, (void *)atan2f},
+    {"_powf", K_F2, (void *)powf},
+    {"_hypotf", K_F2, (void *)hypotf},
+    {"_fmodf", K_F2, (void *)fmodf},
 };
+
 #define NFNS (sizeof g_fns / sizeof g_fns[0])
 
 /* the image (TEXT mapped at addr) of a library by its file name: patch what we do natively.
    lookup(name) gives a symbol's image-relative address, 0 if none */
-void hle_patch(const char *file, u32 addr, u32 (*lookup)(void *ctx, const char *name), void *ctx) {
+void hle_patch(const char *file, ga_t addr, u32 (*lookup)(void *ctx, const char *name), void *ctx) {
     u32 k, n = 0;
-    if (strcmp(file, "libSystem.B.dylib") && strcmp(file, "libSystem.B.dylib.prebridge") && strcmp(file, "libmathCommon.A.dylib")) return;
+    if (strcmp(file, "libSystem.B.dylib") && strcmp(file, "libSystem.B.dylib.prebridge") &&
+        strcmp(file, "libmathCommon.A.dylib"))
+        return;
     if (getenv("PPCX_NO_HLE")) return;
     for (k = 0; k < NFNS; k++) {
         u32 v = lookup(ctx, g_fns[k].name);
         if (!v) continue;
-        st32(addr + v, 0x04000000u | HC_RET | (HLE_BASE + k));   /* host call, returning */
+        st32(addr + v, 0x04000000u | HC_RET | (HLE_BASE + k)); /* host call, returning */
         n++;
     }
     TR(1, "[hle] %s: %u functions native\n", file, n);
 }
 
 int hle_call(cpu_t *c, u32 n) {
-    double a, b; float fa, fb; u32 k = n - HLE_BASE;
+    double a, b;
+    float fa, fb;
+    u32 k = n - HLE_BASE;
     if (n < HLE_BASE || k >= NFNS) return -1;
-    memcpy(&a, &c->fpr[1], 8); memcpy(&b, &c->fpr[2], 8);
-    fa = (float)a; fb = (float)b;
-    {   /* the guest's rounding, not whatever an interpreted op left on this host thread (modf's toward-zero
-           stayed, and exp(1e4) came back DBL_MAX instead of inf); back to nearest after */
-        static const int m[4] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+    memcpy(&a, &c->fpr[1], 8);
+    memcpy(&b, &c->fpr[2], 8);
+    fa = (float)a;
+    fb = (float)b;
+    { /* the guest's rounding, not whatever an interpreted op left on this host thread (modf's toward-zero
+         stayed, and exp(1e4) came back DBL_MAX instead of inf); back to nearest after */
+        static const int m[4] = {FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD};
         if (fegetround() != m[c->fpscr & 3]) fesetround(m[c->fpscr & 3]);
     }
     switch (g_fns[k].kind) {

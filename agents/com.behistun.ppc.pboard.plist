@@ -28,6 +28,7 @@
 	</dict>
 	<key>ProgramArguments</key>
 	<array>
+		<string>__ROOT__/native/Behistun</string>
 		<string>__ROOT__/behistun</string>
 		<string>__ROOT__/usr/sbin/pboard</string>
 	</array>

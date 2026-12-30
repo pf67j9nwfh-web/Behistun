@@ -1,12 +1,67 @@
 {
- "comment": "Behistun Launcher > App Settings: the switches it offers. type flag = NAME=1 when on (off: the value written when an app turns off what All Apps turns on; default: the variable is unset); value = NAME=text (placeholder: the default, choices: suggestions). Anything else (OAH_*, PPCX_*, VC_*) goes under Other Variables. See docs/ENVIRONMENT.md.",
+ "comment": "Behistun Launcher > App Settings: the switches it offers. type flag = NAME=1 when on (off: the value written when an app turns off what All Apps turns on; default: the variable is unset); choice = a menu of options [value, title], the first the default (for All Apps the variable is unset then); value = NAME=text (placeholder: the default, choices: suggestions). A category with \"scope\": \"all\" is shown for All Apps only. Anything else (OAH_*, PPCX_*, VC_*) goes under Other Variables. See docs/ENVIRONMENT.md.",
  "categories": [
   {
-   "title": "Classic",
+   "title": "Subsystem",
    "items": [
+    {
+     "name": "OAH_USE_LEOPARD",
+     "type": "choice",
+     "title": "Preferred subsystem",
+     "options": [
+      [
+       "-",
+       "Automatic"
+      ],
+      [
+       "1",
+       "64-bit, Mac OS X 10.5"
+      ],
+      [
+       "0",
+       "32-bit, Mac OS X 10.6"
+      ]
+     ],
+     "desc": "Which subsystem opens applications that both can run. Automatic: applications with 64-bit PowerPC code open in the 64-bit subsystem, and the others in the 32-bit one. Applications with only 64-bit PowerPC code always open in the 64-bit subsystem."
+    },
+    {
+     "name": "OAH_PANEL_LEOPARD",
+     "scope": "all",
+     "type": "choice",
+     "title": "Subsystem for Dashboard widgets",
+     "options": [
+      [
+       "0",
+       "32-bit, Mac OS X 10.6"
+      ],
+      [
+       "1",
+       "64-bit, Mac OS X 10.5"
+      ]
+     ],
+     "desc": "Which subsystem Behistun Panel uses for Dashboard widgets when both are installed: its widgets are listed first, and it runs their PowerPC code. Takes effect the next time Behistun Panel opens."
+    },
+    {
+     "name": "OAH_SAVER_LEOPARD",
+     "scope": "all",
+     "type": "choice",
+     "title": "Subsystem for screen savers",
+     "options": [
+      [
+       "0",
+       "32-bit, Mac OS X 10.6"
+      ],
+      [
+       "1",
+       "64-bit, Mac OS X 10.5"
+      ]
+     ],
+     "desc": "Which subsystem runs PowerPC screen savers when both are installed."
+    },
     {
      "name": "OAH_USE_CLASSIC",
      "type": "flag",
+     "off": "0",
      "title": "Always open in Classic",
      "desc": "For Carbon applications that run in both Mac OS X and Mac OS 9: open them with Behistun Subsystem for Classic. By default they open with the subsystem for Mac OS X. Other applications are not affected."
     }
@@ -39,6 +94,12 @@
      "desc": "A game's request to change the screen resolution is not carried out (it keeps the current one)."
     },
     {
+     "name": "PPCX_GUEST_MENUS",
+     "type": "flag",
+     "title": "Use legacy Mac OS X menus",
+     "desc": "Menus open in the same manner that Mac OS X 10.5 and 10.6 draw them. By default they are mapped to the modern Golden Gate equivalent. Menus that can't be mapped are shown the old way. This takes effect the next time the app opens."
+    },
+    {
      "name": "PPCX_HIDPI",
      "type": "flag",
      "title": "Retina windows (experimental)",
@@ -67,6 +128,16 @@
   {
    "title": "Mouse and keyboard",
    "items": [
+    {
+     "name": "PPCX_PADKEYS",
+     "type": "value",
+     "title": "Game controller as keyboard",
+     "placeholder": "off",
+     "choices": [
+      "1"
+     ],
+     "desc": "For games without built-in controller support. 1: the stick and D-pad act as the arrow keys, and the buttons act as Space, Return, Command, Option, Escape, and Tab, in that order. For other keys, enter the key codes for buttons 1, 2, and so on, separated by commas (49 is Space). Not for games that detect the controller themselves."
+    },
     {
      "name": "PPCX_NO_KEYLATCH",
      "type": "flag",
@@ -139,11 +210,34 @@
    "title": "Network",
    "items": [
     {
-     "name": "PPCX_NO_NETWORK",
+     "name": "PPCX_NETWORK",
+     "type": "choice",
+     "title": "Network access",
+     "options": [
+      [
+       "all",
+       "All network access"
+      ],
+      [
+       "local",
+       "Local network"
+      ],
+      [
+       "mac",
+       "This Mac only"
+      ],
+      [
+       "none",
+       "No network access"
+      ]
+     ],
+     "desc": "What PowerPC Mac OS X applications can connect to. Local network: this Mac and other devices on the same network, such as a printer or a file server, but not the Internet. With \u201cThis Mac only\u201d, applications can still connect to each other and to servers on this Mac. Mac OS 9 has a separate setting under Classic (in All Apps)."
+    },
+    {
+     "name": "PPCX_NO_TLS",
      "type": "flag",
-     "off": "0",
-     "title": "Block network access",
-     "desc": "This blocks network access to anything outside of the Mac to the application. This is potentially useful for security."
+     "title": "Use the old encryption libraries",
+     "desc": "Secure connections (HTTPS and other TLS) are made by the subsystem's Mac OS X libraries. By default Behistun uses this Mac's modern ones, because most servers today refuse the old encryption and their lists of trusted certificates have expired. Turn this on only for old servers that need it, or for testing."
     },
     {
      "name": "OAH_NET_DENY",
@@ -151,6 +245,64 @@
      "title": "Block connections to networks",
      "placeholder": "none",
      "desc": "IPv4 networks (a.b.c.d/n, comma-separated) the app cannot connect to: the connection fails at once. For apps that retry a dead online service in a loop. iWeb for example, gets 17.253.0.0/16 (configuration.apple.com) by default; a value here replaces that (none: no blocking)."
+    }
+   ]
+  },
+  {
+   "title": "Classic",
+   "scope": "all",
+   "items": [
+    {
+     "name": "OAH_CLASSIC_NETWORK",
+     "type": "choice",
+     "title": "Network access for Classic",
+     "options": [
+      [
+       "all",
+       "All network access"
+      ],
+      [
+       "local",
+       "Local network"
+      ],
+      [
+       "mac",
+       "This Mac only"
+      ],
+      [
+       "none",
+       "No network access"
+      ]
+     ],
+     "desc": "What Mac OS 9 and its applications can connect to. Local network: this Mac and other devices on the same network, but not the Internet. They reach servers on this Mac at the address 169.254.0.1. Takes effect the next time Classic starts."
+    },
+    {
+     "name": "OAH_CLASSIC_OLD_TLS",
+     "type": "flag",
+     "title": "Use the old encryption libraries in Classic",
+     "desc": "Mac OS 9 browsers and mail programs make their secure connections with their old encryption, which most servers refuse today. By default, Behistun makes the connection for them using this Mac's modern encryption and checks the server's certificate. The programs then see a certificate from \u201cBehistun Subsystem for Classic\u201d and may ask whether to continue. Turn this on to leave everything to the old programs. Takes effect the next time Classic starts."
+    },
+    {
+     "name": "OAH_CLASSIC_G4",
+     "type": "flag",
+     "title": "G4 processor in Classic",
+     "desc": "Tells Mac OS 9 that this Mac has a PowerPC G4, so that applications can use its Velocity Engine (AltiVec). When off, Mac OS 9 sees a processor without AltiVec. If an application has trouble with this, turn it off. Takes effect the next time Classic starts."
+    },
+    {
+     "name": "OAH_CLASSIC_PADKEYS",
+     "type": "value",
+     "title": "Game controller as keyboard in Classic",
+     "placeholder": "off",
+     "choices": [
+      "1"
+     ],
+     "desc": "1: the stick and D-pad act as the arrow keys, and the buttons act as Space, Return, Command, Option, Escape, and Tab, in that order. For other keys, enter the key codes for buttons 1, 2, and so on, separated by commas (49 is Space). Takes effect the next time Classic starts."
+    },
+    {
+     "name": "OAH_CLASSIC_APPLETALK",
+     "type": "flag",
+     "title": "AppleTalk for Classic",
+     "desc": "Lets Mac OS 9 see other Macs in the Chooser over AppleTalk: those running Classic with this setting enabled, and SheepShaver or Basilisk II with their UDP tunnel, on the same local network. macOS may ask for permission to use the local network. Takes effect the next time Classic starts."
     }
    ]
   },

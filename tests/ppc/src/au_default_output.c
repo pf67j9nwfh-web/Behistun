@@ -12,16 +12,21 @@
 
 static volatile int g_calls;
 static double g_phase;
-static OSStatus render(void *ref, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
-                       UInt32 bus, UInt32 frames, AudioBufferList *io) {
+
+static OSStatus render(void *ref, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts, UInt32 bus,
+    UInt32 frames, AudioBufferList *io) {
     UInt32 i, b;
-    (void)ref; (void)flags; (void)ts; (void)bus;
+    (void)ref;
+    (void)flags;
+    (void)ts;
+    (void)bus;
     for (b = 0; b < io->mNumberBuffers; b++) {
         float *p = (float *)io->mBuffers[b].mData;
         UInt32 ch = io->mBuffers[b].mNumberChannels, n = io->mBuffers[b].mDataByteSize / 4;
         double ph = g_phase;
         for (i = 0; i + ch <= n; i += ch) {
-            float s = (float)(0.2 * sin(ph)); UInt32 c;
+            float s = (float)(0.2 * sin(ph));
+            UInt32 c;
             for (c = 0; c < ch; c++) p[i + c] = s;
             ph += 2 * M_PI * 440.0 / 44100.0;
         }
@@ -33,9 +38,16 @@ static OSStatus render(void *ref, AudioUnitRenderActionFlags *flags, const Audio
 }
 
 int main(void) {
-    OSStatus e; UInt32 sz; AudioDeviceID dev = 0; Float64 rate = 0; UInt32 bufsz = 0;
-    ComponentDescription d = { kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0 };
-    Component comp; AudioUnit au = 0; AudioStreamBasicDescription f, g;
+    OSStatus e;
+    UInt32 sz;
+    AudioDeviceID dev = 0;
+    Float64 rate = 0;
+    UInt32 bufsz = 0;
+    ComponentDescription d = {
+        kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0};
+    Component comp;
+    AudioUnit au = 0;
+    AudioStreamBasicDescription f, g;
     AURenderCallbackStruct cb;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -44,10 +56,12 @@ int main(void) {
     printf("AudioHardwareGetProperty(DefaultOutputDevice) -> %d, device %s\n", (int)e, dev ? "nonzero" : "0");
     sz = sizeof rate;
     e = AudioDeviceGetProperty(dev, 0, false, kAudioDevicePropertyNominalSampleRate, &sz, &rate);
-    printf("AudioDeviceGetProperty(NominalSampleRate) -> %d, %s\n", (int)e, rate > 1000 ? "plausible rate" : "bad rate");
+    printf(
+        "AudioDeviceGetProperty(NominalSampleRate) -> %d, %s\n", (int)e, rate > 1000 ? "plausible rate" : "bad rate");
     sz = sizeof bufsz;
     e = AudioDeviceGetProperty(dev, 0, false, kAudioDevicePropertyBufferFrameSize, &sz, &bufsz);
-    printf("AudioDeviceGetProperty(BufferFrameSize) -> %d, %s\n", (int)e, bufsz >= 14 && bufsz <= 8192 ? "plausible size" : "bad size");
+    printf("AudioDeviceGetProperty(BufferFrameSize) -> %d, %s\n", (int)e,
+        bufsz >= 14 && bufsz <= 8192 ? "plausible size" : "bad size");
 
     comp = FindNextComponent(NULL, &d);
     printf("FindNextComponent(auou/def) -> %s\n", comp ? "found" : "NULL");
@@ -60,12 +74,19 @@ int main(void) {
     e = AudioUnitGetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &g, &sz);
     printf("AudioUnitGetProperty(StreamFormat, output) -> %d\n", (int)e);
 
-    f.mSampleRate = 44100; f.mFormatID = kAudioFormatLinearPCM;
-    f.mFormatFlags = kAudioFormatFlagsNativeFloatPacked; f.mBytesPerPacket = 8; f.mFramesPerPacket = 1;
-    f.mBytesPerFrame = 8; f.mChannelsPerFrame = 2; f.mBitsPerChannel = 32; f.mReserved = 0;
+    f.mSampleRate = 44100;
+    f.mFormatID = kAudioFormatLinearPCM;
+    f.mFormatFlags = kAudioFormatFlagsNativeFloatPacked;
+    f.mBytesPerPacket = 8;
+    f.mFramesPerPacket = 1;
+    f.mBytesPerFrame = 8;
+    f.mChannelsPerFrame = 2;
+    f.mBitsPerChannel = 32;
+    f.mReserved = 0;
     e = AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f);
     printf("AudioUnitSetProperty(StreamFormat, input) -> %d\n", (int)e);
-    cb.inputProc = render; cb.inputProcRefCon = 0;
+    cb.inputProc = render;
+    cb.inputProcRefCon = 0;
     e = AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb);
     printf("AudioUnitSetProperty(SetRenderCallback) -> %d\n", (int)e);
     e = AudioUnitInitialize(au);

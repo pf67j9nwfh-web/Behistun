@@ -6,7 +6,7 @@
 	<dict>
 		<key>Resources/Assets.car</key>
 		<data>
-		JUU6UAffSXBgt0yTk2L7CEi7jMU=
+		JkhpNK/jIqGEHbtJMVVBK5t+qec=
 		</data>
 		<key>Resources/BehistunClassic.icns</key>
 		<data>
@@ -34,11 +34,11 @@
 		</data>
 		<key>Resources/Tiger Export Kit/classic-tiger</key>
 		<data>
-		J/69iJ8xsmXEbfKHuyhM5DtAmiA=
+		/MoRsLMwyU+dB7hIHC/RzD0kmHQ=
 		</data>
 		<key>Resources/bhost.dylib</key>
 		<data>
-		qfgU4Bx1nlhbMgNIaMDAgqOulig=
+		gIP7uXCf4e4xshXeg0wFvO1bYCM=
 		</data>
 		<key>Resources/classic-os9</key>
 		<data>
@@ -46,15 +46,15 @@
 		</data>
 		<key>Resources/classic-setup</key>
 		<data>
-		a/o/Vm9aOTYtf3bcZvEW5hZjnSo=
+		gS86G4YU2PxSCUGex/D+DFaNDik=
 		</data>
 		<key>Resources/classic-tiger</key>
 		<data>
-		J/69iJ8xsmXEbfKHuyhM5DtAmiA=
+		/MoRsLMwyU+dB7hIHC/RzD0kmHQ=
 		</data>
 		<key>Resources/classicpane.dylib</key>
 		<data>
-		dQCggvZSor3dKBc49Cj+i0ulrqk=
+		Fghv1b0OWeCks9YRgYv1tZSgvD0=
 		</data>
 		<key>Resources/gzfeed</key>
 		<data>
@@ -70,7 +70,7 @@
 		</data>
 		<key>Resources/startup.dylib</key>
 		<data>
-		cngXC8BtQqN0xZzb4MACrqzjNNs=
+		AGC0jpHfF5gX8O7lB1BQAg8ER34=
 		</data>
 		<key>Resources/tbepatch</key>
 		<data>
@@ -78,7 +78,7 @@
 		</data>
 		<key>Resources/tbeshim.dylib</key>
 		<data>
-		W4OTjz2Tz6iwCC0QgnoDr81Bwh8=
+		Nnh7zSBSNxhx3pjXM/MbgPg+bHE=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -87,7 +87,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			I7FJYeeF5upplRlbsDBK1rP42MHfEzbm8aYeAWoRp7M=
+			dEO1TyHpCK/MBDaT3WIW8WO8Ckd2hYEZkLqIthtD2qw=
 			</data>
 		</dict>
 		<key>Resources/BehistunClassic.icns</key>
@@ -136,14 +136,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			AYXUtx064KT2Nd2PGoRONrGfYhDWiFOw8QfJFgryy0g=
+			tEmihK2IpshlRSDkm6hHzcnHBiel0IjTVhrJGRVvBaI=
 			</data>
 		</dict>
 		<key>Resources/bhost.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			3qRR3TopD+EePLSmBRBblY7ToB8c4iUrjx5Vr9NSm7Y=
+			g3XN7dBSctoHcBmk80BKzJumzAEPHSP+F1ADxu9uBZs=
 			</data>
 		</dict>
 		<key>Resources/classic-os9</key>
@@ -157,21 +157,21 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			DV6FzbhJH10t9vIcGaIBAIlIr31J6LayxjGrgk/WcS4=
+			mV4tmvhmWbDx3a8tDxJpwzQGjOB9yim/iUxNjZmJcko=
 			</data>
 		</dict>
 		<key>Resources/classic-tiger</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			AYXUtx064KT2Nd2PGoRONrGfYhDWiFOw8QfJFgryy0g=
+			tEmihK2IpshlRSDkm6hHzcnHBiel0IjTVhrJGRVvBaI=
 			</data>
 		</dict>
 		<key>Resources/classicpane.dylib</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			IyPAuLNH+NA3w9zISlANLXddB2CIEM/kVE4gGuvtA+k=
+			U8E728m8EN5s/lSENWiRZukOjVzOPc2PBa2ZGWMNYgM=
 			</data>
 		</dict>
 		<key>Resources/gzfeed</key>
@@ -199,7 +199,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			3I1EqorjsPpT8utPyHmF4YQSeXMzjIZhz4nQspOzbGo=
+			7ZO8DpnmyVSRyHCtb7u7Hyb/oSPliu4spXWypp28++w=
 			</data>
 		</dict>
 		<key>Resources/tbepatch</key>
@@ -213,7 +213,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			9aB7NAsSDpWXv6TAbl0KLbt7/9gnY/kUqp+ZoT1bKiU=
+			5NVUV7aq+O3ZwfXeCFWgHKZIZIXlFvg9XQjoJd+1GBM=
 			</data>
 		</dict>
 	</dict>

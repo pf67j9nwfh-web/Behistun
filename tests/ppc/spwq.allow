@@ -1,0 +1,2 @@
+# Snow Leopard gave one word a range past the [[sync]] command in some runs
+^words 5, wrong [01], sync 1, text done 2, done 1$

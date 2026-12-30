@@ -1,0 +1,15 @@
+unpack binding            1
+pack binding              0
+mapped                    1
+unmapped                  1
+red from a mapped buffer           ff 00 00 ff
+left half after the update         ff 00 00 ff
+right half, green                  00 ff 00 ff
+luminance 0x23                     23 23 23 ff
+luminance 0xff                     ff ff ff ff
+blue from client memory            00 00 ff ff
+nothing drawn                      00 00 00 ff
+glGetTexImage: left ff0000 right 00ff00
+binding after the delete  0
+read to client memory              ff 00 00 ff
+error                     0

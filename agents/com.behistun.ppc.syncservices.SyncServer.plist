@@ -22,6 +22,7 @@
 	</dict>
 	<key>ProgramArguments</key>
 	<array>
+		<string>__ROOT__/native/Behistun</string>
 		<string>__ROOT__/behistun</string>
 		<string>__ROOT__/System/Library/Frameworks/SyncServices.framework/Versions/A/Resources/SyncServer.app/Contents/MacOS/SyncServer</string>
 	</array>

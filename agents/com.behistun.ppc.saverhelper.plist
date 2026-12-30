@@ -16,6 +16,7 @@
 	<string>Interactive</string>
 	<key>ProgramArguments</key>
 	<array>
+		<string>__ROOT__/native/Behistun</string>
 		<!-- native (src/savers/agent): Snow Leopard's Python, which ran saverhelper.py, needs Rosetta 2 -->
 		<string>__ROOT__/savers/behistun-saveragent</string>
 	</array>

@@ -1,18 +1,28 @@
 #!/bin/bash
-# rjava [-j VERSION] [TOOL] ARGS... - run a PowerPC Java tool under Behistun.
+# rjava [--leopard] [-j VERSION] [TOOL] ARGS... - run a PowerPC Java tool under Behistun.
 #   rjava -version                  java from the default PowerPC JDK (Java 5 when installed)
 #   rjava -j 1.4 -jar App.jar       another installed version (1.3, 1.4, 1.5 or 1.3.1, 1.4.2, 1.5.0)
 #   rjava javac Hello.java          any tool in the JDK's Commands folder (javac, jar, javadoc, ...)
+#   rjava --leopard -version        use Java from the 64-bit PowerPC Mac OS X subsystem (default when it is the only one installed)
 # The PowerPC runtimes come from a PowerPC Mac: import/tiger/export_java_from_tiger.sh, then
 # tools/install_java.sh.
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
+me=$0   # (a link to it in the PATH: /usr/local/bin/rjava)
+while [ ! -x "$ROOT/behistun" ] && [ -L "$me" ]; do
+  t=$(readlink "$me"); case "$t" in /*) ;; *) t="$ROOT/$t";; esac
+  me=$t; ROOT="$(cd "$(dirname "$me")" && pwd -P)"
+done
 JV="$ROOT/System/Library/Frameworks/JavaVM.framework/Versions"
+LJV="$ROOT/Leopard/System/Library/Frameworks/JavaVM.framework/Versions"; LEO=
+[ "$1" = "--leopard" ] && { LEO=--leopard; shift; }
+[ -d "$JV" ] || [ ! -d "$LJV" ] || LEO=--leopard
+[ -n "$LEO" ] && { JV="$LJV"; export OAH_USE_LEOPARD=1 OAH_USE_CLASSIC=0; }
 V=CurrentJDK
 if [ "$1" = "-j" ]; then V="$2"; shift 2; fi
 if [ ! -d "$JV/$V/Commands" ]; then
   echo "rjava: no PowerPC Java $V installed in $JV." >&2
   echo "       Make an archive on a PowerPC Mac with import/tiger/export_java_from_tiger.sh, then run" >&2
-  echo "       $ROOT/tools/install_java.sh on it." >&2
+  echo "       $ROOT/tools/install_java.sh${LEO:+ $LEO} on it." >&2
   exit 1
 fi
 # A short version name can be a folder of its own: on Tiger, Versions/1.3 holds only jikes. Use the

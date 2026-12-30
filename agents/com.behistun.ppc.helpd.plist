@@ -22,6 +22,7 @@
 	</dict>
 	<key>ProgramArguments</key>
 	<array>
+		<string>__ROOT__/native/Behistun</string>
 		<string>__ROOT__/behistun</string>
 		<string>__ROOT__/System/Library/PrivateFrameworks/HelpData.framework/Versions/A/Resources/helpd</string>
 	</array>

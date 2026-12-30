@@ -1,0 +1,6 @@
+down key 49 char 32 modifiers 0 held 1 command 0
+up key 49 char 32 modifiers 0 held 1 command 0
+modifiers key 55 char 0 modifiers 100 held 1 command 1
+modifiers key 55 char 0 modifiers 0 held 1 command 0
+down key 123 char 28 modifiers 0 held 1 command 0
+up key 123 char 28 modifiers 0 held 1 command 0

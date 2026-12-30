@@ -10,7 +10,14 @@ if [ -z "$BEHISTUN_PY26" ] && [ -x /usr/bin/python ] && /usr/bin/python -c 1 2>/
 fi
 R="$(cd "$(dirname "$0")" && pwd -P)"
 P="$R/System/Library/Frameworks/Python.framework/Versions/2.6"
-[ -d "$P/lib/python2.6" ] && [ -x "$R/ppcx" ] || { echo "rpython: no Python 2 (Snow Leopard's comes with the export: run install.sh)" >&2; exit 69; }
+# (only Leopard installed: its Python 2.5, with py25compat's json. BEHISTUN_PY25=1, from Behistun Panel, takes that one with both)
+if { [ -n "$BEHISTUN_PY25" ] || [ ! -d "$P/lib/python2.6" ]; } && [ -d "$R/Leopard/System/Library/Frameworks/Python.framework/Versions/2.5" ]; then
+  P="$R/Leopard/System/Library/Frameworks/Python.framework/Versions/2.5"
+  export PPCX_ROOT="$R/Leopard" OAH_GTB=${OAH_GTB:-1} PYTHONHOME="$P" PPCX_PREBRIDGE_DYLD=1
+  export PYTHONPATH="$R/native/py25compat:$R/native/py26compat${PYTHONPATH:+:$PYTHONPATH}"
+  exec "$R/Leopard/ppcx" "$P/bin/python2.5" "$@"
+fi
+[ -d "$P/lib/python2.6" ] && [ -x "$R/ppcx" ] || { echo "rpython: no Python 2 (it comes with a Mac OS X subsystem: install one with Behistun Setup)" >&2; exit 69; }
 # (PPCX_PREBRIDGE_DYLD: a library read as a file is that file, not its .prebridge copy: install.sh patches them)
 export PPCX_ROOT="$R" OAH_GTB=${OAH_GTB:-1} PYTHONHOME="$P" PPCX_PREBRIDGE_DYLD=1
 export PYTHONPATH="$R/native/py26compat${PYTHONPATH:+:$PYTHONPATH}"

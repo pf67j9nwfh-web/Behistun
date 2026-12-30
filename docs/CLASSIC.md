@@ -1,141 +1,118 @@
-# Behistun Subsystem for Classic (Mac OS 9 applications)
+# Behistun Subsystem for Classic (Mac OS 9)
 
-Behistun has two subsystems, and Behistun Setup asks which one to install:
+**Behistun Subsystem for Classic** lets you run Classic Mac OS (Mac OS 9) applications — both PowerPC and 68k — directly alongside your modern macOS windows on Apple Silicon Macs. It runs Apple's Classic Environment (`TruBlueEnvironment`) from Mac OS X 10.4 Tiger through Behistun's `ppcx` translator, integrating Mac OS 9 apps into your desktop, Dock, clipboard, printing, Mission Control, and multi-monitor setup.
 
-- **Behistun Subsystem for 32-bit Mac OS X PowerPC** runs Mac OS X applications for PowerPC Macs. It is made from your Snow Leopard disc.
-- **Behistun Subsystem for Classic** runs Mac OS 9 applications beside your macOS applications, with Apple's own Classic from Mac OS X 10.4 Tiger.
-  It is made from your Tiger disc and your copy of Mac OS 9. PowerPC and 68K applications both work.
+Behistun currently includes three independent subsystems, and **Behistun Setup** lets you install whichever ones you need:
 
-Neither needs the other. With both installed they run at the same time, and each opens its own applications. When you open an application whose
-subsystem isn't installed, Behistun says so and offers to open Setup.
+- **Behistun Subsystem for 32-bit PowerPC Mac OS X** — runs 32-bit PowerPC Mac OS X applications using files extracted from Mac OS X 10.6 Snow Leopard.
+- **Behistun Subsystem for 64-bit PowerPC Mac OS X** — runs 32- and 64-bit PowerPC Mac OS X applications using files extracted from Mac OS X 10.5 Leopard.
+- **Behistun Subsystem for Classic** — runs PowerPC and 68k Mac OS 9 applications using files extracted from Mac OS X 10.4 Tiger (PowerPC) and your copy of Mac OS 9.
 
-## What you need
+These subsystems are completely independent of each other — you do **not** need Snow Leopard or Leopard installed to use Classic. When multiple subsystems are installed, they can run side by side, and if you try to open an application whose subsystem isn't installed yet, Behistun will let you know and offer to open Setup.
 
-- **The Mac OS X 10.4 Tiger (PowerPC) installation DVD or 4-CD set** (Disc 1, plus Disc 2 if you need non-English languages), a disc image of them (`.iso`, `.cdr`, `.dmg`, `.toast`), another partition or disk with Mac OS X Tiger installed onto it, or another PowerPC Mac that runs Tiger (Setup has an Export Kit for it). The retail Tiger DVD is archived at the Internet Archive ([Mac OS X 10.4 Tiger Retail DVD](https://archive.org/details/macosx10.4tigerretaildvd) — Setup links to it). Intel versions of Mac OS X Tiger do not contain these files.
-- **A Mac OS 9 System Folder, 9.1 or later.** Setup finds one on a disk of this Mac, or installs one from a Mac OS 9 installer package or from a disc image such as
-  *Mac OS 9 Install Disc.iso*; Setup links to places that archive them, the Internet Archive first. When the disc has several languages, yours is selected. You can
-  skip this step and come back to it later. No particular package is needed. The Mac OS 9 retail CD, which starts up a real Mac, can't be used.
+> **No Apple software is included.** **Behistun Setup** guides you through extracting the required files from your own Tiger and Mac OS 9 media.
 
-No Apple software is included.
+## Requirements
 
-## Setting it up
+| | |
+|---|---|
+| **Mac OS X 10.4 Tiger (PowerPC)** | A PowerPC Mac OS X 10.4 Tiger install DVD or 4-CD set (Disc 1, plus Disc 2 for non-English languages) as a disc image (`.iso`, `.cdr`, `.dmg`, `.toast`), a disk/partition with PowerPC Tiger installed, or a Tiger Export Kit archive from a PowerPC Mac running Tiger. The retail Tiger DVD is archived on the Internet Archive ([Mac OS X 10.4 Tiger Retail DVD](https://archive.org/details/macosx10.4tigerretaildvd) — Setup links to it). Intel versions of Mac OS X Tiger do not include the Classic Environment files. |
+| **Mac OS 9 (9.1 or later)** | A Mac OS 9 System Folder on this Mac, a Mac OS 9 installer package (or `.zip`), or a Classic-compatible disc image such as [Mac OS 9 Install Disc on Internet Archive](https://archive.org/details/macos9installdisc) — Setup links to it and automatically selects your language when multiple languages are present. You can skip this step during setup and add Mac OS 9 later. Note that a retail Mac OS 9 boot CD (designed to start up a real PowerPC Mac) cannot be used directly. |
+| **Disk Space** | About 3 GB total (~900 MB for Tiger's Classic files in `/Library/Behistun/Classic`, plus your Mac OS 9 disk image). |
 
-In Behistun Setup choose **Behistun Subsystem for Classic**. Behistun Launcher opens Setup by itself when nothing is installed yet; to add Classic
-later, choose **File › Behistun Subsystem for Classic…**. Once it is installed, the **9** button in the toolbar opens the same window. Tiger's part goes into `/Library/Behistun/Classic` (about 900 MB), so an administrator's
-password may be needed. Mac OS 9 is yours alone: it is a disk image in `~/Library/Application Support/Behistun Subsystem for Classic`.
+## Setting It Up
 
-Installing Mac OS 9 again, in another language for example, makes another disk with a name of its own, such as *Mac OS 9 (Deutsch)*. Tiger's Classic pane lists them all. A disk that
-isn't mounted is mounted when Classic starts, and when you open something on it from Behistun Launcher or with a launcher.
+1. Open **Behistun Setup** (it launches automatically if no subsystems are installed yet, or open it anytime from **File › Behistun Setup…** in Behistun Launcher) and choose **Behistun Subsystem for Classic**. Once Classic is installed, you can also open the Classic window from **File › Behistun Subsystem for Classic…** or by clicking the **9** button in Behistun Launcher's toolbar.
+2. Provide your **Mac OS X 10.4 Tiger (PowerPC)** media (DVD, 4-CD set, Tiger disk, or Tiger Export Kit archive). Tiger's files are installed in `/Library/Behistun/Classic` (~900 MB) for all users, so macOS will ask for your administrator password.
+3. Provide your **Mac OS 9** installer package, disc image, or existing System Folder, and pick the size for your Mac OS 9 disk image. Your Mac OS 9 disk image is stored per-user in `~/Library/Application Support/Behistun Subsystem for Classic`.
 
-Setup asks for the size of that disk. To change it later, choose **File › Mac OS 9 Disk Size…** in the Classic subsystem window. Classic stops for it and
-starts again; what is on the disk stays.
+**Multiple Mac OS 9 disks:** Installing Mac OS 9 again (for example, in another language) creates a separate disk image with a distinct name such as *Mac OS 9 (Deutsch)*. Tiger's Classic preference pane lists all of them, and any unmounted disk image is mounted automatically when Classic starts or when you open an app stored on it.
 
-macOS may ask whether Behistun Subsystem for Classic can use your Desktop, Documents or Downloads folder. Allow it if you want Mac OS 9 to see the files there.
-Classic also works if you don't.
+**Resizing the disk image later:** Choose **File › Mac OS 9 Disk Size…** in the Classic subsystem window. Classic stops briefly, resizes the image while keeping all your files intact, and starts back up.
 
-## Opening applications
+**Folder permissions:** macOS may ask whether Behistun Subsystem for Classic can access your Desktop, Documents, or Downloads folders. Allow access if you want Mac OS 9 apps to see files in those locations; Classic still works if you decline.
 
-- In **Behistun Launcher**: Classic Mac OS applications (68K and PowerPC) are detected automatically with their original Mac OS 9 icons — select one and click **Open**.
-- In the Finder: **Open With › Behistun Subsystem for Classic**, or **Services › Open in Classic**, from the Control-click (right-click) menu.
-- In the Classic subsystem: **Open…**
-- Drop it on the icon of Behistun Launcher, in the Dock or in the Finder. That works for Mac OS X applications as well.
-- In Terminal: `/Library/Behistun/behistun "/path/to/application"`
+## Opening Applications
 
-To open a document with a Mac OS 9 application, drop it on the application's icon in the Dock, on its row in Behistun Launcher, or on a launcher of it.
-Dropping it on the application itself in the Finder doesn't work: macOS sees a file there, not an application, and copies the document next to it.
+You can launch Classic Mac OS applications in several ways:
 
-### Applications that run in both
+- **Behistun Launcher:** Both 68k and PowerPC Classic apps are detected automatically with their original Mac OS 9 icons — select an app and click **Open**.
+- **Finder:** Control-click (right-click) the app and choose **Open With › Behistun Subsystem for Classic** or **Services › Open in Classic**.
+- **Classic Subsystem Window:** Click **Open…**.
+- **Drag and Drop:** Drop a Mac OS 9 app onto the **Behistun Launcher** icon in the Dock or Finder (this works for PowerPC Mac OS X apps too).
+- **Terminal:** Run `/Library/Behistun/behistun "/path/to/application"`.
 
-Many Carbon applications run in Mac OS X and in Mac OS 9. They open in the Mac OS X subsystem when it is installed, and in Classic when it isn't.
-To use Classic for one of them, Control-click it in Behistun Launcher:
+To open a document with a Mac OS 9 application, drop the file onto the running app's Dock icon, its row in Behistun Launcher, or a standalone launcher created with **Make Launcher**. Dropping a document directly onto a Classic app in Finder won't work because modern macOS treats Classic apps as regular files rather than executables.
 
-- **Open in Classic** opens it there this time.
-- **Always Open in Classic** makes that its setting. It is also in **App Settings…**, under Classic.
+### Carbon Applications (Mac OS X and Mac OS 9)
 
-The two items are available only for applications that contain a program for Mac OS 9.
+Many Carbon applications can run under both PowerPC Mac OS X and Classic. By default, Behistun opens them in a PowerPC Mac OS X subsystem when one is installed, and falls back to Classic otherwise. To run a Carbon app in Classic instead, Control-click it in Behistun Launcher:
 
-### Good to know
+- **Open in Classic** — launches it in Classic for this run.
+- **Always Open in Classic** — saves Classic as the default for that app (also configurable in **App Settings…** under Classic).
 
-A plain double-click on a Mac OS 9 application doesn't work: macOS refuses Mac OS 9 applications before Behistun is asked. Files that were downloaded make macOS show
-its usual question the first time.
+These options only appear for applications that include a Classic/Mac OS 9 binary.
 
-Classic starts automatically in about 10–15 seconds, showing Apple’s Classic startup window. (Without that window it is about five seconds faster:
-`defaults write io.github.behistun.classic NoStartupWindow -bool YES`.) Each application gets its own icon in the Dock while it runs.
+## Running and Using Classic
 
-Text and pictures can be copied and dragged both ways, between Mac OS 9 windows and Mac applications or the desktop, where they become clippings or
-pictures. A program needs enough memory of its own for a large picture, and SimpleText has little.
-
-A Mac OS 9 installer that quits all other programs quits the Mac OS 9 ones only, and its Restart button restarts Classic, not the Mac.
-Apple's own Mac OS 9 installer works in Classic too, onto another disk than the one Classic runs from. Take care with it: check the disk it has
-chosen, and don't let it go on to *Apple Software Restore*, which can erase disks.
-
-Mac OS 9 applications see the disks that the Finder shows: Mac OS Extended, APFS, FAT32, exFAT, read-only and network disks, large ones too. Disks connected or
-ejected while Classic runs appear in and disappear from Open and Save dialogs. macOS asks once for each kind (removable, network). A disk can't be ejected while a Mac OS 9 program has a
-document from it open; a network disk may stay in use until Classic is stopped.
-
-Mac OS 9 in other languages works, with typing, file names, copied text and printing (checked with Japanese). Characters that Mac OS 9 doesn't have
-arrive as question marks.
-
-Some games ask macOS for **Input Monitoring**, because they read the keyboard directly. It is your choice.
-
-When Classic stops, programs with unsaved documents ask first; if you cancel there, Classic goes on. Stop Classic in the Classic subsystem window, or in Tiger's own Classic pane: Behistun Launcher lists it under **Preference Panes** once Classic is set up.
+- **Double-clicking in Finder:** Plain double-clicking a Mac OS 9 app in Finder is blocked by modern macOS before Behistun is invoked. Use Behistun Launcher, **Open With**, or a standalone launcher instead. Downloaded files will show macOS's standard quarantine prompt the first time you open them.
+- **Startup and Dock:** Classic starts automatically in about 10–15 seconds, displaying Apple's Classic startup window. Each running Mac OS 9 app gets a dedicated Dock icon. To skip the startup window and save roughly 5 seconds, run:
+  ```sh
+  defaults write io.github.behistun.classic NoStartupWindow -bool YES
+  ```
+- **Clipboard and Drag-and-Drop:** Text and images can be copied, pasted, and dragged both ways between Mac OS 9 windows and modern macOS apps or the desktop. Copying large images requires the receiving Mac OS 9 app to have enough memory allocated (SimpleText, for example, has a very small default allocation). You can silence clipboard copy warnings with **File › Hide Clipboard Alerts**.
+- **Disks and Volumes:** Mac OS 9 apps see the same drives as Finder — APFS, Mac OS Extended (HFS+), FAT32, exFAT, read-only images, and network shares, including large modern volumes. Volumes mounted or ejected while Classic is running update dynamically in Open and Save dialogs (macOS prompts once per volume type). A volume cannot be ejected while a Mac OS 9 app has a file open on it, and network shares may remain in use until Classic stops.
+- **Control Strip:** The Mac OS 9 Control Strip is supported, though standard Mac OS 9 discs only install it on PowerBooks and iBooks. If you have the files, copy `Control Strip` into `System Folder/Control Panels`, `Control Strip Extension` into `System Folder/Extensions`, and the modules into `System Folder/Control Strip Modules`, then restart Classic. Laptop hardware modules and Location Manager modules do not apply in Classic.
+- **Classic Installers:** A Mac OS 9 installer that closes other open apps only closes Mac OS 9 apps, and clicking Restart only restarts Classic — not your Mac. Apple's Mac OS 9 installer can also run inside Classic to install onto another disk; double-check the target volume and avoid launching *Apple Software Restore*, which can erase disks.
+- **Languages:** Non-English versions of Mac OS 9 work for typing, filenames, clipboard sharing, and printing (tested with Japanese). Characters outside Mac OS 9's character set appear as question marks.
+- **Input Monitoring:** Some games read the keyboard directly and trigger a macOS **Input Monitoring** prompt; granting permission is up to you.
+- **Stopping Classic and Menu Bar Status:** Stopping Classic prompts any Mac OS 9 apps with unsaved documents first (canceling keeps Classic running). Stop Classic from the Classic subsystem window or from Tiger's Classic preference pane (available under **File › Preference Panes…** in Behistun Launcher). Enabling **File › Show Classic in the Menu Bar** (or **Show Classic status in menu bar** in the Classic preference pane) adds a status icon to the macOS menu bar while Behistun Subsystem for Classic is running.
 
 ## Launchers
 
-**File › Make Launcher…** in the Classic subsystem makes a Mac application that opens a Mac OS 9 program, with its icon, in `~/Applications/Behistun`. It is like
-an alias: the program stays where it is and isn't changed. Launchers go into the Dock, open with a double-click and take documents: drop
-files on them, or use **Open With** in the Finder. One can also set
-the number of colors, which goes back when the program quits. Behistun Launcher makes them as well, with **Make Launcher**. (**Patch** is for applications
-that run in Mac OS X, Carbon ones included. Mac OS 9 applications can't be patched.)
+**File › Make Launcher…** in the Classic subsystem window (or **Make Launcher** in Behistun Launcher) creates a native macOS wrapper app in `~/Applications/Behistun` with the Mac OS 9 app's original icon. The original Classic app stays untouched wherever it lives. These launchers can be double-clicked in Finder, pinned to the Dock, assigned via **Open With**, and given dropped documents — and they can optionally switch color depth automatically while the app runs. (**Patch** only applies to Mac OS X applications, including Carbon apps; pure Mac OS 9 apps cannot be patched.)
 
-## Colors, 3D, networking and displays
+## Colors, 3D Graphics, Networking, and Displays
 
 <p align="center">
   <img src="images/screenshot-classicconfig.png" width="48%" alt="Behistun Subsystem for Classic window">
 </p>
 
-- **Colors** in the Classic subsystem window gives Mac OS 9 256 colors, thousands, or fewer, for programs that insist on it, also where macOS only
-  has millions. Programs can switch by themselves too.
-- **3D Graphics** chooses what draws OpenGL: Metal or this Mac's own OpenGL. Automatic is right for most Macs; try Metal in a virtual machine.
-- All displays that are connected when Classic starts, up to 16, belong to Mac OS 9 as well. When one is unplugged, its windows move to the main
-  display.
-- A game that changes the resolution does so on one display only: the main one, or the one chosen in its own dialog. The others keep their resolution
-  and their picture, and when it quits, all displays are back in their places. If a display has no 640 x 480, the game gets the next larger
-  size, with a black border. Some games (Nanosaur) insist on thousands of colors on the *main* display even when they run on another one, on a real Mac
-  as well: choose Thousands of Colors in the Classic subsystem first.
-- On a MacBook with a camera housing (notch), Classic's menu bar is shown directly below the notch with a black bar over the notch area whenever a Classic app is active, without changing your display resolution. When you switch to a native macOS app, the black bar and Classic menu bar hide so your normal macOS menu bar works as usual (`PPCX_NOTCH=0` turns this off).
-- **Networking**: Mac OS 9 shares this Mac's network connection through a user-space TCP/IP stack (no kernel extensions). To isolate Mac OS 9 from all network traffic, enable **File › Disable Network Access** in the Classic subsystem window (or set `CLASSIC_NO_NET=1`).
-- **Mission Control & Show Desktop**: Classic windows participate in Mission Control, stay stable during Show Desktop, and stay on their assigned Spaces without bouncing between desktops.
+- **Colors:** Switch Mac OS 9 to 256 colors, thousands, or fewer directly from the Classic subsystem window for software that requires lower color depths, even on modern displays that only expose millions of colors. Apps that switch color depths programmatically also work.
+- **3D Graphics:** Choose between **Metal** (via gl4es and ANGLE) and the Mac's native OpenGL for 3D rendering (QuickDraw 3D, RAVE, and OpenGL). **Automatic** is best for most Macs; choose **Metal** if you are running inside a virtual machine.
+- **Multi-Monitor Support:** Up to 16 displays connected when Classic starts are available to Mac OS 9. Unplugging a display automatically moves its Classic windows back to the main display.
+- **Full-Screen Games and Resolution Switching:** Games that change display resolution only affect a single display (the main display or whichever display the game selects), leaving other monitors untouched and restoring everything when the game exits. If a display doesn't support 640 × 480, Behistun picks the next larger mode and letterboxes it. Some games (such as Nanosaur) require thousands of colors on the *main* display even when running on a secondary monitor — set **Thousands of Colors** in the Classic subsystem window first.
+- **Notched MacBook Displays:** On MacBooks with a camera housing (notch), Classic places its menu bar directly below the notch and draws a black bar across the notch area whenever a Classic app is active, without changing your display resolution. Switching to a modern macOS app hides both so the standard macOS menu bar works normally (`PPCX_NOTCH=0` disables this behavior).
+- **Networking:** Mac OS 9 shares your Mac's network connection through a user-space TCP/IP stack (no kernel extensions required). You can control what Mac OS 9 is allowed to reach in Behistun Launcher under **Settings for All Apps… › Network access for Classic**: everything, the local network (this Mac and other local devices), this Mac only, or nothing at all. Because Mac OS 9 shares the host's address, servers running on this Mac can be reached from Classic at `169.254.0.1`.
+- **Modern TLS / Secure Connections:** Because modern servers reject the legacy encryption built into Mac OS 9 apps, Behistun proxies HTTPS, secure mail, and news connections using modern macOS TLS and certificate validation. Mac OS 9 apps see a certificate issued by "Behistun Subsystem for Classic" and prompt you to trust it. To trust it permanently, open `http://169.254.0.2/` in your Mac OS 9 browser (if Internet Explorer asks for a certificate list password, you can leave it blank). If a server cannot be proxied, the app falls back to connecting directly. Protocols requiring SSL 2 only or STARTTLS are not proxied. You can turn this off in **Settings for All Apps… › Use the old encryption libraries in Classic**.
+- **Mission Control & Show Desktop:** Classic windows appear in Mission Control, stay stable during Show Desktop, and remain on their assigned Spaces without bouncing between desktops.
 
 ## Printing
 
-Print in a Mac OS 9 application makes a PDF in `/Users/Shared/Classic Paper` and opens it in Preview. Print it from there.
+Printing from any Mac OS 9 application saves a PDF to `/Users/Shared/Classic Paper` and opens it automatically in Preview, where you can print or save it normally.
 
-## Limits
+## Known Limits
 
-- With about 56 windows open in Mac OS 9, further ones stay blank until others are closed.
-- A display that is connected while Classic runs is used after Classic has been restarted.
-- Mac OS 9 uses at most 3,840 pixels from left to right and keeps to the left part of a wider display. That counts real pixels; a Retina
-  display's "looks like" size is what matters there. The display's own setting isn't changed.
-- macOS doesn't read the original HFS format (Mac OS Standard) any more. Classic Setup reads disk images of such discs by itself. For the CD of an application,
-  drop its image on Behistun Launcher first ([HFS_DISCS.md](HFS_DISCS.md)); Mac OS 9 then sees the disc.
-- 3D (OpenGL and QuickDraw 3D RAVE) is drawn correctly but far slower than on a PowerPC Mac's own graphics card.
-- Mac OS 9 programs that drive hardware themselves don't work, as in Apple's Classic.
-- Keep the resource forks when you copy Mac OS 9 files: use the Finder or `ditto`, or an archive such as StuffIt.
+- **Window Limit:** Opening more than roughly 56 windows simultaneously in Mac OS 9 causes additional windows to stay blank until earlier ones are closed.
+- **Hot-Plugging Displays:** A monitor connected *after* Classic has already started is only recognized after restarting Classic. Until then, dragging a Classic window to that monitor in Mission Control snaps it back.
+- **Maximum Desktop Width:** Mac OS 9 caps its desktop width at 3,840 pixels and stays on the left side of wider displays (measured in effective/scaled "looks like" resolution on Retina displays, without altering macOS's display settings).
+- **Original HFS (Mac OS Standard) Discs:** Modern macOS no longer mounts original HFS volumes. Classic Setup reads HFS disc images automatically during setup; for application or game CDs, drop the disc image onto Behistun Launcher first ([docs/HFS_DISCS.md](HFS_DISCS.md)) to convert and mount it so Mac OS 9 can read it.
+- **3D Performance:** OpenGL and QuickDraw 3D RAVE render accurately, though significantly slower than on original PowerPC graphics hardware.
+- **Direct Hardware Access:** As with Apple's original Classic Environment, Mac OS 9 software that talks directly to hardware does not work.
+- **Resource Forks:** When copying Mac OS 9 files, preserve resource forks by using Finder, `ditto`, or a Mac-aware archive format such as StuffIt.
 
-## Removing it
+## Removing Classic
 
-Open Setup from the Classic subsystem window and click **Remove Behistun Subsystem for Classic…**. Its folder, with the Mac OS 9 disk and everything you put on it, goes to the
-Trash. With both subsystems installed, **Uninstall** in Behistun Launcher also asks whether to remove everything or only one of them. It keeps your
-folder with Mac OS 9, and Classic has to be stopped first. In Terminal: `/Library/Behistun/uninstall.sh --only classic` (or `--only macosx`).
+- **From the Classic subsystem window:** Open Setup and click **Remove Behistun Subsystem for Classic…**. This moves the Classic support folder (including your Mac OS 9 disk image and files) to the Trash.
+- **From Behistun Launcher:** Choose **File › Uninstall Behistun…** to remove everything or only a specific subsystem (this keeps your Mac OS 9 folder intact; stop Classic first).
+- **From Terminal:** Run `/Library/Behistun/uninstall.sh --only classic` (or `--only macosx` / `--only leopard` for the other subsystems).
 
-Logs are in `~/Library/Logs`, in files that start with `Classic`.
+Logs are saved in `~/Library/Logs` in files starting with `Classic` (primarily `~/Library/Logs/Classic.log`).
 
-## For developers
+## For Developers
 
-`/Library/Behistun/Classic` has the layout of a Mac OS X 10.4 disk, plus links to `ppcx`, `gl` and `native` one level up. `PPCX_ROOT` set to it makes
-`ppcx` use Tiger's files. The three agents `com.behistun.classic.*` start on demand. `install.sh --base` installs what both subsystems share, without Snow Leopard.
-
-`classic/build-ppc.sh` builds the PowerPC parts on Mac OS X 10.6 into `classic/ppc`, and `classic/build-app.sh` the application. The
-kernel's side, which Apple calls the Blue Box, is `translator/src/bluebox.c`. `classic/app/shim.conf` has the settings; a copy of it in
-`~/Library/Application Support/Behistun Subsystem for Classic` is used instead.
+- `/Library/Behistun/Classic` mirrors a Mac OS X 10.4 Tiger filesystem layout, with symlinks to `ppcx`, `gl`, and `native` one level up. Setting `PPCX_ROOT=/Library/Behistun/Classic` directs `ppcx` to use Tiger's libraries.
+- Three on-demand launch agents (`com.behistun.classic.*`) provide Classic's background services. `install.sh --base` installs the shared base components without requiring Snow Leopard or Leopard.
+- `classic/build-ppc.sh` compiles the PowerPC shim components on Mac OS X 10.6 into `classic/ppc`, and `classic/build-app.sh` builds `Behistun Subsystem for Classic.app`.
+- The kernel-side Blue Box emulation lives in `translator/src/bluebox.c`.
+- Default settings live in `classic/app/shim.conf`; placing a copy in `~/Library/Application Support/Behistun Subsystem for Classic` overrides it.

@@ -6,11 +6,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/Library/Fonts";
-    FSRef r; ATSFontContainerRef c = 0; OSStatus e;
-    if ((e = FSPathMakeRef((const UInt8 *)dir, &r, 0))) { printf("FSPathMakeRef %s: %d\n", dir, (int)e); return 1; }
-    e = ATSFontActivateFromFileReference(&r, kATSFontContextGlobal, kATSFontFormatUnspecified, 0, kATSOptionFlagsProcessSubdirectories, &c);
+    FSRef r;
+    ATSFontContainerRef c = 0;
+    OSStatus e;
+    if ((e = FSPathMakeRef((const UInt8 *)dir, &r, 0))) {
+        printf("FSPathMakeRef %s: %d\n", dir, (int)e);
+        return 1;
+    }
+    e = ATSFontActivateFromFileReference(
+        &r, kATSFontContextGlobal, kATSFontFormatUnspecified, 0, kATSOptionFlagsProcessSubdirectories, &c);
     printf("activate %s: %d (container %#lx)\n", dir, (int)e, (unsigned long)c);
     if (argc > 2) sleep(atoi(argv[2]));
     return e != 0;

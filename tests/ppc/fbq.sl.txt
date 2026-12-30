@@ -1,0 +1,8 @@
+mode found exact 1
+capture 0
+switch 0
+size 640x480, 32 bits
+address yes, rows long enough 1
+read back ff0000 00ff00 0000ff
+release 0
+captured 0

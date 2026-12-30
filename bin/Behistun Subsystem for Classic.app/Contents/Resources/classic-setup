@@ -71,7 +71,9 @@ fi
 [ "$1" = install ] && [ $# -ge 3 ] || { echo "usage: classic-setup install <tiger|-> <os9|->" >&2; exit 2; }
 GB=${4:-4}; case $GB in *[!0-9]*|'') GB=4 ;; esac
 LANGS=${5:--}
-fail() { echo "ERROR $*"; [ -n "$W" ] && rm -rf "$W"; exit 1; }
+# (NEW: the disk image that is being filled. Left there half done, it kept the name "Mac OS 9" from the next try and was offered as a Mac OS 9)
+NEW=; V=
+fail() { echo "ERROR $*"; [ -n "$W" ] && rm -rf "$W"; if [ -n "$NEW" ]; then [ -d "$V" ] && hdiutil detach -force "$V" >/dev/null 2>&1; rm -f "$NEW"; fi; exit 1; }
 mkdir -p "$S" "$HOME/Library/Logs" || fail "Couldn't make the folder $S."
 W=`mktemp -d "$S/setup.XXXXXX"` || fail "There is no room for temporary files."
 main() {
@@ -97,6 +99,7 @@ fi
 A="$C/System/Library"; [ -d "$A/CoreServices/Classic Startup.app" ] || fail "Classic isn't installed yet. Choose a Tiger disc first."
 rm -rf "$CS" "$S/Classic.prefPane"; ditto --rsrc "$A/CoreServices/Classic Startup.app" "$CS" && mv "$T" "$T.orig" || fail "Couldn't copy Classic Startup.app."
 ditto --rsrc "$A/PreferencePanes/Classic.prefPane" "$S/Classic.prefPane" || fail "Couldn't copy the Classic pane."
+e=`sh "$B/classic-tiger" files "$CS"` || fail "${e#ERROR }"
 "$B/tbepatch" "$T.orig" "$T" || fail "TruBlueEnvironment couldn't be patched."
 
 if [ "$3" != - ]; then
@@ -117,7 +120,7 @@ if [ "$3" != - ]; then
   fi
   IMG="$S/$VN.sparseimage"
   echo "SAY Making a disk image for Mac OS 9"
-  hdiutil create -quiet -type SPARSE -size ${GB}g -fs HFS+ -volname "$VN" "$IMG" || fail "Couldn't make the disk image for Mac OS 9."
+  NEW="$IMG"; hdiutil create -quiet -type SPARSE -size ${GB}g -fs HFS+ -volname "$VN" "$IMG" || fail "Couldn't make the disk image for Mac OS 9."
   V=`hdiutil attach -noverify "$IMG" | sed -n 's,.*\(/Volumes/.*\),\1,p' | tail -1`; [ -d "$V" ] || fail "The Mac OS 9 disk image couldn’t be mounted."
   P0=$((P0 + 3)); echo "PROGRESS $P0"; echo "SAY Installing Mac OS 9"
   if [ $k = folder ]; then
@@ -134,11 +137,13 @@ if [ "$3" != - ]; then
       echo "PROGRESS $f"; ditto -x -z --rsrc "$a" "$V" || fail "The Mac OS 9 package can't be unpacked."; echo "PROGRESS $t"
     done < "$W/list"
   fi
-  chmod -R u+rwX "$V" 2>/dev/null
+  # a locked file, too, keeps Classic from updating its files in the System Folder at the first start ("There is a problem with updating the Classic-specific files")
+  chflags -R nouchg "$V/System Folder" 2>/dev/null; chmod -R u+rwX "$V" 2>/dev/null
   f=`ls -tcd "$V"/*/"Mac OS ROM" "$V/System Folder/System" 2>/dev/null | head -1`
-  [ -n "$f" ] || { hdiutil detach "$V" >/dev/null; rm -f "$IMG"; fail "The package didn't install a System Folder."; }
+  [ -n "$f" ] || fail "The package didn't install a System Folder."
+  NEW=
   echo "OS9 `dirname "$f"`"
 fi
 rm -rf "$W"; echo "PROGRESS 100"; echo DONE
 }
-main "$@" 2>&1 | tee "$HOME/Library/Logs/Classic Setup.log"
+main "$@" 2>&1 | tee -a "$HOME/Library/Logs/Classic Setup.log"

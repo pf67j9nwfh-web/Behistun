@@ -1,0 +1,16 @@
+threads failed 0, state 0, has a stack pointer 1
+events arrived 1, without a path 0, the last one 1
+display link start 0, goes on after stop and start 1
+packets 903c64 c005 803c00903e5a 
+thru: size as given 1, transforms 1, control 7, param 100
+event taps refused 0 of 100
+vmaxfp 00000000 00000000 40000000 bf800000
+vminfp 80000000 80000000 3f800000 c0000000
+vrfin 00000000 40000000 40000000 80000000
+directory searches failed 0 of 40
+after 40 with a tiny buffer 0, records 1
+surfaces failed 0 of 2000, the kept one 640 5a 5a
+pixel formats failed 0 of 300
+folder: 702 entries, seekdir finds the same one 1, 601 from there
+getpwuid_r with 8 bytes: ERANGE
+sigprocmask with one address: was 0, is 1

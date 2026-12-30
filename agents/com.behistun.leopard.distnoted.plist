@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>io.github.behistun.launcher</string>
+	</array>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>OAH_AGENT</key>
+		<string>com.behistun.leopard.distnoted</string>
+		<key>OAH_GTB</key>
+		<string>1</string>
+		<key>PPCX_ROOT</key>
+		<string>__ROOT__/Leopard</string>
+	</dict>
+	<key>Label</key>
+	<string>com.behistun.leopard.distnoted</string>
+	<key>MachServices</key>
+	<dict>
+		<key>com.behistun.leopard.distributed_notifications.2</key>
+		<true/>
+	</dict>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__ROOT__/native/Behistun</string>
+		<string>__ROOT__/Leopard/ppcx</string>
+		<string>__ROOT__/Leopard/usr/sbin/distnoted</string>
+	</array>
+</dict>
+</plist>

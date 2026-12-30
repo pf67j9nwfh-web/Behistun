@@ -9,25 +9,29 @@
 #include <dlfcn.h>
 
 /* The host's tzdata (libc reads its TZif files) and ICU's (CFTimeZone) */
-static void versions(char *host, char *icu)
-{
+static void versions(char *host, char *icu) {
     FILE *f = fopen("/usr/share/zoneinfo/+VERSION", "r");
     const char *(*v)(int *) = (const char *(*)(int *))dlsym(RTLD_DEFAULT, "ucal_getTZDataVersion");
     int ec = 0;
-    strcpy(host, "?"); strcpy(icu, "?");
-    if (f) { if (fscanf(f, "%31s", host) != 1) strcpy(host, "?"); fclose(f); }
-    if (v) { const char *s = v(&ec); if (s && ec <= 0) snprintf(icu, 32, "%s", s); }
+    strcpy(host, "?");
+    strcpy(icu, "?");
+    if (f) {
+        if (fscanf(f, "%31s", host) != 1) strcpy(host, "?");
+        fclose(f);
+    }
+    if (v) {
+        const char *s = v(&ec);
+        if (s && ec <= 0) snprintf(icu, 32, "%s", s);
+    }
 }
 
-static long libc_off(time_t t)
-{
+static long libc_off(time_t t) {
     struct tm tm;
     localtime_r(&t, &tm);
     return tm.tm_gmtoff;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     char hv[32], iv[32];
     versions(hv, iv);
     int same = !strcmp(hv, iv);
@@ -41,9 +45,16 @@ int main(int argc, char **argv)
         CFStringRef s = CFArrayGetValueAtIndex(names, i);
         CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8);
         if (argc > 1 && strcmp(argv[1], buf)) continue;
-        if (strchr(buf, '/') == NULL || !strncmp(buf, "SystemV/", 8)) { skipped++; continue; }
+        if (strchr(buf, '/') == NULL || !strncmp(buf, "SystemV/", 8)) {
+            skipped++;
+            continue;
+        }
         CFTimeZoneRef tz = CFTimeZoneCreateWithName(NULL, s, true);
-        if (!tz) { fprintf(rep, "%s: no CFTimeZone\n", buf); bad++; continue; }
+        if (!tz) {
+            fprintf(rep, "%s: no CFTimeZone\n", buf);
+            bad++;
+            continue;
+        }
         setenv("TZ", buf, 1);
         tzset();
         int mism = 0;
@@ -51,22 +62,30 @@ int main(int argc, char **argv)
         long prev = libc_off(start);
         for (t = start; t < end; t += 5 * 86400) {
             long lo = libc_off(t);
-            time_t probes[3] = { t, t, t };
+            time_t probes[3] = {t, t, t};
             int k, np = 1;
             if (lo != prev) {
                 /* find the transition in (t-5d, t] by bisection */
                 time_t a = t - 5 * 86400, b = t;
                 while (b - a > 1) {
                     time_t m = a + (b - a) / 2;
-                    if (libc_off(m) == prev) a = m; else b = m;
+                    if (libc_off(m) == prev)
+                        a = m;
+                    else
+                        b = m;
                 }
-                probes[1] = b - 3600; probes[2] = b + 3600; np = 3;
+                probes[1] = b - 3600;
+                probes[2] = b + 3600;
+                np = 3;
             }
             prev = lo;
             for (k = 0; k < np; k++) {
                 long c = (long)CFTimeZoneGetSecondsFromGMT(tz, (CFAbsoluteTime)probes[k] - 978307200.0);
                 long l = libc_off(probes[k]);
-                if (c != l) { if (!mism) first = probes[k]; mism++; }
+                if (c != l) {
+                    if (!mism) first = probes[k];
+                    mism++;
+                }
             }
         }
         checked++;
@@ -76,8 +95,7 @@ int main(int argc, char **argv)
             gmtime_r(&first, &g);
             strftime(d, sizeof d, "%Y-%m-%d %H:%M", &g);
             fprintf(rep, "%s: %d mismatches, first %s UTC (CF %ld libc %ld)\n", buf, mism, d,
-                   (long)CFTimeZoneGetSecondsFromGMT(tz, (CFAbsoluteTime)first - 978307200.0),
-                   libc_off(first));
+                (long)CFTimeZoneGetSecondsFromGMT(tz, (CFAbsoluteTime)first - 978307200.0), libc_off(first));
             bad++;
         }
         CFRelease(tz);

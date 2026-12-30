@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the PowerPC parts of screen saver support (Snow Leopard, Xcode 3.2 with PowerPC compilers):
-#   bin/savers/Behistun Saver Host.app   runs a PowerPC .saver under Rosetta (see host/main.m)
+#   bin/savers/Behistun Saver Host.app   runs a PowerPC .saver under Behistun (see host/main.m)
 #   bin/savers/PPCTestSaver.saver        a small PowerPC saver for testing
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"

@@ -8,15 +8,27 @@ static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER, mus[64];
 static OSSpinLock sl;
 static long g_cnt, g_it = 100000;
 static int g_mode;
+
 static void *worker(void *a) {
     long i, k = (long)a;
     for (i = 0; i < g_it; i++) {
-        if (g_mode == 1) { pthread_mutex_lock(&mus[k]); g_cnt++; pthread_mutex_unlock(&mus[k]); }
-        else if (g_mode == 2) { OSSpinLockLock(&sl); g_cnt++; OSSpinLockUnlock(&sl); }
-        else { pthread_mutex_lock(&mu); g_cnt++; pthread_mutex_unlock(&mu); }
+        if (g_mode == 1) {
+            pthread_mutex_lock(&mus[k]);
+            g_cnt++;
+            pthread_mutex_unlock(&mus[k]);
+        } else if (g_mode == 2) {
+            OSSpinLockLock(&sl);
+            g_cnt++;
+            OSSpinLockUnlock(&sl);
+        } else {
+            pthread_mutex_lock(&mu);
+            g_cnt++;
+            pthread_mutex_unlock(&mu);
+        }
     }
     return a;
 }
+
 int main(int argc, char **argv) {
     int n = argc > 1 ? atoi(argv[1]) : 4, i;
     pthread_t th[64];

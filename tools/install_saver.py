@@ -8,28 +8,30 @@ Creates ~/Library/Screen Savers/<Name> (PowerPC).saver: a copy of the native shi
 Behistun install folder recorded. Pick it in System Settings > Screen Saver; when it runs, the
 original runs full screen through Behistun (the small preview only shows its name).
 """
+from __future__ import with_statement      # (Python 2.5: with Leopard only)
 import hashlib, os, plistlib, shutil, struct, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SHIM = os.path.join(ROOT, 'savers', 'BehistunSaverShim.saver')
-PLACEHOLDER = b'000000000000'
+PLACEHOLDER = '000000000000'
+PPC = (18, 0x01000012)      # 32-bit, 64-bit
 DEST_DIR = os.path.expanduser('~/Library/Screen Savers')
 
 
 
 def has_ppc(path):
     try:
-        with open(path, 'rb') as f:
+        with open(path, 'r') as f:
             hdr = f.read(8)
             if len(hdr) < 8:
                 return False
             magic, n = struct.unpack('>II', hdr)
-            if magic == 0xfeedface:
-                return struct.unpack('>I', hdr[4:8])[0] == 18
+            if magic in (0xfeedface, 0xfeedfacf):
+                return n in PPC
             if magic == 0xcafebabe and n < 64:
                 for _ in range(n):
                     ent = f.read(20)
-                    if len(ent) == 20 and struct.unpack('>I', ent[:4])[0] == 18:
+                    if len(ent) == 20 and struct.unpack('>I', ent[:4])[0] in PPC:
                         return True
     except IOError:
         pass
@@ -67,8 +69,8 @@ def main(argv):
     shutil.copytree(SHIM, dest, symlinks=True)
     shutil.copytree(src, os.path.join(dest, 'Contents', 'Resources', 'Original.saver'), symlinks=True)
     exe = os.path.join(dest, 'Contents', 'MacOS', 'BehistunSaverShim')
-    data = open(exe, 'rb').read()
-    open(exe, 'wb').write(data.replace(b'BehistunSaverShim_' + PLACEHOLDER, b'BehistunSaverShim_' + uid))
+    data = open(exe, 'r').read()
+    open(exe, 'w').write(data.replace('BehistunSaverShim_' + PLACEHOLDER, 'BehistunSaverShim_' + uid))
     pl_path = os.path.join(dest, 'Contents', 'Info.plist')
     pl = plistlib.readPlist(pl_path)
     pl['NSPrincipalClass'] = 'BehistunSaverShim_' + uid.decode('ascii')

@@ -1,11 +1,12 @@
 # Compatibility
 
-Behistun 1.1.0 runs 32-bit PowerPC Mac OS X applications and classic Mac OS 9 applications (68K and PowerPC) on Apple silicon (`arm64`) using `ppcx`:
+Behistun 1.2.0 runs 32-bit and 64-bit PowerPC Mac OS X applications and classic Mac OS 9 applications (68K and PowerPC) on Apple silicon (`arm64`) using `ppcx`:
 
-- **Behistun Subsystem for 32-bit Mac OS X PowerPC** uses Mac OS X 10.6.8 Snow Leopard system libraries.
+- **Behistun Subsystem for 32-bit PowerPC Mac OS X** uses Mac OS X 10.6.8 Snow Leopard system libraries.
+- **Behistun Subsystem for 64-bit PowerPC Mac OS X** uses Mac OS X 10.5.8 Leopard system libraries, and runs 32-bit programs too.
 - **Behistun Subsystem for Classic** uses Apple's Classic Environment from Mac OS X 10.4 Tiger together with Mac OS 9.1 or later (see [CLASSIC.md](CLASSIC.md)).
 
-Neither subsystem requires the other. Tested on macOS 27 "Golden Gate" (both bare-metal Apple silicon Macs and virtual machines). OpenGL uses host hardware OpenGL when available, with an automatic `gl4es`/ANGLE-to-Metal path in virtual machines and environments without hardware OpenGL.
+None of the subsystems requires another. Tested on macOS 27 "Golden Gate" (both bare-metal Apple silicon Macs and virtual machines). OpenGL uses host hardware OpenGL when available, with an automatic `gl4es`/ANGLE-to-Metal path in virtual machines and environments without hardware OpenGL.
 
 > **Note:** Intel-only 32-bit (`i386`) applications are not supported at this time.
 
@@ -87,7 +88,7 @@ Requires **Behistun Subsystem for Classic** (see [CLASSIC.md](CLASSIC.md)). Both
 | Application / Feature | Type | Status | Notes |
 |---|---|---|---|
 | **SimpleText, Key Caps, Mac OS 9 Finder & Control Panels** | Classic (68K & PPC) | Works | Runs seamlessly alongside macOS apps with Dock proxy icons, clipboard sync, and drag-and-drop. |
-| **Internet Explorer 5 (Mac OS 9) & Classic networking** | Classic PPC | Works | User-space TCP/UDP/ICMP/ARP networking shares the Mac's network connection without kernel extensions, with **File › Disable Network Access** to isolate Mac OS 9 from all network traffic. |
+| **Internet Explorer 5 (Mac OS 9) & Classic networking** | Classic PPC | Works | User-space TCP/UDP/ICMP/ARP networking shares the Mac's network connection without kernel extensions, with a choice in the Launcher's Settings for All Apps: everything, the local network, this Mac only, or nothing. |
 | **Classic 256-color / Thousands-of-colors & full-screen games** | Classic (68K & PPC) | Works | Supports 1-bit through 32-bit color depths (automatic or manual in the Classic window), multi-display mode switching (up to 16 displays, up to 3840 px wide), held-key input, and MacBook notch-safe menu bar positioning. |
 | **Classic 3D (OpenGL & QuickDraw 3D RAVE)** | Classic PPC | Works (slow) | Renders accurately via Metal or host OpenGL, though significantly slower than native PowerPC GPU hardware. |
 | **Classic Printing (`Classic Paper`)** | Classic | Works | PostScript jobs from LaserWriter 8 are converted to PDF in `/Users/Shared/Classic Paper` and opened in Preview (works even without Snow Leopard installed). |
@@ -128,7 +129,7 @@ PowerPC Java is an optional add-on installed via Behistun Setup (`import/java`) 
   - Swing and AWT windows render with Aqua appearance and handle buttons, text fields, and multi-script keyboard input.
 - **Known Java limitations:**
   - Java `1.3.1` garbage collection can stall under heavy multi-threaded allocation.
-  - Leopard-specific Java 5 builds (`1.5.0_13`, `1.5.0_30`) are experimental and can crash in the garbage collector under load.
+  - Leopard's Java 5 builds (`1.5.0_13`, `1.5.0_30`) can crash in the garbage collector under load on Behistun Subsystem for 32-bit PowerPC Mac OS X. On the 64-bit subsystem, which they were built for, `1.5.0_30` runs (alongside 1.3.1 and 1.4.2).
 
 ---
 
@@ -137,6 +138,8 @@ PowerPC Java is an optional add-on installed via Behistun Setup (`import/java`) 
 - **Windowing & Dock:** Mission Control, Spaces, native drop shadows, left/right/full-screen window snapping, live unsnap sizing, Dock minimize/unminimize (Cocoa and Carbon), Dock right-click window switching, Dock file drops, Hide/Unhide (`Cmd+H`), and multi-display menu bars.
 - **Input & Internationalization:** Multi-script keyboard support across Cocoa, Carbon, Java, X11, and Classic apps (including Hebrew, Arabic, Greek, Russian, Ukrainian, Georgian, Japanese, Simplified & Traditional Chinese, Korean, and European layouts), dead-key accent composition, custom QuickDraw cursors, and global Carbon hot keys.
 - **Media, Printing & Networking:** Modern HTTPS (TLS 1.2/1.3) for `SecureTransport` and OpenSSL 0.9.8 clients, Photos/Music/Movies Media Browser bridge (with on-demand HEIC/HEVC export), CoreAudio & Sound Manager playback/recording, CoreMIDI, QuickTime camera capture (AVFoundation), Speech Synthesis & Recognition, optical DVD burners (`SCSITaskLib`), ColorSync display profiles, printing & **Save as PDF**, and Help books opened in your default browser.
+- **Devices:** programs find and use USB devices through IOKit, force feedback wheels and sticks through this Mac's own framework, and cameras and phones through Image Capture. Scanners work with their own software (TWAIN) where it talks to the scanner over USB.
+- **Memory of 64-bit programs:** a 64-bit program in Behistun Subsystem for 64-bit PowerPC Mac OS X can address up to about 250 GB (actual usage is limited by the Mac's memory and swap), and is told how much memory the Mac has, up to 32 GB. Its code, and small initial allocations, stay below 4 GB. 32-bit programs have 4 GB of address space and are told 2 GB, in either subsystem.
 - **Universal (`ppc` + `i386`) apps:** Older 32-bit Universal apps can be patched and run via their PowerPC slice in Behistun Launcher.
 
 ---

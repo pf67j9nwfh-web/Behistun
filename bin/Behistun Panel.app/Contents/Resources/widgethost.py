@@ -3,7 +3,7 @@
 
 Runs as a single hidden accessory process (PPCX_UI_ELEMENT=1) under
 /Library/Behistun/rpython (Snow Leopard 10.6 Python 2.6 + PyObjC + WebKit +
-Cocoa) so all PowerPC Dashboard widgets share one host with no Dock icon or
+Cocoa; Leopard's Python 2.5 if only that subsystem is installed) so all PowerPC Dashboard widgets share one host with no Dock icon or
 menu-bar takeover.
 
 Controlled by Behistun Panel over stdin (one JSON object per line, read
@@ -16,18 +16,21 @@ unbuffered via sys.stdin.readline()):
   {"op":"close","id":ID}
   {"op":"quit"}
 """
+from __future__ import with_statement
 import sys
 import os
 import re
+import signal
 import plistlib
 import subprocess
+import tempfile
 import select
-import json
 import objc
-from Foundation import NSObject, NSBundle, NSURL, NSURLRequest, NSMakeRect, NSMakePoint, NSTimer
+import json                             # (Python 2.5: Behistun's own, scripts/py25compat)
+from Foundation import NSObject, NSBundle, NSURL, NSURLRequest, NSMakeRect, NSMakePoint, NSTimer, NSUserDefaults
 from AppKit import (
     NSApplication, NSWindow, NSColor, NSBorderlessWindowMask,
-    NSBackingStoreBuffered, NSStatusWindowLevel, NSWorkspace, NSApp
+    NSBackingStoreBuffered, NSStatusWindowLevel, NSWorkspace, NSApp, NSScreen
 )
 import WebKit
 
@@ -75,6 +78,9 @@ if (typeof window.AppleAnimator === "undefined") {
 """
 
 
+LANGUAGE_FOLDERS = {"en": "English", "fr": "French", "de": "German", "ja": "Japanese", "es": "Spanish", "it": "Italian", "nl": "Dutch"}
+
+
 def load_widget_info(widget_dir):
     info_path = os.path.join(widget_dir, "Info.plist")
     try:
@@ -90,6 +96,18 @@ def load_widget_info(widget_dir):
         return {}
 
 
+def localized(wdir, name):
+    """a file a page names that is in the widget's language folders only (localizedStrings.js): its path there"""
+    if name.startswith("/") or os.path.exists(os.path.join(wdir, name)):
+        return name
+    langs = [str(l) for l in (NSUserDefaults.standardUserDefaults().stringArrayForKey_("AppleLanguages") or [])]
+    for l in [l.split("-")[0] for l in langs] + ["en"]:
+        for d in (l, LANGUAGE_FOLDERS.get(l, l)):
+            if os.path.exists(os.path.join(wdir, d + ".lproj", name)):
+                return d + ".lproj/" + name
+    return name
+
+
 class WidgetWindow(NSWindow):
     """Borderless NSWindow that can become key so Unity/WebKit widgets receive clicks and keys."""
     def canBecomeKeyWindow(self):
@@ -100,6 +118,7 @@ class WidgetWindow(NSWindow):
 
 
 class DashboardSystemResult(NSObject):
+    """what widget.system() returns: the finished command's output, or with a handler the running command"""
     def initWithOutput_error_status_(self, output_str, error_str, exit_status):
         self = objc.super(DashboardSystemResult, self).init()
         if self is None:
@@ -107,24 +126,71 @@ class DashboardSystemResult(NSObject):
         self.outputString = output_str
         self.errorString = error_str
         self.status = exit_status
+        self._proc = None
         return self
 
+    def start_dir_handler_(self, command, wdir, handler):
+        self._files = [tempfile.TemporaryFile(), tempfile.TemporaryFile()]
+        self._proc = subprocess.Popen(["/bin/sh", "-c", command], cwd=wdir, close_fds=True, preexec_fn=os.setsid,
+                                      stdin=subprocess.PIPE, stdout=self._files[0], stderr=self._files[1])
+        self._handler = handler
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(0.05, self, "poll:", None, True)
+
+    def poll_(self, timer):
+        if self._handler is not None and self._proc.poll() is None:
+            return
+        timer.invalidate()
+        handler, self._handler = self._handler, None
+        if handler is None:                     # (cancelled)
+            self._proc.wait()
+            return
+        for f in self._files:
+            f.seek(0)
+        self.outputString, self.errorString = [f.read().decode("utf-8", "replace") for f in self._files]
+        self.status = self._proc.returncode
+        call_handler(handler, self)
+
     def cancel(self):
-        pass
+        if self._proc is not None and self._handler is not None:
+            self._handler = None
+            try:
+                os.killpg(self._proc.pid, signal.SIGKILL)
+            except Exception:
+                pass
 
     def close(self):
-        pass
+        if self._proc is not None:
+            self._proc.stdin.close()
 
-    def write_(self, _data):
-        pass
+    def write_(self, data):
+        if self._proc is not None and self._handler is not None:
+            try:
+                self._proc.stdin.write(unicode(data).encode("utf-8"))
+                self._proc.stdin.flush()
+            except Exception:
+                pass
+
+    def attributeKeys(self):                    # (how WebKit finds the properties of an object that isn't written in Objective-C)
+        return ["outputString", "errorString", "status"]
+
+    @classmethod
+    def webScriptNameForSelector_(cls, sel):
+        return {"cancel": "cancel", "close": "close", "write:": "write"}.get(sel, None)
 
     @classmethod
     def isSelectorExcludedFromWebScript_(cls, sel):
         return sel not in ("cancel", "close", "write:")
 
     @classmethod
-    def isKeyExcludedFromWebScript_(cls, key):
-        return key not in ("outputString", "errorString", "status")
+    def isKeyExcludedFromWebScript_(cls, _key):  # (attributeKeys has only the allowed ones; Leopard's PyObjC garbles the name here)
+        return False
+
+
+def call_handler(handler, res):
+    try:
+        handler.callWebScriptMethod_withArguments_("call", [None, res])
+    except Exception:
+        pass
 
 
 class DashboardWidgetBridge(NSObject):
@@ -179,36 +245,33 @@ class DashboardWidgetBridge(NSObject):
     def setCloseBoxOffset_y_(self, _x, _y):
         pass
 
+    def resizeAndMoveToX_y_w_h_(self, x, y, w, h):      # (y from the top of the screen)
+        top = NSScreen.screens()[0].frame().size.height
+        self._window.setFrame_display_(NSMakeRect(x, top - y - h, w, h), True)
+
     def system_endHandler_(self, command, end_handler):
-        if not self._allow_system:
-            res = DashboardSystemResult.alloc().initWithOutput_error_status_("", "AllowSystem disabled", 1)
-            if end_handler is not None:
-                try:
-                    end_handler.callWebScriptMethod_withArguments_("call", [None, res])
-                except Exception:
-                    pass
-            return res
+        if not hasattr(end_handler, "callWebScriptMethod_withArguments_"):      # (null, undefined)
+            end_handler = None
+        res = DashboardSystemResult.alloc().initWithOutput_error_status_("", "", 0)
         try:
-            proc = subprocess.Popen(
-                ["/bin/sh", "-c", unicode(command)],
-                cwd=self._widget_dir,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            out_s, err_s = proc.communicate()
-            res = DashboardSystemResult.alloc().initWithOutput_error_status_(
-                out_s.decode("utf-8", "replace"),
-                err_s.decode("utf-8", "replace"),
-                proc.returncode,
-            )
+            if not self._allow_system:
+                res.errorString, res.status = "AllowSystem disabled", 1
+            elif end_handler is not None:
+                res.start_dir_handler_(unicode(command), self._widget_dir, end_handler)
+                return res
+            else:
+                proc = subprocess.Popen(["/bin/sh", "-c", unicode(command)], cwd=self._widget_dir, stdin=open("/dev/null"),
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                res.outputString, res.errorString = [o.decode("utf-8", "replace") for o in proc.communicate()]
+                res.status = proc.returncode
         except Exception, exc:
-            res = DashboardSystemResult.alloc().initWithOutput_error_status_("", str(exc), 1)
+            res.errorString, res.status = str(exc), 1
         if end_handler is not None:
-            try:
-                end_handler.callWebScriptMethod_withArguments_("call", [None, res])
-            except Exception:
-                pass
+            call_handler(end_handler, res)
         return res
+
+    def attributeKeys(self):
+        return ["identifier"]
 
     @classmethod
     def webScriptNameForSelector_(cls, sel):
@@ -221,6 +284,7 @@ class DashboardWidgetBridge(NSObject):
             "performTransition": "performTransition",
             "setCloseBoxOffset:y:": "setCloseBoxOffset",
             "system:endHandler:": "system",
+            "resizeAndMoveToX:y:w:h:": "resizeAndMoveTo",
         }.get(sel, None)
 
     @classmethod
@@ -228,8 +292,8 @@ class DashboardWidgetBridge(NSObject):
         return cls.webScriptNameForSelector_(sel) is None
 
     @classmethod
-    def isKeyExcludedFromWebScript_(cls, key):
-        return key != "identifier"
+    def isKeyExcludedFromWebScript_(cls, _key):
+        return False
 
 
 class WidgetInstance(NSObject):
@@ -251,6 +315,7 @@ class WidgetInstance(NSObject):
         self._window = WidgetWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             NSMakeRect(x, y, w, h), NSBorderlessWindowMask, NSBackingStoreBuffered, False
         )
+        self._window.setReleasedWhenClosed_(False)     # (Python releases it: closing one crashed)
         self._window.setOpaque_(False)
         self._window.setBackgroundColor_(NSColor.clearColor())
         self._window.setLevel_(lvl)
@@ -269,6 +334,8 @@ class WidgetInstance(NSObject):
             self._window, self._web_view, bid, wdir, allow_sys
         )
         self._web_view.setFrameLoadDelegate_(self)
+        self._web_view.setUIDelegate_(self)
+        self._height = h                    # (the height the Panel knows)
         self._load_html(wdir, main_html)
         self._window.orderFrontRegardless()
         return self
@@ -285,10 +352,9 @@ class WidgetInstance(NSObject):
         cls = bnd.principalClass()
         if not cls:
             return None
-        inst = cls.alloc()
-        if inst.respondsToSelector_("initWithWebView:"):
-            return inst.initWithWebView_(wv)
-        return inst.init()
+        if cls.instancesRespondToSelector_("initWithWebView:"):     # (asked of an allocated one, Leopard's PyObjC lost that)
+            return cls.alloc().initWithWebView_(wv)
+        return cls.alloc().init()
 
     def _load_html(self, wdir, main_html):
         hpath = os.path.join(wdir, main_html)
@@ -300,7 +366,10 @@ class WidgetInstance(NSObject):
             except Exception:
                 txt = raw.decode("latin-1")
             txt = re.compile(r"<script\b([^>]*?)/\s*>", re.IGNORECASE).sub(r"<script\1></script>", txt)
-            txt = re.compile(r"<script\b[^>]*WidgetResources[^>]*>\s*</script>", re.IGNORECASE).sub("", txt)
+            # Apple's own scripts for widgets (buttons, scroll bars, animations) come with the subsystem; without them, the stand-ins above
+            if not os.path.isdir("/System/Library/WidgetResources/AppleClasses"):
+                txt = re.compile(r"<script\b[^>]*WidgetResources[^>]*>\s*</script>", re.IGNORECASE).sub("", txt)
+            txt = re.compile(r"""(\b(?:src|href)\s*=\s*)(["'])([^"':#?]+)\2""", re.IGNORECASE).sub(lambda m: m.group(1) + m.group(2) + localized(wdir, m.group(3)) + m.group(2), txt)
             base_url = NSURL.fileURLWithPath_(wdir.rstrip("/") + "/")
             self._web_view.mainFrame().loadHTMLString_baseURL_(txt, base_url)
         except Exception:
@@ -322,7 +391,15 @@ class WidgetInstance(NSObject):
             self._window.orderFrontRegardless()
 
     def moveTo_(self, pt):
-        self._window.setFrameOrigin_(pt)
+        self._window.setFrameOrigin_(NSMakePoint(pt.x, pt.y + self._height - self._window.frame().size.height))
+
+    # window.resizeTo and moveTo: the Dictionary widget opens to its full height
+    def webViewFrame_(self, sender):
+        return self._window.frame()
+
+    def webView_setFrame_(self, sender, frame):
+        if frame.size.width >= 20 and frame.size.height >= 20:
+            self._window.setFrame_display_(frame, True)
 
     def setLevel_(self, lvl):
         self._window.setLevel_(int(lvl))
@@ -350,6 +427,9 @@ class WidgetInstance(NSObject):
         self._evalJS("if(window.widget&&window.widget.onhide)window.widget.onhide();if(window.widget&&window.widget.onremove)window.widget.onremove();")
         try:
             self._web_view.setFrameLoadDelegate_(None)
+            self._web_view.setUIDelegate_(None)
+            # (out of the window first: Unity's layer was drawn once more after its plug-in had ended, and crashed)
+            self._web_view.removeFromSuperview()
             self._web_view.mainFrame().loadHTMLString_baseURL_("", None)
             self._web_view.close()
         except Exception:

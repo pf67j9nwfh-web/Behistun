@@ -3,17 +3,28 @@
    gcc -arch ppc -o osaq osaq.c -framework Carbon */
 #include <Carbon/Carbon.h>
 #include <stdio.h>
+
 static void run(ComponentInstance as, const char *src) {
-    AEDesc s, r; OSAID id = kOSANullScript, res = kOSANullScript; OSAError e; char buf[512] = "";
+    AEDesc s, r;
+    OSAID id = kOSANullScript, res = kOSANullScript;
+    OSAError e;
+    char buf[512] = "";
     AECreateDesc(typeChar, src, strlen(src), &s);
     e = OSACompile(as, &s, kOSAModeNull, &id);
     if (!e) e = OSAExecute(as, id, kOSANullScript, kOSAModeNull, &res);
-    if (!e && res != kOSANullScript && !OSADisplay(as, res, typeChar, kOSAModeNull, &r)) { Size n = AEGetDescDataSize(&r); if (n > 500) n = 500; AEGetDescData(&r, buf, n); buf[n] = 0; AEDisposeDesc(&r); }
+    if (!e && res != kOSANullScript && !OSADisplay(as, res, typeChar, kOSAModeNull, &r)) {
+        Size n = AEGetDescDataSize(&r);
+        if (n > 500) n = 500;
+        AEGetDescData(&r, buf, n);
+        buf[n] = 0;
+        AEDisposeDesc(&r);
+    }
     printf("%-55s -> %d %s\n", src, (int)e, buf);
     if (id != kOSANullScript) OSADispose(as, id);
     if (res != kOSANullScript) OSADispose(as, res);
     AEDisposeDesc(&s);
 }
+
 int main(void) {
     ComponentInstance as = OpenDefaultComponent(kOSAComponentType, kAppleScriptSubtype);
     printf("AppleScript component %s\n", as ? "open" : "missing");

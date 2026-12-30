@@ -1,5 +1,5 @@
 #!/bin/bash
-# install_java.sh ARCHIVE - add PowerPC Java runtimes to Behistun.
+# install_java.sh [--leopard] ARCHIVE - add PowerPC Java runtimes to Behistun.
 #
 # ARCHIVE is made from Apple's installers by import/java/import_java_from_media.sh (Tiger DVD and Apple's
 # Java updates), or on a PowerPC Mac by import/tiger/export_java_from_tiger.sh. The Java versions in
@@ -8,22 +8,26 @@
 #     /Library/Behistun/rjava -version            Java 5 (the default), or -j 1.4 / -j 1.3 for the others
 #     /Library/Behistun/rjava javac Hello.java    the other Java tools work the same way
 # Running it again with a newer archive replaces the versions it contains.
+# --leopard: into the subsystem for 64-bit Mac OS X PowerPC (its folder Leopard) instead, next to the Java 5 that
+# Leopard's updates bring, which stays: rjava --leopard -j 1.4 -version
 set -e
+LEO=; [ "$1" = --leopard ] && { LEO=--leopard; shift; }
 ARCH="$1"
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
-JV="$ROOT/System/Library/Frameworks/JavaVM.framework/Versions"
+TREE="$ROOT${LEO:+/Leopard}"
+JV="$TREE/System/Library/Frameworks/JavaVM.framework/Versions"
 if [ -z "$ARCH" ] || [ ! -f "$ARCH" ]; then
-  echo "usage: $0 Behistun-Java-PPC.tar.gz   (made by import/java/import_java_from_media.sh, or by"
+  echo "usage: $0 [--leopard] Behistun-Java-PPC.tar.gz   (made by import/java/import_java_from_media.sh, or by"
   echo "       import/tiger/export_java_from_tiger.sh on a PowerPC Mac)"; exit 1
 fi
 case "$ARCH" in /*) ;; *) ARCH="$(pwd)/$ARCH";; esac
 . "$ROOT/tools/macho.sh"
-if [ ! -d "$ROOT/System/Library/Frameworks" ] || [ ! -x "$ROOT/behistun" ]; then
-  echo "Behistun is not installed in $ROOT (install it first)."; exit 1
+if [ ! -d "$TREE/System/Library/Frameworks" ] || [ ! -x "$ROOT/behistun" ]; then
+  echo "Behistun is not installed in $TREE (install it first)."; exit 1
 fi
-if [ "$(id -u)" != 0 ] && { [ ! -w "$ROOT/System/Library/Frameworks" ] || [ "$(stat -f %u "$ROOT")" = 0 ]; }; then
+if [ "$(id -u)" != 0 ] && { [ ! -w "$TREE/System/Library/Frameworks" ] || [ "$(stat -f %u "$ROOT")" = 0 ]; }; then
   echo "$ROOT belongs to the system: asking for administrator rights."
-  exec sudo "$0" "$ARCH"
+  exec sudo "$0" $LEO "$ARCH"
 fi
 if ! tar -tzf "$ARCH" ./.manifest.txt >/dev/null 2>&1 && ! tar -tzf "$ARCH" .manifest.txt >/dev/null 2>&1; then
   echo "$ARCH is not a Behistun Java export (no .manifest.txt in it)."; exit 1
@@ -46,6 +50,8 @@ for d in "$SV"/*; do
     case "$(readlink "$d")" in /*) continue;; esac   # e.g. Leopard's 1.6.0 -> an Intel-only JDK
     ln -sfh "$(readlink "$d")" "$JV/$v"; continue
   fi
+  # Leopard's own Java 5 (1.5.0_30) is newer than the archive's
+  if [ -n "$LEO" ] && [ -x "$JV/$v/Commands/java" ] && [ "$v" = 1.5.0 ]; then echo "kept Java $v (Leopard's own)"; continue; fi
   # a placeholder (Leopard's updates carry an empty 1.3.1 / 1.4.2) never replaces a working version
   if [ ! -x "$d/Commands/java" ] && [ -x "$JV/$v/Commands/java" ]; then echo "kept Java $v (the archive has no runtime for it)"; continue; fi
   rm -rf "$JV/$v.new"; ditto "$d" "$JV/$v.new"
@@ -53,7 +59,7 @@ for d in "$SV"/*; do
   rm -rf "$JV/$v"; mv "$JV/$v.new" "$JV/$v"
   echo "installed Java $v"; n=$((n + 1))
 done
-[ $n -gt 0 ] || { echo "No Java versions in the archive."; exit 1; }
+[ $n -gt 0 ] || [ -n "$LEO" ] || { echo "No Java versions in the archive."; exit 1; }
 # JavaVM's own sub-frameworks that Java 5 from the Leopard updates links (A/Frameworks: JavaNativeFoundation,
 # JavaRuntimeSupport). Snow Leopard's are Intel-only; one without PowerPC code is replaced.
 for f in "$SV"/A/Frameworks/*.framework; do
@@ -90,12 +96,12 @@ for v in 1.5.0 1.4.2 1.3.1; do [ -d "$JV/$v" ] && { ln -sfh "$v" "$JV/CurrentJDK
 # frameworks, the Java utilities. Files the Snow Leopard tree already has are kept.
 copy_missing() {   # copy_missing relative/path
   [ -e "$T/$1" ] || return 0
-  if [ -e "$ROOT/$1" ]; then echo "kept $1 (already there)"; return 0; fi
-  mkdir -p "$(dirname "$ROOT/$1")"; ditto "$T/$1" "$ROOT/$1"; echo "added $1"
-  [ "$(id -u)" = 0 ] && chown -R root:admin "$ROOT/$1"
+  if [ -e "$TREE/$1" ]; then echo "kept $1 (already there)"; return 0; fi
+  mkdir -p "$(dirname "$TREE/$1")"; ditto "$T/$1" "$TREE/$1"; echo "added $1"
+  [ "$(id -u)" = 0 ] && chown -R root:admin "$TREE/$1"
   return 0
 }
-copy_missing System/Library/Java
+[ -n "$LEO" ] || copy_missing System/Library/Java   # (Leopard has its own)
 for f in "$T"/System/Library/PrivateFrameworks/Java*.framework "$T"/System/Library/Frameworks/JavaEmbedding.framework; do
   [ -e "$f" ] && copy_missing "${f#$T/}"
 done
@@ -104,14 +110,20 @@ if [ -d "$T/Library/Java/Extensions" ]; then
   echo "Note: the PowerPC Mac's /Library/Java/Extensions are not installed (PowerPC programs see this Mac's"
   echo "      /Library/Java/Extensions); copy jars from them by hand if a program needs them."
 fi
-# functions Snow Leopard renamed (Java 5's AWT): Behistun' libjavashim provides them, and the Java
+# functions Snow Leopard renamed (Java 5's AWT): Behistun's libjavashim provides them, and the Java
 # libraries that need them are pointed at it (tools/javafix.py)
 SHIM=/System/Library/Frameworks/JavaVM.framework/Versions/A/Libraries/libjavashim.dylib
 if [ -f "$ROOT/native/libjavashim.dylib" ] && [ -f "$ROOT/tools/javafix.py" ]; then
   mkdir -p "$JV/A/Libraries"
-  install -m 755 "$ROOT/native/libjavashim.dylib" "$ROOT$SHIM"
-  "$ROOT/rpython" "$ROOT/tools/javafix.py" "$JV" "$SHIM"
+  install -m 755 "$ROOT/native/libjavashim.dylib" "$TREE$SHIM"
+  if [ -n "$LEO" ]; then   # Leopard's own Java 5 calls these functions as Leopard has them: only the older ones
+    # (with Leopard's own Python: rpython's is the other subsystem's)
+    PY="$TREE/System/Library/Frameworks/Python.framework/Versions/2.5"
+    for v in 1.3.1 1.4.2; do
+      [ ! -d "$JV/$v" ] || OAH_GTB=1 PYTHONHOME="$PY" "$ROOT/ppcx" --root "$TREE" "$PY/bin/python2.5" "$ROOT/tools/javafix.py" "$JV/$v" "$SHIM"
+    done
+  else "$ROOT/rpython" "$ROOT/tools/javafix.py" "$JV" "$SHIM"; fi
 fi
 chmod -R go-w "$JV" 2>/dev/null || true
-cp "$T/.manifest.txt" "$ROOT/java-manifest.txt"
-echo "Done. Try:  $ROOT/rjava -version"
+cp "$T/.manifest.txt" "$TREE/java-manifest.txt"
+echo "Done. Try:  $ROOT/rjava ${LEO:+$LEO -j 1.4 }-version"

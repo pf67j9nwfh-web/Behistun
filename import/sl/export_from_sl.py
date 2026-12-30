@@ -245,11 +245,12 @@ def main():
             mism.append(rel)
 
     # Include Snow Leopard Dashboard WidgetResources (AppleClasses, .parsers, button, ibutton)
-    # and built-in Dashboard widgets so Behistun Panel works out of the box on a clean install.
-    for extra in ('System/Library/WidgetResources', 'Library/Widgets'):
+    # and built-in Dashboard widgets so Behistun Panel works out of the box on a clean install,
+    # and System Profiler's report plug-ins (it can't load this Mac's own; some of Snow Leopard's have PowerPC code).
+    for extra in ('System/Library/WidgetResources', 'Library/Widgets', 'System/Library/SystemProfiler'):
         src_dir = find_src(extra)
         out_dir = os.path.join(root, extra)
-        if os.path.isdir(src_dir) and not os.path.exists(out_dir):
+        if src_dir and os.path.isdir(src_dir) and not os.path.exists(out_dir):
             if not os.path.isdir(os.path.dirname(out_dir)):
                 os.makedirs(os.path.dirname(out_dir))
             try:

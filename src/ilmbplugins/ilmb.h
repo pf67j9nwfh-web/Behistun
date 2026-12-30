@@ -59,18 +59,20 @@ enum { BHMediaAudio = 1, BHMediaImage = 2, BHMediaMovie = 4 };
 - (BOOL)canLoadData;
 - (NSString *)rootMediaGroupTitle;
 @end
-@interface ILiPhotoMediaManager : ILMediaManager @end
-@interface ILiTunesMediaManager : ILMediaManager @end
+@interface ILiPhotoMediaManager : ILMediaManager
+@end
+@interface ILiTunesMediaManager : ILMediaManager
+@end
 @interface ILFolderPluginSDK : ILMediaManager
 - (void)addFolderPath:(NSString *)p;
 - (void)addFolderPaths:(NSArray *)p;
 @end
 
 /* shared helpers (ilmb_common.m) */
-NSString *BHFileURL(NSString *path);                    /* file://localhost/... as iPhoto and iTunes wrote them */
+NSString *BHFileURL(NSString *path); /* file://localhost/... as iPhoto and iTunes wrote them */
 NSString *BHPathFromURL(NSString *url);
-NSImage *BHIcon(NSString *plugin, NSArray *names, CGFloat size);   /* from today's macOS media browser plug-ins */
-NSString *BHIAppsDatabase(NSString *key);               /* first existing file of com.apple.iApps' <key> */
+NSImage *BHIcon(NSString *plugin, NSArray *names, CGFloat size); /* from today's macOS media browser plug-ins */
+NSString *BHIAppsDatabase(NSString *key); /* first existing file of com.apple.iApps' <key> */
 /* The framework tells group types apart by its own constant strings (pointers, not text): a type is the
    framework's ILiPhoto...TypeIdentifier / ILiTunes...TypeIdentifier when it has one (else its type number is 0). */
 NSString *BHConst(const char *sym, NSString *fallback);
@@ -82,7 +84,10 @@ NSString *BHConst(const char *sym, NSString *fallback);
    their own): built from the declarations alone, a plug-in was too small for ILMediaManager's variables, and Pages
    crashed loading the plug-ins. */
 id BHAlloc(Class cls, NSZone *z);
-#define BH_ALLOC + (id)allocWithZone:(NSZone *)z { return BHAlloc(self, z); }
+#define BH_ALLOC                       \
+    +(id)allocWithZone : (NSZone *)z { \
+        return BHAlloc(self, z);       \
+    }
 /* PPCX_ILMB_DEBUG=1: what the plug-ins are asked, on stderr */
 void BHLog(NSString *fmt, ...);
 /* -loadData: in the framework's PowerPC code ILMediaManager's loading is left out (-loadData and -_performLoadData
@@ -96,5 +101,8 @@ void BHLog(NSString *fmt, ...);
 - (BOOL)isLoading;
 @end
 void BHLoad(id manager);
-#define BH_LOADDATA - (void)loadData { BHLoad(self); }
+#define BH_LOADDATA   \
+    -(void)loadData { \
+        BHLoad(self); \
+    }
 #define BHNames(...) [NSArray arrayWithObjects:__VA_ARGS__, nil]

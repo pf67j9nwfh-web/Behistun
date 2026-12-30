@@ -14,20 +14,48 @@
 - (oneway void)quit;
 @end
 
-@interface Server : NSObject <Srv2> { @public BOOL done; }
+@interface Server : NSObject <Srv2> {
+  @public
+    BOOL done;
+}
 @end
 @implementation Server
-- (int)pid { return getpid(); }
-- (NSString *)echo:(NSString *)s { return [@"echo:" stringByAppendingString:s]; }
-- (int)callBack:(id)client { [client hello:@"from server"]; return 5; }
-- (oneway void)quit { done = YES; }
+
+- (int)pid {
+    return getpid();
+}
+
+- (NSString *)echo:(NSString *)s {
+    return [@"echo:" stringByAppendingString:s];
+}
+
+- (int)callBack:(id)client {
+    [client hello:@"from server"];
+    return 5;
+}
+
+- (oneway void)quit {
+    done = YES;
+}
+
 @end
 
-@interface Client : NSObject <Cli> { @public NSString *got; int ready; }
+@interface Client : NSObject <Cli> {
+  @public
+    NSString *got;
+    int ready;
+}
 @end
 @implementation Client
-- (oneway void)hello:(NSString *)s { got = [s copy]; }
-- (void)ready:(NSNotification *)n { ready++; }
+
+- (oneway void)hello:(NSString *)s {
+    got = [s copy];
+}
+
+- (void)ready:(NSNotification *)n {
+    ready++;
+}
+
 @end
 
 int main(int argc, char **argv) {
@@ -37,11 +65,18 @@ int main(int argc, char **argv) {
         Server *s = [Server new];
         NSConnection *c = [NSConnection new];
         [c setRootObject:s];
-        if (![c registerName:name]) { fprintf(stderr, "server: register failed\n"); return 1; }
-        [[NSDistributedNotificationCenter defaultCenter] postNotificationName:name object:@"ready" userInfo:nil deliverImmediately:YES];
+        if (![c registerName:name]) {
+            fprintf(stderr, "server: register failed\n");
+            return 1;
+        }
+        [[NSDistributedNotificationCenter defaultCenter] postNotificationName:name
+                                                                       object:@"ready"
+                                                                     userInfo:nil
+                                                           deliverImmediately:YES];
         NSDate *end = [NSDate dateWithTimeIntervalSinceNow:20];
         while (!s->done && [end timeIntervalSinceNow] > 0)
-            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+            [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
         [c invalidate];
         return s->done ? 0 : 2;
     }
@@ -57,7 +92,10 @@ int main(int argc, char **argv) {
     printf("ready notification %d\n", cl->ready);
     NSConnection *cc = nil;
     int i;
-    for (i = 0; i < 50 && !cc; i++) { cc = [NSConnection connectionWithRegisteredName:name host:nil]; if (!cc) usleep(100000); }
+    for (i = 0; i < 50 && !cc; i++) {
+        cc = [NSConnection connectionWithRegisteredName:name host:nil];
+        if (!cc) usleep(100000);
+    }
     printf("lookup %s\n", cc ? "ok" : "nil");
     id p = [cc rootProxy];
     [p setProtocolForProxy:@protocol(Srv2)];

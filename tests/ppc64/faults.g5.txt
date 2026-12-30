@@ -1,0 +1,13 @@
+read null                          signal 11 code 1 address off 0
+read 16                            signal 11 code 1 address off 0
+write 16                           signal 11 code 1 address off 0
+read 0x7000                        signal 11 code 1 address off 0
+read 0xf0001000                    signal 11 code 1 address off 0
+read 0x700000000000                signal 11 code 1 address off 0
+read a wild address                signal 11 code 1 address off 0
+write a read-only page             signal 10 code 1 address off 0
+read a PROT_NONE page              signal 10 code 1 address off 0
+write a PROT_NONE page             signal 10 code 1 address off 0
+read an unmapped page              signal 11 code 1 address off 0
+write an unmapped page             signal 11 code 1 address off 0
+write the program's code           signal 10 code 1 address off 0

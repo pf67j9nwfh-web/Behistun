@@ -1,5 +1,47 @@
 # Behistun Release Notes
 
+## Behistun 1.2.0
+
+Adds **Behistun Subsystem for 64-bit PowerPC Mac OS X**, a third subsystem that is independent of the others.
+
+### Highlights
+
+* **64-bit PowerPC subsystem**: runs 64-bit PowerPC programs, and 32-bit ones too, with the libraries of Mac OS X 10.5.8 Leopard. Behistun Setup installs it from a Mac OS X 10.5 install disc, or an export from a Mac running Leopard, and Apple's updates. Java is an option.
+  * Universal apps with a 64-bit PowerPC part start with it. Opening a 64-bit-only app offers to run Setup if the subsystem is missing.
+  * 64-bit programs can use more than 4 GB of memory, as much as this Mac allows.
+  * With both Mac OS X subsystems installed, choose the one to use for all apps or for one app in **App Settings**.
+* **Xcode 3.1.4 on today's macOS** (optional, in Setup, from its disk image): Xcode, Interface Builder and the compilers for 32-bit and 64-bit PowerPC and Intel, in either Mac OS X subsystem. It stays inside the subsystem's folder and does not interfere with today's Xcode. `/Library/Behistun/behistun-dev` runs its command-line tools.
+  * Not supported: attaching the debugger to an already running program, and QuickTime for Java projects. Projects that build with Ant need the 64-bit subsystem's Xcode.
+* **Native macOS menus**: the menu bar menus, pop-up menus, contextual menus and menu bar icons' menus of PowerPC Mac OS X apps are mapped to Golden Gate's native menus across every display. Menus that cannot be mapped still open in the legacy Mac OS X style. To keep the legacy menus for all apps or for one app, turn on **Use legacy Mac OS X menus** in **App Settings**.
+* **Network access**, for all apps or one app: everything, the local network, this Mac only, or nothing.
+* **Dashboard widgets and screen savers** can use either subsystem (32-bit unless you choose otherwise). Leopard's Dictionary, Address Book, World Clock, iCal and iTunes widgets run with their plug-ins.
+* **Use the old encryption libraries**: a setting for apps that must not use this Mac's TLS.
+* Fixes for both Mac OS X subsystems: clicking or dragging to choose items from a menu bar icon's menu, colored menu bar icons, menu bar icons that change by only a few pixels, read-write locks, saving over files with extended attributes, and programs that use OpenSSL as a server or use more than basic connect/read/write calls.
+* **System Profiler** shows its reports. If you set up the 32-bit subsystem with an earlier version, run Behistun Setup for it again to get them.
+* **More hardware and system services** in both: cameras, USB devices, force feedback, disks that appear or are renamed, sleep and power events, compressed sounds in the Sound Manager, and speech voice metadata (gender, language, and sample text).
+* **Games**: programs that draw straight to the screen's memory are shown full screen, and a game controller can act as a keyboard (**App Settings**).
+* **Full screen**: games that ask for a small screen size, such as Bejeweled 2 with High Resolution off, fill the screen instead of staying a small window. After full screen their window comes back in the middle, not with its title bar above the screen.
+* **PowerPC screen savers**: they no longer flicker, those that draw with OpenGL are no longer black, and their options open in a window. Screen savers you already installed are updated too.
+* **Programs without an app bundle** that open windows (many ported games and tools) now have menus and support copy and paste with other apps.
+* **Fewer "can run in the background" notifications**: macOS announced every background helper again after each update, at the next login, and whenever another subsystem was added. It announces them once more with this update, then only those of a subsystem you add.
+* **Behistun Panel**: Flight Tracker's airline and airport lists and its map work.
+* **Behistun Subsystem for Classic**: Control Strip, today's encryption for Mac OS 9 programs, and settings for a G4 processor (AltiVec), AppleTalk, a game controller, the clipboard alerts and network access. Clicks and drags right after a quick mouse movement register in the right place. A window dragged to another display in Mission Control stays usable. The Tiger Export Kit no longer stops with "Tiger's files are incomplete".
+* **Damaged copies of install discs**: Behistun Setup now refuses a Mac OS X or Classic source whose files have lost their resource forks, and explains why. That happens when a disc is copied file by file; use the original disc image or an Export Kit. Before, such a copy installed, and Classic or older apps such as AppleWorks then failed to open.
+* **Also fixed**:
+  * Sound Manager sounds longer than 30 seconds were cut off.
+  * iPhoto could report that it was already running.
+  * MIDI messages sent together in one list could arrive damaged.
+  * Behistun Setup could not install twice without being reopened.
+  * PowerPC widgets did not come back after their helper quit, and closing a Unity widget could crash that helper.
+  * Programs that draw with OpenGL from several threads could hang, and some OpenGL programs crashed on Macs with XQuartz.
+  * Uninstalling left Behistun Panel and Behistun Media open.
+  * macOS could say that "Behistun Subsystem for Classic" was prevented from modifying apps while Classic started.
+  * Leopard `ATS` could crash when growing its shared glyph cache on Macs with many installed fonts.
+  * Menu bar icon titles (such as AppleWorks 6's Scripts icon) were clipped on notched MacBook displays.
+  * Full-screen game exits no longer reset ColorSync gamma tables unless `PPCX_GAMMA_SET=1` is enabled.
+
+---
+
 ## Behistun 1.1.2
 
 A small update to 1.1.1.
@@ -12,7 +54,7 @@ A small update to 1.1.1.
 
 A small update to 1.1.0.
 
-* **Fonts**: the Mac OS X subsystem's font server has a cache folder of its own. It used to replace macOS's font database, when Behistun was installed and again after logins. A database it left there is removed, and macOS makes a new one, at the latest after the next login. Fonts turned off in Font Book stay off.
+* **Fonts**: the Mac OS X subsystem's font server now uses a dedicated cache folder. It used to replace macOS's font database, when Behistun was installed and again after logins. A database it left there is removed, and macOS makes a new one, at the latest after the next login. Fonts turned off in Font Book stay off.
 * **Secure web sites**: Mac OS X programs that check a site's certificate through OpenSSL, `curl` among them, can connect again. They refused every site.
 * **Behistun Subsystem for Classic**: a hang or crash when several threads waited for the same read/write lock.
 
@@ -27,7 +69,7 @@ Major feature release adding **Behistun Subsystem for Classic**, bringing Mac OS
 * **Behistun Subsystem for Classic (Mac OS 9)**:
   * Runs 68K and PowerPC Classic Mac OS applications side by side with modern macOS windows via Apple's Tiger `TruBlueEnvironment` under `ppcx`, with per-app Dock icons, shared clipboard (including full UTF-8 accented character roundtrip), drag-and-drop, Mac OS 9 Real Finder drag outlines, audio, and printing to PDF (`/Users/Shared/Classic Paper` → Preview).
   * **Flexible Tiger import**: Supports the Mac OS X 10.4 Tiger (PowerPC) retail DVD (with a direct Internet Archive link in Setup), the Tiger 4-CD set (Disc 1 + Disc 2 for non-English languages), an existing Tiger disk/partition, or the Tiger Export Kit from a PowerPC Mac.
-  * **Mac OS 9 sources**: Setup installs Mac OS 9 from an installer package or a *Mac OS 9 Install Disc.iso*, preselects your language, and links to the Internet Archive. Each installation gets a disk with a name of its own.
+  * **Mac OS 9 sources**: Setup installs Mac OS 9 from an installer package or a *Mac OS 9 Install Disc.iso*, preselects your language, and links to the Internet Archive. Each installation gets a uniquely named disk.
   * **Disks mount by themselves** when Classic starts, or when you open an item on them from Behistun Launcher or with a launcher.
   * **Open documents by dropping them** on a Mac OS 9 application's Dock icon, its launcher, or its row in Behistun Launcher.
   * **Mission Control, Show Desktop & multi-Space stability**: Classic windows participate in Mission Control, stay stable during Show Desktop, and no longer ping-pong across Spaces when windows are open on multiple desktops.

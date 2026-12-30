@@ -8,25 +8,54 @@
 #include <unistd.h>
 
 static volatile int g_cb;
-static pascal void cb(SndChannelPtr chan, SndCommand *cmd) { (void)chan; if (cmd->cmd == callBackCmd) g_cb = cmd->param1; }
+
+static pascal void cb(SndChannelPtr chan, SndCommand *cmd) {
+    (void)chan;
+    if (cmd->cmd == callBackCmd) g_cb = cmd->param1;
+}
 
 static int busy(SndChannelPtr ch) {
-    SCStatus st; OSErr e = SndChannelStatus(ch, sizeof st, &st);
+    SCStatus st;
+    OSErr e = SndChannelStatus(ch, sizeof st, &st);
     return e ? -e : st.scChannelBusy;
 }
+
 static void queue(SndChannelPtr ch, ExtSoundHeader *h, short tag) {
     SndCommand c;
-    c.cmd = bufferCmd; c.param1 = 0; c.param2 = (long)h; SndDoCommand(ch, &c, true);
-    c.cmd = callBackCmd; c.param1 = tag; c.param2 = 0; SndDoCommand(ch, &c, true);
+    c.cmd = bufferCmd;
+    c.param1 = 0;
+    c.param2 = (long)h;
+    SndDoCommand(ch, &c, true);
+    c.cmd = callBackCmd;
+    c.param1 = tag;
+    c.param2 = 0;
+    SndDoCommand(ch, &c, true);
 }
-static int wait_cb(int tag) { int n; for (n = 0; n < 400 && g_cb != tag; n++) usleep(10000); return g_cb == tag; }
+
+static int wait_cb(int tag) {
+    int n;
+    for (n = 0; n < 400 && g_cb != tag; n++) usleep(10000);
+    return g_cb == tag;
+}
 
 int main(void) {
-    SndChannelPtr ch = 0; OSErr e; int frames = 22050 / 2, i;   /* half a second */
-    ExtSoundHeader *h = calloc(1, sizeof(ExtSoundHeader) + frames * 2), *h2 = calloc(1, sizeof(ExtSoundHeader) + frames * 2);
+    /* half a second */
+    SndChannelPtr ch = 0;
+    OSErr e;
+    int frames = 22050 / 2, i;
+    ExtSoundHeader *h = calloc(1, sizeof(ExtSoundHeader) + frames * 2),
+                   *h2 = calloc(1, sizeof(ExtSoundHeader) + frames * 2);
     short *s = (short *)h->sampleArea, *s2 = (short *)h2->sampleArea;
-    for (i = 0; i < frames; i++) { s[i] = (short)((i % 50) * 200 - 5000); s2[i] = (short)((i % 70) * 150 - 5000); }
-    h->samplePtr = 0; h->numChannels = 1; h->sampleRate = rate22050hz; h->encode = extSH; h->numFrames = frames; h->sampleSize = 16;
+    for (i = 0; i < frames; i++) {
+        s[i] = (short)((i % 50) * 200 - 5000);
+        s2[i] = (short)((i % 70) * 150 - 5000);
+    }
+    h->samplePtr = 0;
+    h->numChannels = 1;
+    h->sampleRate = rate22050hz;
+    h->encode = extSH;
+    h->numFrames = frames;
+    h->sampleSize = 16;
     *h2 = *h;
     e = SndNewChannel(&ch, sampledSynth, initMono, NewSndCallBackUPP(cb));
     printf("SndNewChannel %d\n", e);
@@ -39,7 +68,13 @@ int main(void) {
     printf("200 ms later: busy %d\n", busy(ch));
     /* two buffers, the callback after the first: busy at that callback (the second still to play) */
     queue(ch, h, 2);
-    { SndCommand c; c.cmd = bufferCmd; c.param1 = 0; c.param2 = (long)h2; SndDoCommand(ch, &c, true); }
+    {
+        SndCommand c;
+        c.cmd = bufferCmd;
+        c.param1 = 0;
+        c.param2 = (long)h2;
+        SndDoCommand(ch, &c, true);
+    }
     printf("callback 2 came %d, then busy %d\n", wait_cb(2), busy(ch));
     usleep(700000);
     printf("700 ms later: busy %d\n", busy(ch));

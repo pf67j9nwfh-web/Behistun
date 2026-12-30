@@ -89,6 +89,7 @@ static const struct { const char *name, *sig; } g_cgs_names[] = {
     { "CGSGetCursorDataSize", "T:" },
     { "CGSGetCursorScale", "T:" },
     { "CGSGetDisplayAliasList", "T:" },
+    { "CGSGetDisplayAddress", "T:" },
     { "CGSGetDisplayBaseAddress", "T:" },
     { "CGSGetDisplayBounds", "T:" },
     { "CGSGetDisplayDepth", "T:" },

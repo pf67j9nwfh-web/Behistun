@@ -9,7 +9,7 @@
  ROOT/behistun (shell)  ── the guest search paths (XYLD_*), OAH_GTB, the per-app settings
         ▼
  ROOT/ppcx (native arm64)
-   │   reserves a 4 GB guest address space; loads the program and Snow Leopard's PowerPC dyld,
+   │   reserves a 4 GB guest address space (ppcx64: 256 GB); loads the program and Snow Leopard's PowerPC dyld,
    │   which loads the PowerPC libraries and frameworks from the guest tree as on 10.6
    │   runs PowerPC code: an interpreter and a block JIT to arm64 (AltiVec, the commpage)
    │   stands in for the 10.6 kernel: BSD system calls, Mach traps and messages, threads,

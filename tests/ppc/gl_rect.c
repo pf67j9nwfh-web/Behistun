@@ -11,35 +11,59 @@
 #define W 40
 #define H 20
 
-static void px(const char *tag, const unsigned char *p) { printf("%-28s %02x %02x %02x %02x\n", tag, p[0], p[1], p[2], p[3]); }
+static void px(const char *tag, const unsigned char *p) {
+    printf("%-28s %02x %02x %02x %02x\n", tag, p[0], p[1], p[2], p[3]);
+}
 
 static void draw(GLuint tex) {
     glViewport(0, 0, W, H);
-    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, W, H, 0, -1, 1);
-    glMatrixMode(GL_MODELVIEW); glLoadIdentity();
-    glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
-    glEnable(GL_TEXTURE_RECTANGLE_EXT); glBindTexture(GL_TEXTURE_RECTANGLE_EXT, tex);
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, W, H, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_TEXTURE_RECTANGLE_EXT);
+    glBindTexture(GL_TEXTURE_RECTANGLE_EXT, tex);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4f(1, 1, 1, 1);
-    glBegin(GL_QUADS);                         /* the 4x2 texture over the right half */
-    glTexCoord2f(0, 0); glVertex2f(20, 0); glTexCoord2f(4, 0); glVertex2f(40, 0);
-    glTexCoord2f(4, 2); glVertex2f(40, 20); glTexCoord2f(0, 2); glVertex2f(20, 20);
+    glBegin(GL_QUADS); /* the 4x2 texture over the right half */
+    glTexCoord2f(0, 0);
+    glVertex2f(20, 0);
+    glTexCoord2f(4, 0);
+    glVertex2f(40, 0);
+    glTexCoord2f(4, 2);
+    glVertex2f(40, 20);
+    glTexCoord2f(0, 2);
+    glVertex2f(20, 20);
     glEnd();
     glFinish();
 }
 
 int main(void) {
-    GLint at[] = { AGL_RGBA, AGL_OFFSCREEN, AGL_PIXEL_SIZE, 32, AGL_NONE };
+    GLint at[] = {AGL_RGBA, AGL_OFFSCREEN, AGL_PIXEL_SIZE, 32, AGL_NONE};
     AGLPixelFormat pf = aglChoosePixelFormat(0, 0, at);
     AGLContext c, c2;
     unsigned char *buf = calloc(W * H, 4), *buf2 = calloc(W * H, 4);
-    unsigned char *tx = calloc(4 * 2, 4);       /* RGBA bytes: left half red, right half green; alpha 255 */
-    GLuint tex = 0; int i;
-    if (!pf) { printf("no pixel format\n"); return 1; }
+    unsigned char *tx = calloc(4 * 2, 4); /* RGBA bytes: left half red, right half green; alpha 255 */
+    GLuint tex = 0;
+    int i;
+    if (!pf) {
+        printf("no pixel format\n");
+        return 1;
+    }
     c = aglCreateContext(pf, 0);
     aglSetOffScreen(c, W, H, W * 4, buf);
     aglSetCurrentContext(c);
-    for (i = 0; i < 8; i++) { int x = i % 4; tx[4 * i] = x < 2 ? 255 : 0; tx[4 * i + 1] = x < 2 ? 0 : 255; tx[4 * i + 2] = 0; tx[4 * i + 3] = 255; }
+    for (i = 0; i < 8; i++) {
+        int x = i % 4;
+        tx[4 * i] = x < 2 ? 255 : 0;
+        tx[4 * i + 1] = x < 2 ? 0 : 255;
+        tx[4 * i + 2] = 0;
+        tx[4 * i + 3] = 255;
+    }
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_RECTANGLE_EXT, tex);
     glTextureRangeAPPLE(GL_TEXTURE_RECTANGLE_EXT, 4 * 2 * 4, tx);
@@ -60,7 +84,8 @@ int main(void) {
     px("shared: red texels", buf2 + (10 * W + 24) * 4);
     px("shared: green texels", buf2 + (10 * W + 36) * 4);
     aglSetCurrentContext(0);
-    aglDestroyContext(c2); aglDestroyContext(c);
+    aglDestroyContext(c2);
+    aglDestroyContext(c);
     aglDestroyPixelFormat(pf);
     printf("done\n");
     return 0;

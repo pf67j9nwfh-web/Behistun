@@ -28,8 +28,16 @@
     { "name": "JavaSecurity.pkg", "size": 504938, "url": "http://swcdn.apple.com/content/downloads/22/51/041-90789-A_MN0WY0B55D/neomuall16qnv716zkql9875ttsc7f0ejk/JavaSecurity.pkg" },
     { "name": "MacAppStoreUpdateNB.pkg", "size": 3372458, "url": "http://swcdn.apple.com/content/downloads/19/42/041-88414-A_NDYPBI6VJ6/zwx67h93ppwrfuxrshb7rsgrcbbafao61d/MacAppStoreUpdateNB.pkg" },
     { "name": "MacAppStoreUpdate.pkg", "size": 79267, "url": "http://swcdn.apple.com/content/downloads/19/42/041-88414-A_NDYPBI6VJ6/zwx67h93ppwrfuxrshb7rsgrcbbafao61d/MacAppStoreUpdate.pkg" } ] },
+  "leopardupdates": { "folder": "Leopard 10.5.8 Updates", "title": "Leopard 10.5.8 updates", "files": [
+    { "name": "MacOSXUpdCombo10.5.8.pkg", "size": 805319878, "url": "http://swcdn.apple.com/content/downloads/57/15/041-88057-A_QUE2KJIVGK/avgg6l2va668ewzkpr6ldv5gq3m6cv21xm/MacOSXUpdCombo10.5.8.pkg" },
+    { "name": "SecUpd2011-004.pkg", "size": 258977779, "url": "http://swcdn.apple.com/content/downloads/28/62/041-87998-A_NBPQ2OCMPU/f3hp18657ercp4dl8yxwv1s0e0n9zd7gfz/SecUpd2011-004.pkg" },
+    { "name": "Safari5.0.6Leopard.pkg", "size": 55106891, "url": "http://swcdn.apple.com/content/downloads/06/14/041-85126-A_LQFD9HSQU4/glkxuf5aewcdrfw2xj44np9xp7upuarutb/Safari5.0.6Leopard.pkg" },
+    { "name": "JavaForMacOSX10.5Update10.pkg", "size": 126389229, "url": "http://swcdn.apple.com/content/downloads/53/38/041-85057-A_3GW9PC09JW/pv86xntmxno6sqpfg22l8jjot6ija2x7gr/JavaForMacOSX10.5Update10.pkg" },
+    { "name": "iLifeMediaBrowser_215.pkg", "size": 2473507, "url": "http://swcdn.apple.com/content/downloads/29/34/041-88099-A_S1MAC4TY4L/ds3jxqea3w7o90jdvzkjhywvirr6dn4puc/iLifeMediaBrowser_215.pkg" },
+    { "name": "iLifeSlideshow_11.pkg", "size": 67411018, "url": "http://swcdn.apple.com/content/downloads/29/34/041-88099-A_S1MAC4TY4L/ds3jxqea3w7o90jdvzkjhywvirr6dn4puc/iLifeSlideshow_11.pkg" },
+    { "name": "AppleProRes422.tar", "size": 931840, "url": "http://swcdn.apple.com/content/downloads/30/03/061-5825/Qh4h6Fhgw6Q6njxKp6vSPvzt36g8V8Yvqb/AppleProRes422.tar" } ] },
   "links": {
     "slArchive": "https://archive.org/details/691-6634-A2ZMac_OS_Snow_Leopard._Install_DVD._v10.6.3_DVD_DL",
-    "leopardArchive": "https://archive.org/details/691-6232-A2ZMac_OS_X_Leopard_v10.5.4._Install_DVD_DVD_DL"
+    "leopardArchive": "https://archive.org/details/OsxLeopardInstall"
   }
 }

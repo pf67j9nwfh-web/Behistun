@@ -45,7 +45,7 @@ The script also uses `tests/ppc/<test>.allow.ppcx` (expected ppcx differences, e
 
 | file | description |
 |---|---|
-| `mem.c` | Guest memory. One 4 GB reservation (`g_mem`), so guest address `a` is host `g_mem + a` and loads and stores byte-swap. Guest pages are 4 KB and host pages (16 KB) are committed as needed. `mmap MAP_FIXED` replaces what is there; a fixed `vm_allocate` does not (dyld depends on that). |
+| `mem.c` | Guest memory. One 4 GB reservation (`g_mem`; 256 GB in `ppcx64`, where blocks of 64 MB or more go above 8 GB), so guest address `a` is host `g_mem + a` and loads and stores byte-swap. Guest pages are 4 KB and host pages (16 KB) are committed as needed. `mmap MAP_FIXED` replaces what is there; a fixed `vm_allocate` does not (dyld depends on that). |
 | `loader.c` | Loads the program and dyld (fat or thin, PPC slice) and builds dyld's initial stack. |
 | `cpu.c` | The interpreter: integer, branch, CR, load/store (lwarx/stwcx. by compare-and-swap), and the FPU with FPSCR. |
 | `altivec.c` | AltiVec (VMX), including VSCR saturation and NJ. |
@@ -71,6 +71,7 @@ The script also uses `tests/ppc/<test>.allow.ppcx` (expected ppcx differences, e
 | `cgs_retina.h` | Experimental 2x windows (`PPCX_HIDPI`): the 2x store, the 1x copy for QuickDraw and GL, the 2x transform, CoreUI's 1x artwork. |
 | `cgs_names.h` | Generated from bridges/bridges.spec: the window server functions cgs.c answers. |
 | `appkit.c` | This Mac's AppKit, borrowed for the menu bar (macOS 26+), activation and cursors. |
+| `nmenu.c` | The guest's menus as this Mac's own: menu bar, pop-up and contextual menus filled from HIToolbox's, choices given back to it. `PPCX_GUEST_MENUS=1`: the guest draws them. Test apps: `tests/ppc/menus`. |
 | `bridge.c` | Guest library functions answered with this Mac's: user and group look-ups, the Process Manager, volume information. |
 | `svc.c` | System services: keychain, Authorization, printing, power, Help, icons, IOKit and HID, the Display Manager, the console user. |
 | `hidold.c` | The old HID plug-in interfaces (IOHIDDeviceInterface and friends) on this Mac's HID devices: game pads. |
@@ -284,7 +285,7 @@ What works:
   * CF calls a promise's callback without testing it. A promise with none is answered "no data" (ppcx would jump to 0), and a flavor made meanwhile is left out of the export.
   * Two things 10.6's pasteboard needs between processes: per-process bootstrap names (CF registers its client port with `BOOTSTRAP_PER_PID_SERVICE`, which launchd refuses today) go through liboah's name broker, which ppcx runs in the pboard agent (`nbroker.c`, `OAH_NAMEBROKER=1`); and a flavor of 8 KB or more is put into pboard's memory with `mach_vm_allocate`/`mach_vm_write` on pboard's task. Guest memory is at the same host address in every ppcx process (marked by a "ppcx mem" page in front), so VM calls on another ppcx process's task are done with its guest addresses, anywhere allocations going into its remote arena (0xb0000000-0xb8000000, unmapped until used; `PPCX_NO_RTASK=1`). Keynote's copies and pastes needed both. `tests/ppc/pbnest`.
   * A crash while an app holds the pasteboard's shared-memory spin lock leaves pboard's clients spinning: restart pboard (`kill -9` its pid; launchd starts it again).
-* **Mach messages to kernel objects** (another task's port, a VM map, a memory entry) are sent as kobject calls (`mach_msg2` with `MACH64_SEND_KOBJECT_CALL`); a plain `mach_msg` there is killed with EXC_GUARD INVALID_OPTIONS (Keynote after a copy). Their reply comes to a reply port too (else EXC_GUARD KOBJECT_REPLY_PORT_SEMANTICS on some Macs; `tests/replyport.sh`). The message's reserved word (10.6's `msgh_reserved`) is cleared rather than sent as a voucher port.
+* **Mach messages to kernel objects** (another task's port, a VM map, a memory entry) are sent as kobject calls (`mach_msg2` with `MACH64_SEND_KOBJECT_CALL`); a plain `mach_msg` there is killed with EXC_GUARD INVALID_OPTIONS (Keynote after a copy). Their reply comes to a reply port too, as for native services: where macOS enforces it (for its own programs, and for every program with AMFI turned off by a boot argument; `tests/replyport.sh` turns it on with an entitlement), a plain port is EXC_GUARD KOBJECT_REPLY_PORT_SEMANTICS. The message's reserved word (10.6's `msgh_reserved`) is cleared rather than sent as a voucher port.
 
 ## How ppcx came to replace the first engine
 

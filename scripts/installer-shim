@@ -12,9 +12,10 @@
 ROOT="${OAH_BEHISTUN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 export OAH_IN_PKGSHIM=1    # libppcexec.dylib: our own /usr/sbin/installer call is not redirected here again
 [ -n "$OAH_NO_PKGSHIM" ] && exec /usr/sbin/installer "$@"
+TREE="$ROOT"; [ ! -d "$ROOT/System" ] && [ -d "$ROOT/Leopard/System" ] && TREE="$ROOT/Leopard"      # (only Leopard's subsystem: that tree)
 [ -x "$ROOT/native/bash" ] && [ -f "$ROOT/native/libppcexec.dylib" ] || exec /usr/sbin/installer "$@"
 
-TMPD="/tmp/behistun-pkg.$$"
+TMPD=   # the folder for the shadow copies
 shadow() {   # shadow <pkg>  -> prints the shadow path (or the original when nothing to wrap)
     local src="${1%/}" base dst f b wrapped=0 first
     [ -d "$src/Contents" ] || { echo "$src"; return; }
@@ -121,8 +122,8 @@ no_downgrade() {
     grep -E '\.(framework|bundle|app|component|plugin|kext)/(Versions/[^/]+/Resources|Contents|Resources)/Info\.plist$' "$list" |
     while IFS= read -r n; do
         t="$dest/${n#./}"
-        if [ "$dest" = / ]; then case "$n" in ./System/*|./usr/*) case "$n" in ./usr/local/*) ;; *) t="$ROOT/${n#./}";; esac;; esac; fi
-        case "$t" in "$ROOT"/*) ;; *) continue;; esac          # only the 10.6 tree
+        if [ "$dest" = / ]; then case "$n" in ./System/*|./usr/*) case "$n" in ./usr/local/*) ;; *) t="$TREE/${n#./}";; esac;; esac; fi
+        case "$t" in "$TREE"/*) ;; *) continue;; esac          # only the 10.6 tree
         [ -f "$t" ] || continue
         root=$(printf '%s\n' "$n" | sed -E 's,^(.*\.(framework|bundle|app|component|plugin|kext))/.*$,\1,')
         rm -rf "$tmp"/*
@@ -199,11 +200,11 @@ bundle_install() {    # bundle_install <pkg> <target>
     # Snow Leopard's own folders (/System, /usr but /usr/local) are Behistun's 10.6 tree to a
     # PowerPC program: a package's parts there (iLife's codecs and frameworks) go to $ROOT, as
     # 10.6's Installer would have put them on a 10.6 Mac; macOS 27 protects its own anyway.
-    case "$dest" in /System|/System/*|/usr|/usr/*) case "$dest" in /usr/local|/usr/local/*) ;; *) dest="$ROOT$dest";; esac;; esac
+    case "$dest" in /System|/System/*|/usr|/usr/*) case "$dest" in /usr/local|/usr/local/*) ;; *) dest="$TREE$dest";; esac;; esac
     local paxs=()
     [ "$dest" = / ] && paxs=(-s ',^\./usr/local/,./usr/local/,' -s ',^\./usr/local$,./usr/local,' \
-                             -s ",^\\./System/,$ROOT/System/," -s ",^\\./System\$,$ROOT/System," \
-                             -s ",^\\./usr/,$ROOT/usr/," -s ",^\\./usr\$,$ROOT/usr,")
+                             -s ",^\\./System/,$TREE/System/," -s ",^\\./System\$,$TREE/System," \
+                             -s ",^\\./usr/,$TREE/usr/," -s ",^\\./usr\$,$TREE/usr,")
     receipt="${target%/}/Library/Receipts/$name"
     [ -d "$receipt" ] && upgrade=1
     export INSTALLER_TEMP=$(mktemp -d /tmp/behistun-inst.XXXXXX)
@@ -243,7 +244,7 @@ bundle_install() {    # bundle_install <pkg> <target>
             while IFS= read -r n; do
                 i=$((i + 1)); pc=$((15 + 10 * i / total)); [ $pc != $lastpc ] && { lastpc=$pc; emit_pct "$pc" >&3; }   # (15-25%: the folders looked at)
                 local t="$dest/$n"
-                if [ "$dest" = / ]; then case "$n" in ./usr/local|./usr/local/*) ;; ./System|./System/*|./usr|./usr/*) t="$ROOT/${n#./}";; esac; fi
+                if [ "$dest" = / ]; then case "$n" in ./usr/local|./usr/local/*) ;; ./System|./System/*|./usr|./usr/*) t="$TREE/${n#./}";; esac; fi
                 [ -d "$t" ] && [ ! -L "$t" ] && printf '%s\t%s\n' "$(stat -f '%Mp%Lp %u %g' "$t")" "$t"
             done 3>&1 > "$keep"
         # the payload; pax -v names each file as it is written (25-80%: the files written so far), its errors go to $perr
@@ -303,6 +304,7 @@ if [ -n "$pkgarg" ] && [ -d "$pkgarg/Contents" ] && bundle_rejected "$pkgarg"; t
     exit $?
 fi
 
+TMPD=$(mktemp -d /tmp/behistun-pkg.XXXXXX) || exec /usr/sbin/installer "$@"
 args=(); next=
 for a in "$@"; do
     if [ "$next" = pkg ]; then a=$(shadow "$a"); next=; fi

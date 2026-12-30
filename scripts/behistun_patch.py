@@ -9,8 +9,8 @@
 # i386 code, so the patched executable keeps the PowerPC code and the launcher (the i386 part stays
 # in the backup, which --unpatch puts back).
 # Exit status: 0 patched / already patched, 2 not a PowerPC-only app, 1 error.
-from __future__ import print_function
-import sys, os, struct, plistlib, subprocess, shutil   # Python 2.6+ (Snow Leopard's, via ROOT/rpython) and 3
+from __future__ import with_statement
+import sys, os, struct, plistlib, subprocess, shutil   # Python 2.5 and 2.6 (Leopard's, Snow Leopard's, via ROOT/rpython) and 3
 # plistlib's old functions are gone in Python 3.9
 if not hasattr(plistlib, "readPlist"):
     def _rp(path):
@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 STUB = os.environ.get('ROSETTA_STUB') or os.path.join(HERE, 'rlaunch')
 CPU_PPC, CPU_PPC64, CPU_X86, CPU_X64, CPU_ARM64 = 18, 0x01000012, 7, 0x01000007, 0x0100000c
 NATIVE = (CPU_X64, CPU_ARM64)
+JOY, X755 = 'Joy!peff'.encode('ascii'), int('755', 8)    # (2.5 has neither b'' nor 0o)
 
 def native_stub():
     """the launcher's native slices (arm64; x86_64 too in an older rlaunch)"""
@@ -45,17 +46,16 @@ def slices(data):
 
 def fat(sl):
     hdr = struct.pack('>II', 0xcafebabe, len(sl))
-    off = 4096; body = []; arch = b''
+    off = 4096; body = []; arch = hdr[:0]
     for ct, cs, d, al in sl:
         if ct == CPU_ARM64 and al < 14: al = 14
         a = 1 << al
         off = (off + a - 1) & ~(a - 1)
         arch += struct.pack('>5I', ct, cs, off, len(d), al)
         body.append((off, d)); off += len(d)
-    out = bytearray(off)
-    out[0:len(hdr) + len(arch)] = hdr + arch
-    for o, d in body: out[o:o + len(d)] = d
-    return bytes(out)
+    out = [hdr + arch]; at = len(out[0])
+    for o, d in body: out += [struct.pack('%dx' % (o - at)), d]; at = o + len(d)
+    return hdr[:0].join(out)
 
 def plist_path(app):
     """Info.plist, or Info-macos.plist (old Carbon bundles such as AppleWorks 6)"""
@@ -112,7 +112,7 @@ def patch_cfm(app, exe):
     p.setdefault('NSAppleEventsUsageDescription', '%s (a PowerPC app run by Behistun) works with other applications through Apple events (AppleScript, Send via Mail and the like).' % nm)
     p.setdefault('NSBonjourServices', ['_afpovertcp._tcp', '_smb._tcp', '_nfs._tcp', '_webdav._tcp', '_webdavs._tcp', '_ftp._tcp', '_rfb._tcp', '_adisk._tcp', '_odisk._tcp', '_device-info._tcp', '_ipp._tcp', '_printer._tcp', '_pdl-datastream._tcp', '_http._tcp'])
     s = os.path.join(app, 'Contents', 'MacOS', CFM_STUB)
-    open(s, 'wb').write(stub_file(stub)); os.chmod(s, 0o755)
+    open(s, 'wb').write(stub_file(stub)); os.chmod(s, X755)
     plistlib.writePlist(p, pl_path)
     # CFBundle finds a CFM app's resources (its 'cfrg' fragment list above all) as
     # Resources/<CFBundleExecutable>.rsrc: give the stub's name the original file
@@ -143,7 +143,7 @@ def update_stub(app):
     if os.path.exists(os.path.join(app, *PLIST_BACKUP)) and os.path.exists(cfm):
         if open(cfm, 'rb').read() == stub_file(stub): print('%s: already patched' % app); return 0
         tmp = cfm + '.behistun-new'
-        open(tmp, 'wb').write(stub_file(stub)); os.chmod(tmp, 0o755); os.rename(tmp, cfm)
+        open(tmp, 'wb').write(stub_file(stub)); os.chmod(tmp, X755); os.rename(tmp, cfm)
     else:
         exe = info(app)
         sl = slices(open(exe, 'rb').read())
@@ -151,7 +151,7 @@ def update_stub(app):
         if not sl or (cur and [(x[0], x[2]) for x in cur] == [(x[0], x[2]) for x in stub] and all(x[3] >= 14 for x in cur if x[0] == CPU_ARM64)): print('%s: already patched' % app); return 0
         new = fat([x for x in sl if x[0] in (CPU_PPC, CPU_PPC64)] + stub)
         tmp = exe + '.behistun-new'
-        open(tmp, 'wb').write(new); os.chmod(tmp, 0o755); os.rename(tmp, exe)
+        open(tmp, 'wb').write(new); os.chmod(tmp, X755); os.rename(tmp, exe)
     refresh(app)
     print('%s: already patched; native launcher updated' % app)
     return 0
@@ -171,26 +171,32 @@ def patch(app):
     if os.path.exists(os.path.join(app, *PLIST_BACKUP)): return update_stub(app)
     exe = info(app)
     data = open(exe, 'rb').read()
-    if data[:8] == b'Joy!peff': return patch_cfm(app, exe)
+    if data[:8] == JOY: return patch_cfm(app, exe)
     sl = slices(data)
     if not sl: print('%s: executable is not Mach-O' % app); return 2
     cts = [s[0] for s in sl]
     if os.path.exists(backup_path(app)) and (CPU_X64 in cts or CPU_ARM64 in cts): return update_stub(app)
     if CPU_X64 in cts or CPU_ARM64 in cts:
         print('%s: already has native code (%s); nothing to do' % (app, cts)); return 2
-    if CPU_PPC not in cts: print('%s: no 32-bit PowerPC code' % app); return 2
+    if CPU_PPC not in cts and CPU_PPC64 not in cts: print('%s: no PowerPC code' % app); return 2
     stub = native_stub()
     if not stub: print('no native stub in %s' % STUB); return 1
     if not os.path.isdir(os.path.dirname(backup_path(app))): os.makedirs(os.path.dirname(backup_path(app)))   # bundles without Resources
     if not os.path.exists(backup_path(app)): shutil.copy2(exe, backup_path(app))
     new = fat([s for s in sl if s[0] in (CPU_PPC, CPU_PPC64)] + stub)
     tmp = exe + '.behistun-new'
-    open(tmp, 'wb').write(new); os.chmod(tmp, 0o755); os.rename(tmp, exe)
+    open(tmp, 'wb').write(new); os.chmod(tmp, X755); os.rename(tmp, exe)
     env = os.path.join(app, 'Contents', 'Resources', 'behistun.env')
     if not os.path.exists(env): open(env, 'w').write('export OAH_GTB=1\n')
     refresh(app)
     print('%s: patched (PowerPC + native launcher)' % app)
     return 0
+
+def restore_signature(app):
+    csig_bak = os.path.join(app, 'Contents', 'Resources', 'behistun-original-CodeSignature')
+    csig = os.path.join(app, 'Contents', '_CodeSignature')
+    if os.path.isdir(csig_bak) and not os.path.exists(csig):
+        shutil.move(csig_bak, csig)
 
 def unpatch(app):
     pb = os.path.join(app, *PLIST_BACKUP)
@@ -199,6 +205,7 @@ def unpatch(app):
         for f in ('Contents/MacOS/' + CFM_STUB, 'Contents/Resources/' + CFM_STUB + '.rsrc', 'Contents/Resources/behistun.env'):
             try: os.remove(os.path.join(app, f))
             except OSError: pass
+        restore_signature(app)
         refresh(app)
         print('%s: restored' % app)
         return 0
@@ -207,10 +214,7 @@ def unpatch(app):
     shutil.copy2(b, exe); os.remove(b)
     try: os.remove(os.path.join(app, 'Contents/Resources/behistun.env'))
     except OSError: pass
-    csig_bak = os.path.join(app, 'Contents', 'Resources', 'behistun-original-CodeSignature')
-    csig = os.path.join(app, 'Contents', '_CodeSignature')
-    if os.path.isdir(csig_bak) and not os.path.exists(csig):
-        shutil.move(csig_bak, csig)
+    restore_signature(app)
     refresh(app)
     print('%s: restored' % app)
     return 0
@@ -218,12 +222,12 @@ def unpatch(app):
 def check(app):
     if os.path.exists(os.path.join(app, *PLIST_BACKUP)) and not cfm_patch_lost(app): print('patched'); return 0
     exe = info(app); data = open(exe, 'rb').read(4096 * 4)
-    if data[:8] == b'Joy!peff': print('cfm'); return 0
+    if data[:8] == JOY: print('cfm'); return 0
     full = open(exe, 'rb').read(); sl = slices(full) or []
     cts = [s[0] for s in sl]
     if os.path.exists(backup_path(app)): print('patched')
-    elif CPU_PPC in cts and CPU_X86 not in cts and CPU_X64 not in cts: print('ppc')
-    elif CPU_PPC in cts: print('universal')
+    elif (CPU_PPC in cts or CPU_PPC64 in cts) and CPU_X86 not in cts and CPU_X64 not in cts: print('ppc')
+    elif CPU_PPC in cts or CPU_PPC64 in cts: print('universal')
     else: print('native')
     return 0
 

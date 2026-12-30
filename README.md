@@ -25,7 +25,7 @@
 
 ---
 
-Behistun is a compatibility layer and translator for running deprecated and discontinued Mac OS, Mac OS X, OS X, and macOS applications on modern Apple Silicon Macs. While Apple has routinely deprecated and removed many frameworks over the years (68k, PowerPC, Intel), Behistun seeks to restore much of this lost functionality and allow you to continue to use software you love directly within the modern macOS environment. Since a lot of software has fallen victim to price gouging, lost functionality, discontinuation, and indefinite subscription models, Behistun allows you to run these titles in a lightweight environment directly on your machine and fully integrated into your desktop rather than having to use virtual machines or emulators. This has the benefit of being much lighter-weight, easier to use, easier to integrate into multi-monitor setups, and able to directly use features such as 3D video acceleration. Behistun includes its own custom translator called **ppcx**, a native arm64 program that directly translates the 32-bit PowerPC code of the application running and the frameworks it relies upon. Behistun maps the application's calls to modern macOS and integrates it into the modern macOS window server, menu bar, Dock, clipboard, audio, peripherals, printing, Apple Events, and even provides hardware-accelerated OpenGL support through Metal translation.
+Behistun is a compatibility layer and translator for running deprecated and discontinued Mac OS, Mac OS X, OS X, and macOS applications on modern Apple Silicon Macs. While Apple has routinely deprecated and removed many frameworks over the years (68k, PowerPC, Intel), Behistun seeks to restore much of this lost functionality and allow you to continue to use software you love directly within the modern macOS environment. Since a lot of software has fallen victim to price gouging, lost functionality, discontinuation, and indefinite subscription models, Behistun allows you to run these titles in a lightweight environment directly on your machine and fully integrated into your desktop rather than having to use virtual machines or emulators. This has the benefit of being much lighter-weight, easier to use, easier to integrate into multi-monitor setups, and able to directly use features such as 3D video acceleration. Behistun includes its own custom translator called **ppcx** (and **ppcx64** for 64-bit PowerPC), native arm64 programs that directly translate the 32-bit and 64-bit PowerPC code of the application running and the frameworks it relies upon. Behistun maps the application's calls to modern macOS and integrates it into the modern macOS window server, menu bar, Dock, clipboard, audio, peripherals, printing, Apple Events, and even provides hardware-accelerated OpenGL support through Metal translation.
 
 *The name for this project comes from the Persian Behistun Inscription. The Behistun Inscription is widely regarded as the equivalent of the Rosetta Stone for deciphering cuneiform writing.*
 
@@ -35,7 +35,7 @@ Behistun plans to support four different subsystem components for running applic
 | ---------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | Behistun Subsystem for 32-bit PowerPC Mac OS X | **Done**              | Mac OS X 10.6 Snow Leopard Installation Disc Image                                                               | 32-bit PowerPC Mac OS X programs, Universal binary programs with a 32-bit PowerPC slice, PowerPC Carbon-based programs. | 2000–2010                                           |
 | Behistun Subsystem for Classic                 | **Done**              | Mac OS X 10.4 Tiger (PowerPC) DVD or 4-CD Set, Mac OS 9 Classic Environment Installation Package / System Folder | PowerPC and 68k Classic Mac OS applications, PowerPC Carbon-based programs.                                             | 1984–2002                                           |
-| Behistun Subsystem for 64-bit PowerPC Mac OS X | In Progress           | Mac OS X 10.5 Leopard Installation Disc Image                                                                    | 32 & 64-bit PowerPC Mac OS X programs, Universal binary programs with a 32-bit and/or 64-bit PowerPC slices.            | 2005–2010 (64-bit), 2000-2010 (32-bit)              |
+| Behistun Subsystem for 64-bit PowerPC Mac OS X | **Done**              | Mac OS X 10.5 Leopard Installation Disc Image                                                                    | 32- and 64-bit PowerPC Mac OS X programs, Universal binary programs with 32-bit and/or 64-bit PowerPC slices, PowerPC Carbon-based programs. | 2005–2010 (64-bit), 2000–2010 (32-bit)              |
 | Behistun Subsystem for 32-bit Intel macOS      | Exploration           | macOS Mojave Installer App                                                                                       | 32-bit Intel Mac OS X / macOS programs, Universal binary programs with a 32-bit Intel slice.                            | 2006–2019                                           |
 
 These subsystems are all independent of each other, so you only need to install whichever ones are required for your particular use case. Applications that support running under multiple subsystems (Fat Binary / Universal, Carbon) can be launched on whichever one you prefer if you have multiple installed, defaulting to the newest one. A fifth subsystem for running 64-bit Intel applications may eventually be in the works once macOS 28 comes out.
@@ -49,10 +49,11 @@ While Behistun seeks to emulate the experience of running Rosetta 1.0 on Mac OS 
 | | |
 |---|---|
 | **Mac** | Apple Silicon Mac running macOS 27 Golden Gate (possibly compatible with macOS 11 through 26, but untested) |
-| **Disk** | **Mac OS X PowerPC subsystem:** about 4 GB for Behistun, plus about 12 GB free while Setup works.<br>**Classic subsystem:** about 3 GB (~900 MB for Tiger's files plus your Mac OS 9 disk image). |
-| **Snow Leopard** *(for Mac OS X PowerPC)* | A **Mac OS X 10.6 Snow Leopard install disc image** (`.iso` or `.dmg`). The retail 10.6.3 DVD is archived at the Internet Archive: [691-6634-A, Mac OS X Snow Leopard Install DVD 10.6.3](https://archive.org/details/691-6634-A2ZMac_OS_Snow_Leopard._Install_DVD._v10.6.3_DVD_DL) — Setup links to it. Access to a Mac that runs Snow Leopard works too. |
-| **Tiger & Mac OS 9** *(for Classic)* | A **Mac OS X 10.4 Tiger (PowerPC)** install DVD or 4-CD set ([Mac OS X 10.4 Tiger Retail DVD on Internet Archive](https://archive.org/details/macosx10.4tigerretaildvd) — Setup links to it) and a **Mac OS 9 System Folder** or installer package. Snow Leopard is **not** required if you only want Classic. |
-| **Internet** | For Apple's Snow Leopard updates (1.6 GB) and, optionally, PowerPC Java (130 MB) — or copies you already have. |
+| **Disk** | **32-bit PowerPC Mac OS X subsystem:** about 4 GB for Behistun, plus about 12 GB free while Setup works.<br>**64-bit PowerPC Mac OS X subsystem:** about 4 GB for Leopard's files, plus about 10 GB free while Setup works.<br>**Classic subsystem:** about 3 GB (~900 MB for Tiger's files plus your Mac OS 9 disk image). |
+| **Snow Leopard** *(for 32-bit PowerPC)* | A **Mac OS X 10.6 Snow Leopard install disc image** (`.iso` or `.dmg`). The retail 10.6.3 DVD is archived at the Internet Archive: [691-6634-A, Mac OS X Snow Leopard Install DVD 10.6.3](https://archive.org/details/691-6634-A2ZMac_OS_Snow_Leopard._Install_DVD._v10.6.3_DVD_DL) — Setup links to it. Access to a Mac that runs Snow Leopard works too. |
+| **Leopard** *(for 64-bit PowerPC)* | A **Mac OS X 10.5 Leopard install disc image** (`.iso` or `.dmg`) or an export made with the **Leopard Export Kit** from a Mac running Leopard, plus Apple's 10.5.8 updates (Setup links to the disc and downloads the updates). |
+| **Tiger & Mac OS 9** *(for Classic)* | A **Mac OS X 10.4 Tiger (PowerPC)** install DVD or 4-CD set ([Mac OS X 10.4 Tiger Retail DVD on Internet Archive](https://archive.org/details/macosx10.4tigerretaildvd) — Setup links to it) and a **Mac OS 9 System Folder** or installer package ([Mac OS 9 Install Disc on Internet Archive](https://archive.org/details/macos9installdisc) — Setup links to it). Snow Leopard is **not** required if you only want Classic. |
+| **Internet** | For Apple's Snow Leopard or Leopard updates and, optionally, PowerPC Java — or copies you already have. |
 
 **Intel Macs running macOS 11 through macOS 26 are unsupported due to the custom ppcx translator being written for Arm. Please see the Rosettus for Catalina or Rosettus for Mojave projects as an untested potential solution. Support may be considered in the future.**
 
@@ -60,16 +61,17 @@ While Behistun seeks to emulate the experience of running Rosetta 1.0 on Mac OS 
 
 1. **Open `Behistun.pkg`.** It installs **Behistun Launcher** in Applications (along with **Behistun Subsystem for Classic**) and opens **Behistun Setup**.
 
-2. **Choose your subsystem(s) and follow Setup.** You can install **Behistun Subsystem for 32-bit Mac OS X PowerPC**, **Behistun Subsystem for Classic**, or both — each works independently, and Setup will ask at the end if you want to set up additional subsystems.
+2. **Choose your subsystem(s) and follow Setup.** You can install **Behistun Subsystem for 32-bit PowerPC Mac OS X**, **Behistun Subsystem for 64-bit PowerPC Mac OS X**, **Behistun Subsystem for Classic**, or any combination — each works independently, and Setup will ask at the end if you want to set up additional subsystems.
 
-   **Behistun Subsystem for 32-bit Mac OS X PowerPC:**
+   **Behistun Subsystem for 32-bit PowerPC Mac OS X (Snow Leopard) / 64-bit PowerPC Mac OS X (Leopard):**
 
    | Step | Action |
    |---|---|
-   | **Snow Leopard** | Identify and provide your Snow Leopard installation disc or source file export. |
-   | **Snow Leopard Updates** | Identifies and helps you download the Snow Leopard update packages if needed. |
+   | **Install Disc / Export** | Identify and provide your Snow Leopard (32-bit) or Leopard (64-bit) installation disc image or Export Kit archive. |
+   | **Updates** | Identifies and helps you download Apple's 10.6.8 or 10.5.8 update packages if needed. |
    | **PowerPC Java** *(optional)* | Only needed for apps that require PowerPC Java. |
-   | **iDVD Support** *(optional)* | Only for iDVD. Provide a Mac OS X 10.5 Leopard install disc image or source file export and Setup extracts the PowerPC version of ProKit, a framework iDVD needs (not included with Snow Leopard). |
+   | **iDVD Support** *(optional, 32-bit only)* | Only for iDVD. Provide a Mac OS X 10.5 Leopard install disc image or source file export and Setup extracts the PowerPC version of ProKit, a framework iDVD needs (not included with Snow Leopard). |
+   | **Xcode 3.1.4** *(optional)* | Provide the Xcode 3.1.4 disk image to install Xcode, Interface Builder, and the PowerPC/Intel compilers inside the subsystem (command-line tools run via `/Library/Behistun/behistun-dev`). |
 
    **Behistun Subsystem for Classic (Mac OS 9):**
 
@@ -88,8 +90,9 @@ While Behistun seeks to emulate the experience of running Rosetta 1.0 on Mac OS 
   <img src="docs/images/screenshot-setup.jpg" width="49%" alt="Behistun Setup: Welcome">
 </p>
 
-**Have a Mac that still runs Snow Leopard or Tiger?**
+**Have a Mac that still runs Snow Leopard, Leopard, or Tiger?**
 - For **Snow Leopard**, copy the *Snow Leopard Export Kit* from **Library › Behistun › Export Kits › Snow Leopard Export Kit** to that Mac and double-click **Export from Snow Leopard.command**. Choose the `Behistun-SL-export.tar.gz` it creates on Setup's Snow Leopard page (no updates needed).
+- For **Leopard**, copy the *Leopard Export Kit* from **Library › Behistun › Export Kits › Leopard Export Kit** to that Mac and double-click **Export for 64-Bit PowerPC.command**. Choose the `Behistun-Leopard-export.tar.gz` it creates on Setup's Leopard page.
 - For **Tiger**, click **Show Tiger Export Kit** on Classic Setup's Tiger page, copy it to your PowerPC Tiger Mac, and double-click **Export from Tiger.command** to create `Classic Tiger Export.cpgz`.
 
 Setup can be opened again at any time from Behistun Launcher's **File › Behistun Setup…**, and **File › Uninstall Behistun…** removes everything (or individual subsystems) while leaving your documents and downloads untouched.
@@ -140,7 +143,7 @@ Custom-made programs have also been used in testing to try to cover potential kn
 * **Settings for All Apps…** has compatibility switches that automatically apply to all apps.
 * **Mount Disc Image…** mounts a game's or installer's disc image, opens it in Finder, and reports it to the app as an actual physical disc drive (for apps that check).
 * **Run Installer…** runs a PowerPC installer once without adding it to the list.
-* **9 (Classic) toolbar button** opens **Behistun Subsystem for Classic** to start/stop Classic, open a Mac OS 9 Finder window, switch color depth or 3D graphics mode, resize the Mac OS 9 disk image, or toggle **File › Disable Network Access** to isolate Mac OS 9 from all network traffic.
+* **9 (Classic) toolbar button** opens **Behistun Subsystem for Classic** to start/stop Classic, open a Mac OS 9 Finder window, switch color depth or 3D graphics mode, or resize the Mac OS 9 disk image. What Mac OS 9 can connect to is chosen in **Settings for All Apps…**.
 
 Every command has a keyboard shortcut:
 
@@ -175,7 +178,7 @@ More features:
 * **Sharp text on Retina displays** *(experimental)*: **File › Sharp Text on Retina Displays** draws PowerPC windows at 2x. What apps draw with Quartz is drawn at 2x; QuickDraw drawing stays at 1x.
 * **Menu bar apps**: a PowerPC app's menu bar items (`NSStatusItem`), text or icon, show in macOS's menu bar. Menu-bar-only (agent) apps and apps that switch between the two are supported.
 
-Every run writes a log you can open with **Show Log** (in `~/Library/Logs/Behistun`, and `~/Library/Logs/Classic.log` for Classic); crash and hang reports go to `~/Library/Logs/Behistun/Reports`. Common problems and their fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+Every run writes a log you can open with **Show Log** (in `~/Library/Logs/Behistun`, and `~/Library/Logs/Classic.log` for Classic); macOS puts crash reports in `~/Library/Logs/DiagnosticReports`. Common problems and their fixes: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 Dashboard widgets are also supported through Behistun Panel. Behistun Panel is an overlay or window that emulates the look and functionality of the classic Mac OS X Dashboard and allows you to run widgets on it. Please note that most Dashboard widgets rely upon ancient versions of HTML, CSS, JS, and potentially dead backend servers. Compatibility and functionality of widgets is extremely mixed.
 
@@ -185,11 +188,11 @@ Dashboard widgets are also supported through Behistun Panel. Behistun Panel is a
 
 ## How It Functions
 
-* **ppcx** (`translator/`) maps a 32-bit PowerPC address space into a native process, loads Snow Leopard's (or Tiger's, for Classic) PowerPC dyld, frameworks, and the app into it, and runs them with an interpreter and a JIT to arm64, with G4 semantics: AltiVec, fused multiply-add, and the PowerPC commpage.
-* It stands in for the Mac OS X 10.6 / 10.4 kernel: PowerPC system calls, Mach traps and messages, threads, signals, and exceptions are carried out by this Mac or by ppcx itself.
-* Where the 10.6 / 10.4 frameworks cannot talk to today's services, ppcx answers those framework calls with this Mac's own frameworks: window backing stores (with `NSWindow` integration for Mission Control and Show Desktop), the menu bar, the pasteboard, Core Audio and CoreMIDI, Apple Events, and printing. OpenGL goes through gl4es and ANGLE to Metal.
-* **Behistun Subsystem for Classic** (`classic/`) runs Apple's Tiger `TruBlueEnvironment` under `ppcx` with shims for framebuffer compositing, drag outlines, Mac OS 9 Dock proxies, printing to PDF, and optional user-space TCP/IP networking.
-* Services macOS no longer provides in a form 10.6 or 10.4 understands (pasteboard, font server, coreservicesd) run as translated daemons, started on demand by launch agents named `com.behistun.ppc.*` and `com.behistun.classic.*`.
+* **ppcx / ppcx64** (`translator/`) map a 32-bit or 64-bit PowerPC address space into a native process, load Snow Leopard's, Leopard's, or Tiger's PowerPC dyld, frameworks, and the app into it, and run them with an interpreter and a JIT to arm64, with G4/G5 semantics: AltiVec, fused multiply-add, and the PowerPC commpage.
+* They stand in for the Mac OS X 10.6 / 10.5 / 10.4 kernel: PowerPC system calls, Mach traps and messages, threads, signals, and exceptions are carried out by this Mac or by ppcx/ppcx64 itself.
+* Where the 10.6 / 10.5 / 10.4 frameworks cannot talk to today's services, ppcx/ppcx64 answer those framework calls with this Mac's own frameworks: window backing stores (with `NSWindow` integration for Mission Control and Show Desktop), native macOS menus, the pasteboard, Core Audio and CoreMIDI, Apple Events, modern TLS, and printing. OpenGL uses host hardware OpenGL when available, with automatic fallback through gl4es and ANGLE to Metal.
+* **Behistun Subsystem for Classic** (`classic/`) runs Apple's Tiger `TruBlueEnvironment` under `ppcx` with shims for framebuffer compositing, Control Strip, drag outlines, Mac OS 9 Dock proxies, printing to PDF, and optional user-space TCP/IP networking with modern TLS.
+* Services macOS no longer provides in a form 10.6, 10.5, or 10.4 understands (pasteboard, font server, coreservicesd) run as translated daemons, started on demand by launch agents named `com.behistun.ppc.*`, `com.behistun.leopard.*`, and `com.behistun.classic.*`.
 
 More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -254,7 +257,7 @@ Tests: `tests/difftest.sh` (PowerPC programs compared with Snow Leopard's own ou
 
 The current future plans are to continue developing this into a more mature product if there's demand for it. As more applications are tested under it, more gaps will undoubtedly be found and need to be resolved. As Apple continues to update macOS, new issues and gaps will undoubtedly arise and need to be fixed too.
 
-With both the 32-bit PowerPC Mac OS X and Classic subsystems now implemented, a 64-bit PowerPC subsystem and a 32-bit Intel subsystem are planned.
+With the 32-bit and 64-bit PowerPC Mac OS X subsystems and the Classic subsystem now implemented, a 32-bit Intel subsystem is planned.
 
 Further reverse engineering of the dependencies Behistun uses — to do things like potentially modify the UI they draw to make it look more current (as an option) or mod in full Retina support — is desired.
 
