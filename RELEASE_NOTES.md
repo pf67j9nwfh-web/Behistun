@@ -1,5 +1,13 @@
 # Behistun Release Notes
 
+## Behistun 1.2.1
+
+A small update to 1.2.0.
+
+* **Behistun Setup**: choosing the 32-bit PowerPC Mac OS X subsystem now first explains that the 64-bit one runs both 32-bit and 64-bit PowerPC applications, and asks whether to continue. Both can be installed side by side.
+
+---
+
 ## Behistun 1.2.0
 
 Adds **Behistun Subsystem for 64-bit PowerPC Mac OS X**, a third subsystem that is independent of the others.

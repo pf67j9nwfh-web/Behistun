@@ -1,6 +1,6 @@
 # Compatibility
 
-Behistun 1.2.0 runs 32-bit and 64-bit PowerPC Mac OS X applications and classic Mac OS 9 applications (68K and PowerPC) on Apple silicon (`arm64`) using `ppcx`:
+Behistun 1.2.1 runs 32-bit and 64-bit PowerPC Mac OS X applications and classic Mac OS 9 applications (68K and PowerPC) on Apple silicon (`arm64`) using `ppcx`:
 
 - **Behistun Subsystem for 32-bit PowerPC Mac OS X** uses Mac OS X 10.6.8 Snow Leopard system libraries.
 - **Behistun Subsystem for 64-bit PowerPC Mac OS X** uses Mac OS X 10.5.8 Leopard system libraries, and runs 32-bit programs too.

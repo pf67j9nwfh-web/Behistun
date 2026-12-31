@@ -955,8 +955,24 @@ static NSTextField *rlLabel(NSString *s, CGFloat size, NSFontWeight w, NSColor *
 - (void)chosen:(id)sender {
     if (self.choice == 2)
         [self openClassicSetup];
+    else if (self.choice == 1)
+        [self showMacOSX:YES];
     else
-        [self showMacOSX:self.choice == 1];
+        [self confirm32Bit];
+}
+
+/// the 64-bit subsystem runs 32-bit programs too: say so before the 32-bit one is set up (No: back to the choice)
+- (void)confirm32Bit {
+    NSAlert *a = [NSAlert new];
+    a.messageText = kSubsystemMacOSX;
+    a.informativeText =
+        @"Please note that the 64-bit PowerPC Mac OS X subsystem based off of Leopard supports running both 32-bit and 64-bit PowerPC applications due to the mixed architecture nature of many 64-bit apps of the era. The original 32-bit only PowerPC Mac OS X subsystem based off of Snow Leopard has been retained though so existing users don’t have to redo their setups and because some apps may benefit from the newer updates to the libraries Behistun relies upon from Snow Leopard. You can still set up either one individually, or install both simultaneously if desired. You do not have to provide both Leopard and Snow Leopard if you only install one, only what corresponds to each. Would you like to continue?";
+    [a addButtonWithTitle:@"Yes"];
+    [a addButtonWithTitle:@"No"].keyEquivalent = @"\e";
+    [a beginSheetModalForWindow:self.chooser
+              completionHandler:^(NSModalResponse r) {
+                if (r == NSAlertFirstButtonReturn) [self showMacOSX:NO];
+              }];
 }
 
 - (void)openClassicSetup {

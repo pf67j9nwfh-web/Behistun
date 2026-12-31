@@ -253,7 +253,7 @@ static NSView *bhReleaseNotesBox(NSAttributedString *notes) {
 
 - (NSString *)currentVersion {
     NSString *version = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    return version.length ? version : @"1.2.0";
+    return version.length ? version : @"1.2.1";
 }
 
 - (NSString *)repositorySlug {
