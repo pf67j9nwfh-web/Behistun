@@ -1,5 +1,5 @@
 {
- "comment": "Behistun Launcher > App Settings: the switches it offers. type flag = NAME=1 when on (off: the value written when an app turns off what All Apps turns on; default: the variable is unset); choice = a menu of options [value, title], the first the default (for All Apps the variable is unset then); value = NAME=text (placeholder: the default, choices: suggestions). A category with \"scope\": \"all\" is shown for All Apps only. Anything else (OAH_*, PPCX_*, VC_*) goes under Other Variables. See docs/ENVIRONMENT.md.",
+ "comment": "Behistun Launcher > App Settings: the switches it offers. type flag = NAME=1 when on (off: the value written when an app turns off what All Apps turns on; default: the variable is unset); choice = a menu of options [value, title], the first the default (for All Apps the variable is unset then); value = NAME=text (placeholder: the default, choices: suggestions); names = NAME=server names, commas between them, edited as a list. A category with \"scope\": \"all\" is shown for All Apps only. Anything else (OAH_*, PPCX_*, VC_*) goes under Other Variables. See docs/ENVIRONMENT.md.",
  "categories": [
   {
    "title": "Subsystem",
@@ -245,6 +245,12 @@
      "title": "Block connections to networks",
      "placeholder": "none",
      "desc": "IPv4 networks (a.b.c.d/n, comma-separated) the app cannot connect to: the connection fails at once. For apps that retry a dead online service in a loop. iWeb for example, gets 17.253.0.0/16 (configuration.apple.com) by default; a value here replaces that (none: no blocking)."
+    },
+    {
+     "name": "OAH_BLOCKED_NAMES",
+     "type": "names",
+     "title": "Block server names",
+     "desc": "Servers that apps cannot find: looking up one of these names fails at once. For old apps that hang while they try to reach an online service that no longer exists. Each name counts by itself: example.com does not include www.example.com. An app\u2019s own list replaces the one for All Apps. The list for All Apps is also used by Classic, from the next time it starts."
     }
    ]
   },

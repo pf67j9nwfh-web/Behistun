@@ -1388,9 +1388,63 @@ static void ls_fix_needsupdate(cpu_t *c) {
 }
 
 void vol_touch_all(cpu_t *c); /* (bridge.c: every volume known before one is found by its name) */
+int vol_service_on(void);
 
 static void vol_fix_byname(cpu_t *c) {
     vol_touch_all(c);
+}
+
+/* Leopard's TestVolume(vRefNum, visible, *result) (OSServices: the volumes in the sidebar of the open and save panels)
+   asks about the volume with its lock held. Another volume that the File Manager did not know yet was announced in the
+   middle of that, the announcement called TestVolume for it on the same thread, and that waited for the lock for ever
+   (PowerPoint 2008's save panel, tests/ppc/sflvol). Such a call is now made when the outer one is done.
+   PPCX_NO_SFLNEST=1: as before. */
+static __thread struct {
+    int in, now, n;
+    ga_t a[64][2];
+} t_sfl;
+
+static int sfl_nest_on(void) {
+    return guest_leopard() && !getenv("PPCX_NO_SFLNEST");
+}
+
+static void sfl_fix_vol(cpu_t *c) {
+    int i;
+    if (t_sfl.now) { /* (sfl_ret_vol's own call) */
+        t_sfl.now = 0;
+        hook_passthru();
+        return;
+    }
+    if (!t_sfl.in) {
+        t_sfl.in = 1;
+        t_sfl.n = 0;
+        return;
+    }
+    /* each volume once: one that cannot be looked up (something else is mounted over it) is announced at each try.
+       ponytail: more than 64 new volumes at once are left out of the sidebar */
+    for (i = 0; i < t_sfl.n && t_sfl.a[i][0] != ga_of(c->gpr[3]); i++) {}
+    if (i == t_sfl.n && i < 64) {
+        t_sfl.a[i][0] = ga_of(c->gpr[3]);
+        t_sfl.a[i][1] = ga_of(c->gpr[4]);
+        t_sfl.n++;
+    }
+    hook_skip(0);
+}
+
+static void sfl_ret_vol(cpu_t *c, ga_t a0) {
+    static u32 f;
+    reg_t r3 = c->gpr[3], r4 = c->gpr[4];
+    int i;
+    (void)a0;
+    if (!f) f = guest_sym("OSServices", "__Z10TestVolumeshPh");
+    for (i = 0; f && i < t_sfl.n; i++) { /* (n can grow meanwhile) */
+        ga_t a[3] = {t_sfl.a[i][0], t_sfl.a[i][1], 0};
+        t_sfl.now = 1;
+        guest_call(c, f, 3, a);
+    }
+    t_sfl.in = 0;
+    c->gpr[3] = r3;
+    c->gpr[4] = r4;
 }
 
 /* (bp, name, *sp, pid, instance, flags). Behistun's agents keep the flag (they stay out of the coreservicesd session),
@@ -1450,6 +1504,8 @@ void dns_fix_gethostbyaddr(cpu_t *), dns_fix_getipnodebyname(cpu_t *), dns_fix_g
     dns_fix_getnameinfo_async(cpu_t *), dns_fix_async_reply(cpu_t *), dns_fix_async_cancel(cpu_t *);
 void dns_fix_getaddrinfo(cpu_t *), dns_ret_getaddrinfo(cpu_t *, ga_t), dns_fix_getaddrinfo_async(cpu_t *),
     dns_fix_gethostbyname(cpu_t *), dns_fix_gethostbyname2(cpu_t *);
+int dns_list_on(void);
+void dns_fix_res_query(cpu_t *), dns_fix_queryrecord(cpu_t *), dns_fix_dnsaddrinfo(cpu_t *);
 void dns_fix_getnameinfo(cpu_t *), dns_ret_getnameinfo(cpu_t *, ga_t);
 void uti_fix_tag(cpu_t *), uti_fix_id(cpu_t *), uti_fix_allids(cpu_t *), uti_fix_conforms(cpu_t *),
     uti_fix_desc(cpu_t *), uti_fix_decl(cpu_t *), uti_fix_alltags(cpu_t *);
@@ -1725,7 +1781,7 @@ void svc_fsref_fix(cpu_t *), svc_fsrefopt_fix(cpu_t *), svc_fsref_ret(cpu_t *, g
 int svc_fsref_retry_on(void);
 void svc_lsappinfo_fix(cpu_t *), svc_lsappurl_fix(cpu_t *), svc_lsappitem_fix(cpu_t *), svc_lsappfor_ret(cpu_t *, ga_t);
 int svc_lsappfor_on(void);
-void svc_open_url_fix(cpu_t *);
+void svc_open_url_fix(cpu_t *), svc_open_urlspec_fix(cpu_t *);
 void svc_open_url_ret(cpu_t *, ga_t), svc_open_fsref_ret(cpu_t *, ga_t), svc_open_urlspec_ret(cpu_t *, ga_t);
 
 /* exit(): the app's atexit handlers and static destructors run in the guest. 10.6's CoreAudio's, in a game that
@@ -2524,7 +2580,7 @@ static const hook_def_t g_fixes[] = {
         svc_lsh_ret_LSCopyAllRoleHandlersForContentType, svc_lsfind_on},
     {"LaunchServices", "_LSCopyApplicationForMIMEType", svc_lsh_fix, svc_lsh_ret_LSCopyApplicationForMIMEType,
         svc_lsfind_on},
-    {"LaunchServices", "_LSOpenFromURLSpec", svc_open_url_fix, svc_open_urlspec_ret, svc_open_on},
+    {"LaunchServices", "_LSOpenFromURLSpec", svc_open_urlspec_fix, svc_open_urlspec_ret, svc_open_on},
     {"LaunchServices", "_LSSharedFileListCreate", svc_sfl_create_fix, svc_sfl_create_ret, svc_recents_on},
     {"IOKit", "_IOPMAssertionCreate", svc_pm_create_fix, 0, svc_pmassert_on},
     {"OSServices", "_UpdateSystemActivity", svc_useract_fix, 0, svc_useract_on},
@@ -2977,6 +3033,8 @@ static const hook_def_t g_fixes[] = {
     /* (10.5's name) */
     {"LaunchServices", "__Z22_LSDatabaseNeedsUpdateP10LSDatabase", ls_fix_needsupdate, 0, ls_keep_on},
     {"CarbonCore", "_FileIDTreeGetVRefNumFromVolumeStringPtr", vol_fix_byname, 0, 0},
+    {"DesktopDB.service", "_DesktopDB_rpc_server", vol_fix_byname, 0, vol_service_on},
+    {"OSServices", "__Z10TestVolumeshPh", sfl_fix_vol, sfl_ret_vol, sfl_nest_on},
     {"CarbonCore", "_scCreateSystemServiceVersion", sc_fix_create, 0, bs_priv_on},
     {"CarbonCore", "_scCreateSystemService", sc_fix_create, 0, bs_priv_on},
     {"libSystem.B.dylib", "_dns_configuration_copy", dns_fix_copy, 0, dns_on},
@@ -3021,6 +3079,12 @@ static const hook_def_t g_fixes[] = {
     {"libSystem.B.dylib", "_getaddrinfo_async_start", dns_fix_getaddrinfo_async, 0, 0},
     {"libSystem.B.dylib", "_gethostbyname", dns_fix_gethostbyname, 0, 0},
     {"libSystem.B.dylib", "_gethostbyname2", dns_fix_gethostbyname2, 0, 0},
+    {"libSystem.B.dylib", "_res_query", dns_fix_res_query, 0, dns_list_on},
+    {"libSystem.B.dylib", "_res_search", dns_fix_res_query, 0, dns_list_on},
+    {"libresolv.9.dylib", "_res_9_query", dns_fix_res_query, 0, dns_list_on},
+    {"libresolv.9.dylib", "_res_9_search", dns_fix_res_query, 0, dns_list_on},
+    {"libSystem.B.dylib", "_DNSServiceQueryRecord", dns_fix_queryrecord, 0, dns_list_on},
+    {"libSystem.B.dylib", "_DNSServiceGetAddrInfo", dns_fix_dnsaddrinfo, 0, dns_list_on},
     {"libSystem.B.dylib", "_getnameinfo", dns_fix_getnameinfo, dns_ret_getnameinfo, 0},
     {"libSystem.B.dylib", "_gethostbyaddr", dns_fix_gethostbyaddr, 0, dns_native},
     {"libSystem.B.dylib", "_getipnodebyname", dns_fix_getipnodebyname, 0, dns_native},

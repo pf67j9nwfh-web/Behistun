@@ -15,10 +15,9 @@
 //   Show Log       the last run's output in Console
 // Toolbar: Search This Mac, Add, Run Installer, Preference Panes
 // (PowerPC .prefPane bundles, each in its own "Preference Pane" host), Patch All, Settings, Filter.
-// Universal apps with only 32-bit Intel code (PowerPC + i386) cannot run natively and are listed
-// (File > List 32-bit Universal Apps turns that off); Patch makes them open with a double-click like a
-// PowerPC app, Launcher makes a "(PowerPC)" launcher instead. With 64-bit Intel code they run under
-// macOS's Rosetta 2 and are not listed - unless this Mac has no Rosetta 2, when they are listed too.
+// Universal apps (PowerPC and Intel code) are listed (File > List Universal Apps turns that off); Patch
+// makes them open with a double-click like a PowerPC app, Launcher makes a "(PowerPC)" launcher instead.
+// One with 64-bit Intel code, which macOS's Rosetta 2 runs, is listed too, but Patch All leaves it alone.
 // Installer packages and screen savers get Install. (Dashboard widgets are not supported: macOS has no Dashboard.)
 // A banner above the list says when Behistun is not set up yet (Open Setup).
 //
@@ -46,6 +45,7 @@ static void clearQuarantine(NSString *p, BOOL always);
 @property RLKind kind;
 @property BOOL patched, running, flat, classic;  // flat: single-file app; classic: Classic Mac OS only
 @property BOOL universal;  // Intel + PowerPC: runs natively; Open runs its PowerPC slice
+@property BOOL macRuns;  // Universal, and macOS opens it too (64-bit Intel code, with Rosetta 2)
 @property BOOL wasUniversal;  // a Universal app patched in place (now runs its PowerPC slice)
 @property BOOL readOnly, roKnown;  // on a read-only disk (or not ours to change): nothing to patch
 @property(strong) NSImage *icon;
@@ -287,8 +287,8 @@ static int exePPC(NSString *exe) {
 }
 
 // 1 = PowerPC only, 2 = CFM/PEF, 3 = Universal with no code this Mac runs natively (PowerPC and i386; or
-// PowerPC and x86_64 without Rosetta 2), 0 = runs natively (arm64, or x86_64 with Rosetta 2), -1 = not a
-// program / unreadable
+// PowerPC and x86_64 without Rosetta 2), 0 = runs natively (arm64, or x86_64 with Rosetta 2), 5 = Universal,
+// but macOS runs its x86_64 code with Rosetta 2, -1 = not a program / unreadable
 static int exeKind(NSString *exe) {
     BOOL dir = NO;
     if (!exe || ![[NSFileManager defaultManager] fileExistsAtPath:exe isDirectory:&dir] || dir) return -1;
@@ -308,7 +308,8 @@ static int exeKind(NSString *exe) {
             if (cpu == CPU_TYPE_X86_64) x64 = YES;
             if (cpu == CPU_TYPE_ARM64) arm = YES;
         }
-        if (arm || (x64 && rlIntelRuns())) return 0; /* runs natively */
+        if (arm) return 0; /* runs natively */
+        if (x64 && rlIntelRuns()) return ppc ? 5 : 0;
         return ppc ? ((i386 || x64) ? 3 : 1) : ((i386 || x64) ? 0 : -1);
     }
     if (m == MH_MAGIC || m == MH_MAGIC_64) {  // big-endian header: PowerPC
@@ -371,7 +372,7 @@ static NSString *wrapperOf(RLItem *it) {
     return wrapperForU(it.path, it.universal);
 }
 
-// on unless turned off (File > List 32-bit Universal Apps)
+// on unless turned off (File > List Universal Apps)
 static BOOL rlShowUniversal(void) {
     id v = [[NSUserDefaults standardUserDefaults] objectForKey:@"RLShowUniversal"];
     return v ? [v boolValue] : YES;
@@ -588,9 +589,10 @@ static NSComparisonResult (^rlOrder)(RLItem *, RLItem *) = ^NSComparisonResult(R
   return [a.name localizedCaseInsensitiveCompare:b.name];
 };
 
-// allowUniversal: list a Universal app too (File > List 32-bit Universal Apps, or added by hand)
+// allowUniversal: list a Universal app too (File > List Universal Apps, added by hand, or Xcode's)
 static RLItem *itemForPathU(NSString *p, BOOL allowUniversal) {
     NSString *ext = p.pathExtension.lowercaseString;
+    BOOL own = [p hasPrefix:@"/Library/Behistun/"];  // Xcode and the apps that come with it
     RLItem *it = [RLItem new];
     it.path = p;
     it.name = [[NSFileManager defaultManager] displayNameAtPath:p];
@@ -603,7 +605,7 @@ static RLItem *itemForPathU(NSString *p, BOOL allowUniversal) {
     }
     if ([ext isEqualToString:@"saver"]) {
         NSString *exe = [NSBundle bundleWithPath:p].executablePath;
-        if (exe && exeKind(exe) != 1 && exeKind(exe) != 3) return nil;  // native saver: nothing to do
+        if (exe && exeKind(exe) != 1 && exeKind(exe) != 3 && exeKind(exe) != 5) return nil;  // native saver: nothing to do
         it.kind = RLKindSaver;
         it.status = @"PowerPC screen saver";
         return it;
@@ -614,8 +616,8 @@ static RLItem *itemForPathU(NSString *p, BOOL allowUniversal) {
                 ?: [NSDictionary
                        dictionaryWithContentsOfFile:[p stringByAppendingPathComponent:@"Contents/Info-macos.plist"]];
         for (NSString *k in @[ @"LSBackgroundOnly", @"LSUIElement", @"NSUIElement", @"NSBGOnly" ])
-            // helpers, daemons
-            if ([info[k] respondsToSelector:@selector(boolValue)] && [info[k] boolValue]) return nil;
+            // helpers, daemons (but Xcode's Accessibility Inspector only has no menus)
+            if (!(own && [k hasSuffix:@"UIElement"]) && [info[k] respondsToSelector:@selector(boolValue)] && [info[k] boolValue]) return nil;
         // our own (the pane host)
         if ([info[@"CFBundleIdentifier"] isKindOfClass:[NSString class]] &&
             [info[@"CFBundleIdentifier"] hasPrefix:@"io.github.behistun."])
@@ -638,7 +640,7 @@ static RLItem *itemForPathU(NSString *p, BOOL allowUniversal) {
             it.patched = YES;
             // a Universal app patched in place: its original executable (kept for Unpatch) has an Intel part
             NSString *orig = [p stringByAppendingPathComponent:@"Contents/Resources/behistun-original-executable"];
-            it.wasUniversal = [[NSFileManager defaultManager] fileExistsAtPath:orig] && exeKind(orig) == 3;
+            it.wasUniversal = [[NSFileManager defaultManager] fileExistsAtPath:orig] && (exeKind(orig) == 3 || exeKind(orig) == 5);
             it.status = it.wasUniversal ? @"Universal, patched" : @"Patched";
             return it;
         }
@@ -657,9 +659,10 @@ static RLItem *itemForPathU(NSString *p, BOOL allowUniversal) {
             it.status = @"PowerPC (Carbon CFM)";
             return it;
         }
-        if (r == 3 && allowUniversal) {
+        if ((r == 3 || r == 5) && allowUniversal) {
             it.kind = RLKindMachO;
             it.universal = YES;
+            it.macRuns = r == 5;
             // has a PowerPC launcher
             it.patched = [[NSFileManager defaultManager] fileExistsAtPath:wrapperForU(p, YES)];
             it.status = universalStatus(p);
@@ -1432,6 +1435,7 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
                             NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
                     backing:NSBackingStoreBuffered
                       defer:NO];
+    self.win.releasedWhenClosed = NO;  // (closed while an app runs, it is still used afterwards)
     self.win.title = @"Behistun Launcher";
     self.win.minSize = NSMakeSize(640, 380);
     self.win.delegate = self;
@@ -1628,6 +1632,10 @@ static BOOL rlPaneIsPowerPC(NSString *path) {
                                                            object:nil];
     [self rescan:nil];
     [self refreshBanner];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(setupInstalled:)
+                                                 name:@"RLSetupInstalled"
+                                               object:nil];
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self
                                                         selector:@selector(openMacOSXSetup:)
                                                             name:@"io.github.behistun.launcher.setup"
@@ -1887,6 +1895,12 @@ static BOOL showPanelButtonOn(void) {
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+// (Setup's window may be hidden, or stay open for another subsystem)
+- (void)setupInstalled:(NSNotification *)n {
+    [self refreshBanner];
+    [self rescan:nil];
+}
+
 - (void)openSetup:(id)sender {
     [[RLSetup shared] showWithCompletion:^(BOOL installed) {
       [self refreshBanner];
@@ -1981,7 +1995,7 @@ static NSString *keyChar(unichar c) {
     /* (asks first) */
     keyed([fm addItemWithTitle:@"Uninstall Behistun…" action:@selector(uninstallBehistun:) keyEquivalent:@""], @"u",
         CMD | SHIFT | OPT);
-    NSMenuItem *su = [fm addItemWithTitle:@"List 32-Bit Universal Apps"
+    NSMenuItem *su = [fm addItemWithTitle:@"List Universal Apps"
                                    action:@selector(toggleUniversal:)
                             keyEquivalent:@""];
     keyed(su, @"u", CMD | SHIFT);
@@ -2042,9 +2056,10 @@ static NSString *keyChar(unichar c) {
         [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"],
         [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"],
         [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Screen Savers"], @"/Library/Screen Savers", nil];
-    // Xcode 3 in a subsystem (Setup)
-    for (NSString *xc in
-        @[ @"/Library/Behistun/Developer/Applications", @"/Library/Behistun/Leopard/Developer/Applications" ])
+    // Xcode 3 in a subsystem (Setup), and the Java tools that its folder has links to
+    NSArray *own = @[ @"/Library/Behistun/Developer/Applications", @"/Library/Behistun/Leopard/Developer/Applications" ];
+    if ([fm fileExistsAtPath:own[1]]) own = [own arrayByAddingObject:@"/Library/Behistun/Leopard/usr/share/java/Tools"];
+    for (NSString *xc in own)
         if ([fm fileExistsAtPath:xc]) [dirs addObject:xc];
     if (RLHaveClassic()) {
         for (NSString *v in [fm contentsOfDirectoryAtPath:@"/Volumes" error:nil]) {
@@ -2070,10 +2085,10 @@ static NSString *keyChar(unichar c) {
                 BOOL inDownloads = [d hasSuffix:@"Downloads"];
                 if (([ext isEqualToString:@"pkg"] || [ext isEqualToString:@"mpkg"]) && !inDownloads) continue;
                 if (rlIsRemoved(u.path)) continue;
-                RLItem *it = itemForPath(u.path);
+                RLItem *it = itemForPathU(u.path, [own containsObject:d] || rlShowUniversal());
                 if (it) {
                     [self.items addObject:it];
-                    clearQuarantine(u.path, NO);
+                    if (!it.macRuns) clearQuarantine(u.path, NO);  // (macOS asks about those that it can open itself)
                 }
             } else {
                 NSNumber *reg = nil;
@@ -2083,7 +2098,7 @@ static NSString *keyChar(unichar c) {
                         (!ext.length && [fm isExecutableFileAtPath:u.path] && exeKind(u.path) == 2))) {
                     RLItem *it = itemForPath(u.path);  // Classic Mac OS or single-file Carbon app
                     if (it && it.kind == RLKindCFM) [self.items addObject:it];
-                } else if (!reg.boolValue && en.level >= 3)
+                } else if (!reg.boolValue && en.level >= 3 && ![own containsObject:d])
                     [en skipDescendants];
             }
         }
@@ -2102,7 +2117,7 @@ static NSString *keyChar(unichar c) {
             RLItem *it = itemForPath(p);
             if (it) {
                 [self.items addObject:it];
-                clearQuarantine(p, NO);
+                if (!it.macRuns) clearQuarantine(p, NO);
             }
         }
     }
@@ -2314,9 +2329,10 @@ static NSString *keyChar(unichar c) {
     // (a Universal app with only 32-bit Intel code is patched like a PowerPC one: macOS runs no i386 code; one
     //  that has a "(PowerPC)" launcher shows Remove instead)
     self.patchB.enabled = ok && (it.kind == RLKindMachO || it.kind == RLKindCFM) && !it.patched && !it.classic;
-    // Patch or Unpatch, whichever applies (neither on a read-only disk: Open or Make Launcher)
+    // Patch or Unpatch, whichever applies (neither on a read-only disk, or for an app that macOS opens itself: Open or
+    // Make Launcher)
     self.patchB.hidden =
-        (it && it.patched) || (it && rlReadOnly(it)) || it.kind == RLKindPackage || it.kind == RLKindSaver;
+        (it && it.patched) || (it && rlReadOnly(it)) || it.macRuns || it.kind == RLKindPackage || it.kind == RLKindSaver;
     self.unpatchB.hidden = !(it && it.patched);
     self.launcherB.hidden =
         it && (it.patched || it.kind == RLKindPackage || it.kind == RLKindSaver || it.kind == RLKindTool);
@@ -3111,7 +3127,7 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
                   });
           }
       }
-      // 3. keep the PowerPC ones, and the Universal ones (listed while List 32-bit Universal Apps is on)
+      // 3. keep the PowerPC ones, and the Universal ones (listed while List Universal Apps is on)
       NSMutableArray *found = [NSMutableArray array], *universal = [NSMutableArray array];
       NSArray *removed = rlRemoved();
       BOOL showU = rlShowUniversal();
@@ -3154,7 +3170,7 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
                 stringWithFormat:@"Found %lu PowerPC item(s) on this Mac (%lu new)%@.", (unsigned long)found.count,
                 (unsigned long)(self.items.count - before),
                 universal.count ? [NSString stringWithFormat:
-                                          @" (and %lu Universal app(s), not listed: File > List 32-bit Universal Apps)",
+                                          @" (and %lu Universal app(s), not listed: File > List Universal Apps)",
                                       (unsigned long)universal.count]
                                 : @""];
         [self reloadList];
@@ -3257,7 +3273,8 @@ static BOOL rlSkipDir(NSString *path, NSString *root) {
     NSMutableArray *todo = [NSMutableArray array];
     NSUInteger readOnly = 0;
     for (RLItem *i in self.items)
-        if ((i.kind == RLKindMachO || i.kind == RLKindCFM) && !i.patched && !i.classic) {
+        // (an app that macOS opens itself stays as it is)
+        if ((i.kind == RLKindMachO || i.kind == RLKindCFM) && !i.patched && !i.classic && !i.macRuns) {
             NSNumber *ro = nil;  // installer discs and disk images: nothing to change there
             [[NSURL fileURLWithPath:i.path] getResourceValue:&ro forKey:NSURLVolumeIsReadOnlyKey error:nil];
             if (!i.flat &&

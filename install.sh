@@ -116,8 +116,11 @@ elif [ $UPDATE = 0 ]; then
   [ $forks = 1 ] || die "the files in this copy of Snow Leopard have lost their resource forks. Choose the original disc image, or make a new export with the Snow Leopard Export Kit."
   mkdir -p "$ROOT"
   say "Unpacking the Snow Leopard files into $ROOT (3.3 GB)..."
-  if [ -d "$EXPORT" ]; then (cd "$EXPORT" && tar cf - .) | (cd "$ROOT" && tar xf -)
-  else tar xzf "$EXPORT" -C "$ROOT"; fi
+  # (libraries that Xcode 3 brought with PowerPC code, and Snow Leopard has for Intel only, stay: import_xcode.sh)
+  KEEP=$(mktemp "${TMPDIR:-/tmp}/behistun.XXXXXX")
+  [ ! -f "$ROOT/xcode-manifest.txt" ] || sed -nE 's#^(System/Library/PrivateFrameworks/[^/]+\.framework)/$#./\1#p; s#^usr/lib/[^/]+\.dylib$#./&#p' "$ROOT/xcode-manifest.txt" > "$KEEP"
+  if [ -d "$EXPORT" ]; then (cd "$EXPORT" && tar cf - .) | (cd "$ROOT" && tar xf - -X "$KEEP")
+  else tar xzf "$EXPORT" -C "$ROOT" -X "$KEEP"; fi
   setup_python
   # exports made in the C locale have mangled non-ASCII names (Hiragino and Chinese fonts): repair them
   "$PY" "$REPO/tools/fix_names.py" "$ROOT" | tail -1
@@ -125,17 +128,19 @@ elif [ $UPDATE = 0 ]; then
   # An export made by an older Behistun lacks files added to the manifest since (Snow Leopard's X11,
   # QuickTime codec components, the spelling service, ...): the install works, but those features do
   # not.
-  nmiss=$("$PY" - "$REPO/import/manifest.tsv.gz" "$ROOT" <<'PY'
+  nmiss=$("$PY" - "$REPO/import/manifest.tsv.gz" "$ROOT" "$KEEP" <<'PY'
 import gzip, os, sys
 n = 0
+keep = tuple(l.strip()[2:] + '/' for l in open(sys.argv[3]))   # (Xcode 3's versions have other files)
 for l in gzip.open(sys.argv[1]):
     f = l.decode('utf-8').rstrip('\n').split('\t')
     # (non-ASCII names are left out: fix_names.py repairs those, and their normalization varies)
-    if len(f) > 1 and f[1] != 'optional' and not any(ord(c) > 127 for c in f[0]) \
+    if len(f) > 1 and f[1] != 'optional' and not (f[0] + '/').startswith(keep) and not any(ord(c) > 127 for c in f[0]) \
        and not os.path.lexists(os.path.join(sys.argv[2], f[0])): n += 1
 print(n)
 PY
 )
+  rm -f "$KEEP"
   if [ "${nmiss:-0}" -gt 0 ] && grep -q 'install DVD' "$ROOT/sl_version.txt" 2>/dev/null; then
     # (an install DVD and the updates lack files a Snow Leopard Mac has: Python's .py sources, the
     # developer headers, X11's manual pages...)
@@ -269,7 +274,7 @@ fi
 for f in bridges.spec genbridges.py bridgepatch.py; do install -m 644 "$REPO/bridges/$f" "$ROOT/$f"; done
 install -m 755 "$REPO/uninstall.sh" "$ROOT/uninstall.sh"
 mkdir -p "$ROOT/tools"
-for f in macho.sh ppc_pkg_install.sh mpkg_install.py install_saver.py autopatch.py install_java.sh javafix.py install_versioncue.py versioncue_wake_db.py install_qtflash.sh; do
+for f in macho.sh ppc_pkg_install.sh mpkg_install.py mdsinstall.py install_saver.py autopatch.py install_java.sh javafix.py install_versioncue.py versioncue_wake_db.py install_qtflash.sh; do
   [ -f "$REPO/tools/$f" ] && install -m 755 "$REPO/tools/$f" "$ROOT/tools/$f"
 done
 for f in import_java_from_media.sh fetch_java_update.sh; do   # PowerPC Java from Apple's installers
@@ -345,6 +350,16 @@ if [ -f "$REPO/import/expected.sha1" ]; then
   fi
 fi
 fi
+
+# The list of CSSM's modules, which securityd made when 10.6 and 10.5 started (tools/mdsinstall.py). Without it
+# no program can use CSSM's encryption (Office 2008's Setup Assistant, ExtendScript Toolkit CS4). Needs root.
+mds_list() {   # ROOT FOLDER [VAR=VALUE]
+  [ "$(id -u)" = 0 ] && [ -d "$1/System/Library/Frameworks/Security.framework" ] && [ ! -f "$1/$2/mdsDirectory.db" ] || return 0
+  mkdir -p "$1/$2" && env HOME=/var/root $3 "$ROOT/rpython" "$ROOT/tools/mdsinstall.py" >/dev/null 2>&1 ||
+    say "The list of encryption modules was not made: $ROOT/tools/mdsinstall.py"
+}
+mds_list "$ROOT" private/var/db/mds/system
+mds_list "$ROOT/Leopard" private/var/tmp/mds/system BEHISTUN_PY25=1
 
 if [ $SYSTEM = 1 ]; then
   # shared install: owned by root, writable by administrators (patching apps, making launchers),

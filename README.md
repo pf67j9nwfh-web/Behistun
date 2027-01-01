@@ -118,10 +118,10 @@ Confirmed working, among others (for applications that have more modern ports, t
 
 | Productivity | Creative | Games & Classic Mac OS |
 |---|---|---|
-| Microsoft Office 2004 (Word, Excel, PowerPoint, Entourage) | Adobe Photoshop, Illustrator, InDesign, and GoLive CS2 | SimCity 4, Halo, Zoo Tycoon 2, Colin McRae Rally Mac, Build-a-lot |
+| Microsoft Office 2004 and 2008 (Word, Excel, PowerPoint, Entourage) | Adobe Photoshop, Illustrator, InDesign, and GoLive CS2 (copies without Adobe's activation), Photoshop and Illustrator CS4 | SimCity 4, Halo, Zoo Tycoon 2, Colin McRae Rally Mac, Build-a-lot |
 | AppleWorks 6 | Macromedia FreeHand MX, Blender 2.63 | Kid Pix Deluxe 4, Minecraft 1.2.5 (PowerPC Java) |
-| iWork '09 (Keynote, Pages, Numbers) | iDVD, Adobe Version Cue CS2 | Classic Mac OS: SimpleText, Graphing Calculator, Sherlock 2, Internet Explorer 5, Nanosaur |
-| TextWrangler, Hex Fiend | | Internet Explorer 5.2, Mactracker, Transmission, Wireshark |
+| iWork '09 (Keynote, Pages, Numbers) | iDVD, Adobe Version Cue CS2, Vue 5 Esprit | Classic Mac OS: SimpleText, Graphing Calculator, Sherlock 2, Internet Explorer 5, Nanosaur |
+| TextWrangler, Hex Fiend, Xcode 3.1.4 | | Internet Explorer 5.2, Mactracker, Transmission, Wireshark |
 
 PowerPC Java 1.3.1, 1.4.2 and 5, PowerPC screen savers, preference panes, command-line tools, and Mac OS 9 (68k & PowerPC) Classic applications work as well. The full list, with what was tested in each app and known issues, is in **[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)** (and Classic details in **[docs/CLASSIC.md](docs/CLASSIC.md)**).
 
@@ -157,7 +157,7 @@ Every command has a keyboard shortcut:
 | Rescan | ⌘R | | Patch New PowerPC Apps Automatically | ⌥⌘A |
 | Run Installer… | ⌘I | | Behistun Setup… | ⇧⌘S |
 | Mount Disc Image… | ⇧⌘M | | Uninstall Behistun… | ⌥⇧⌘U |
-| Remove from List | ⌘⌫ | | List 32-Bit Universal Apps | ⇧⌘U |
+| Remove from List | ⌘⌫ | | List Universal Apps | ⇧⌘U |
 | Show Removed Items | ⇧⌘⌫ | | Sharp Text on Retina Displays | ⇧⌘T |
 | App Settings… | ⌘E | | About Behistun Launcher | ⇧⌘A |
 | Settings for All Apps… | ⌥⌘E (or ⌘,) | | Hide / Hide Others / Show All | ⌘H / ⌥⌘H / ⌥⇧⌘H |

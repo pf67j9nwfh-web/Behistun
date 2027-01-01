@@ -1338,6 +1338,20 @@ static int ae_forward(cpu_t *c, ga_t ev, ga_t reply, u32 mode, s32 timeout) {
             return 0;
         }
     }
+    /* "Update this item" (fndr fupd) to the Finder from a program run as root: this Mac's Finder, which is the user's,
+       asked for an administrator's password for it ("Finder wants to make changes") and the sender waited, for each
+       application that Adobe CS4's installer registers. The Finder sees changed files by itself now: answered as done.
+       PPCX_FINDERUPD=1: sent, as before. */
+    if (finder && cl == 'fndr' && id == 'fupd' && !geteuid() && !getenv("PPCX_FINDERUPD")) {
+        if (ae_trace_on()) fprintf(stderr, "[ae] update event to the Finder from root: not sent\n");
+        N.disp(&nev);
+        if (reply && mem_mapped(reply, ADSZ)) {
+            st32(reply, 'null');
+            stp(reply + 4, 0);
+        }
+        guest_scratch_release(m);
+        return 0;
+    }
     if (ae_trace_on()) { /* the event as built here */
         int (*pr)(const naed_t *, char ***) =
             (int (*)(const naed_t *, char ***))dlsym(RTLD_DEFAULT, "AEPrintDescToHandle");

@@ -47,6 +47,7 @@ What Behistun Launcher's App Settings window offers (`src/launcher/settings.json
 | `PPCX_NETWORK=all`, `local`, `mac`, `none` | what the app can connect to (App Settings, **Network access**). `local`: this Mac and other devices on the local network, not the Internet. `mac`: this Mac only; DNS lookups fail, and a server bound to the any-address listens on loopback only. `none`: nothing, loopback neither. Anything else fails with network unreachable, and connections that come in from there are closed; local (Unix) sockets work. `PPCX_NO_NETWORK=1`: the older name of `mac` |
 | `PPCX_NO_TLS=1` | secure connections by the subsystem's own libraries (App Settings, **Use the old encryption libraries**), not by this Mac's; most servers refuse them. Behistun Subsystem for Classic sets it from `OAH_CLASSIC_OLD_TLS` in the settings for all apps (**Use the old encryption libraries in Classic**) |
 | `OAH_NET_DENY=a.b.c.d/n,...` | connections to those IPv4 networks fail at once (apps that retry a dead online service in a loop; iWeb gets 17.253.0.0/16 by default, `none` turns that off) |
+| `OAH_BLOCKED_NAMES=name,...` | server names the app does not find: a lookup of one fails at once, as if there were no such server (App Settings, **Block server names**; `translator/src/blocked.h`). Names between commas, semicolons or white space; addresses among them are skipped, so lines of a hosts file work. Whole names only, no patterns. It covers the system's lookup functions and `res_query`, not an app that sends its own DNS queries, asks a proxy, or connects to a number. Programs the app starts get the list too, also those started as administrator; an app opened as if from the Finder gets its own list or the one for all apps; this Mac's own programs ignore the list. Classic uses the list for all apps, which `translator/src/bbnet.c` reads from the settings file when its network starts |
 | `OAH_RLAUNCH_MULTI=1` | opening the app while it runs starts another copy instead of bringing the running one forward |
 | `PPCX_GLTRACE=n` | log OpenGL calls (the first n of each function; large logs) |
 | `PPCX_EVTRACE=1` | log the window-server events handed to the app |
@@ -114,6 +115,9 @@ What Behistun Launcher's App Settings window offers (`src/launcher/settings.json
 | `PPCX_DISPLAY_SCALE=n` | assume this display scale (testing Retina windows on a 1x display) |
 | `PPCX_NO_UPTIMEFIX=1` | no workaround for games whose millisecond clock stops after 24.8 days of uptime (`PPCX_UPTIMEFIX=1`: on whatever the uptime; `PPCX_UPTIMEFIX_LOG=1`: says when it is on) |
 | `PPCX_NO_FONTWATCH=1` | do not check (and restart) a stuck font server at app start (`PPCX_FONTWATCH_LOG=1` logs the check) |
+| `PPCX_NO_FONTSYNC=1` | fonts installed on this Mac since Behistun, in folders of /Library/Fonts too, are not copied for the PowerPC font server when it starts |
+| `PPCX_NO_UCSP=1` | the requests that open 10.5's and 10.6's Security go to this Mac's securityd, which refuses them: no program can use CSSM's encryption (Office 2008's Setup Assistant) |
+| `PPCX_NO_FLUSHOTHER=1` | an OpenGL context that is not current is not shown when a program swaps its buffers (PowerPoint 2008's slide show stays black) |
 | `PPCX_NO_NSWIN=1` | host guest windows as raw CoreGraphics windows instead of AppKit `NSWindow`s (disables Mission Control participation and window snapping) |
 | `PPCX_NO_IOSURFACE=1` | blit `NSWindow` layers via `CGImageCreate` instead of zero-copy row-diff `IOSurface` |
 | `PPCX_NO_SNAP=1` | disable drag-to-edge window snapping |

@@ -100,14 +100,18 @@ run_pkg_script() {    # run_pkg_script <pkg> <name> <dest> <target>: the script'
     echo "[installer-shim] $2 -> $rc" >&2
     return $rc
 }
+plist_get() {         # plist_get <key> <plist>: the value, nothing if there is none (PlistBuddy prints its errors on stdout)
+    local v
+    v=$(/usr/libexec/PlistBuddy -c "Print :$1" "$2" 2>/dev/null) && printf '%s\n' "$v"
+}
 vers_gt() {           # vers_gt A B: 0 when version A is later than B (numeric parts, "2.5.5" > "1.0.10")
     awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, /[^0-9]+/); nb = split(b, y, /[^0-9]+/); n = na > nb ? na : nb;
         for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 } exit 1 }'
 }
 bundle_version() {    # bundle_version <Info.plist>
     local v
-    v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1" 2>/dev/null)
-    [ -n "$v" ] || v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$1" 2>/dev/null)
+    v=$(plist_get CFBundleShortVersionString "$1")
+    [ -n "$v" ] || v=$(plist_get CFBundleVersion "$1")
     echo "$v"
 }
 # A package's bundle for Behistun's 10.6 tree that is older than the one there is left out:
@@ -135,7 +139,7 @@ no_downgrade() {
         # the copy there must run for a PowerPC program: Snow Leopard's ProKit, for one, has no
         # ppc code, so an older package copy that has some is better than it
         local exe dir
-        exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$t" 2>/dev/null)
+        exe=$(plist_get CFBundleExecutable "$t")
         dir=$(dirname "$t"); case "$dir" in */Resources) dir=$(dirname "$dir");; */Contents) dir="$dir/MacOS";; esac
         if [ -n "$exe" ] && [ -f "$dir/$exe" ] && ! /usr/bin/file -b "$dir/$exe" 2>/dev/null | grep -q ppc; then continue; fi
         if vers_gt "$old" "$new"; then
@@ -163,6 +167,14 @@ pkg_workcopy() {
     mp=$(/bin/df -P "$pkg" 2>/dev/null | tail -1 | sed -E 's,^.*[0-9]+%[[:space:]]+,,')
     [ -n "$mp" ] && /sbin/mount | grep -F " on $mp (" | grep -q quarantine && q=1
     dst="$INSTALLER_TEMP/pkg/$(basename "$pkg")"
+    # a package inside a metapackage: its scripts look for the others' files by "$1/../..", so links to
+    # those are put around the copy (Office 2008's SetupInfo.plist, in the metapackage's Plugins folder)
+    case "$pkg" in *.mpkg/*/*/*)
+        local up="${pkg%/*/*}" in; in="${pkg%/*}"; in="${in##*/}"
+        dst="$INSTALLER_TEMP/pkg/$in/$(basename "$pkg")"; mkdir -p "$INSTALLER_TEMP/pkg/$in"
+        for f in "$up"/*; do [ "${f##*/}" = "$in" ] || ln -s "$f" "$INSTALLER_TEMP/pkg/"; done
+        for f in "$up/$in"/*; do [ "$f" = "$pkg" ] || ln -s "$f" "$INSTALLER_TEMP/pkg/$in/"; done;;
+    esac
     mkdir -p "$dst" || { echo "$pkg"; return; }
     ( cd "$pkg" && find . -type d -exec mkdir -p "$dst/{}" \; &&
       find . \( -type f -o -type l \) -size +4096k -exec ln -s "$pkg/{}" "$dst/{}" \; &&
@@ -192,9 +204,17 @@ emit_pct() {          # emit_pct <0..100>: 10.3/10.4 PowerPC installers (Adobe C
     fi
 }
 bundle_install() {    # bundle_install <pkg> <target>
-    local pkg="${1%/}" target="${2:-/}" loc dest name receipt upgrade=0 arch rc orig
+    local pkg="${1%/}" target="${2:-/}" loc dest name receipt upgrade=0 arch rc orig info
     name=$(basename "$pkg")
-    loc=$(/usr/libexec/PlistBuddy -c "Print :IFPkgFlagDefaultLocation" "$pkg/Contents/Info.plist" 2>/dev/null)
+    export INSTALLER_TEMP=$(mktemp -d /tmp/behistun-inst.XXXXXX)
+    # Office 2008 has <integer>071201.1</integer>, which 10.4 to 10.6 read and today's macOS refuses with the whole file
+    info="$INSTALLER_TEMP/Info.plist"
+    LC_ALL=C /usr/bin/sed -E 's,<integer>([0-9]+\.[0-9.]*)</integer>,<string>\1</string>,' "$pkg/Contents/Info.plist" > "$info" 2>/dev/null
+    /usr/libexec/PlistBuddy -c Print "$info" > /dev/null 2>&1 || cp "$pkg/Contents/Info.plist" "$info" 2>/dev/null   # (a binary one)
+    if [ -f "$pkg/Contents/Info.plist" ] && ! /usr/libexec/PlistBuddy -c Print "$info" > /dev/null 2>&1; then
+        echo "installer: The install failed (the package's Info.plist cannot be read)"; rm -rf "$INSTALLER_TEMP"; return 1
+    fi
+    loc=$(plist_get IFPkgFlagDefaultLocation "$info")
     [ -n "$loc" ] || loc=/
     dest="${target%/}/${loc#/}"; dest="/${dest#/}"; [ "$dest" != / ] && dest="${dest%/}"
     # Snow Leopard's own folders (/System, /usr but /usr/local) are Behistun's 10.6 tree to a
@@ -207,7 +227,6 @@ bundle_install() {    # bundle_install <pkg> <target>
                              -s ",^\\./usr/,$TREE/usr/," -s ",^\\./usr\$,$TREE/usr,")
     receipt="${target%/}/Library/Receipts/$name"
     [ -d "$receipt" ] && upgrade=1
-    export INSTALLER_TEMP=$(mktemp -d /tmp/behistun-inst.XXXXXX)
     orig="$pkg"; pkg=$(pkg_workcopy "$pkg")
     export PACKAGE_PATH="$pkg" RECEIPT_PATH="$pkg/Contents/Resources" COMMAND_LINE_INSTALL=1
     echo "[installer-shim] $name: installed here (bundle package), at $dest" >&2
@@ -229,7 +248,7 @@ bundle_install() {    # bundle_install <pkg> <target>
     echo "installer:PHASE:Writing files..."; echo "installer:STATUS:Writing files..."
     arch="$pkg/Contents/Archive.pax.gz"; [ -f "$arch" ] || arch="$pkg/Contents/Archive.pax"
     if [ -f "$arch" ]; then
-        mkdir -p "$dest"
+        mkdir -p "$dest" || { echo "installer: The install failed ($dest cannot be created)"; rm -rf "$INSTALLER_TEMP"; return 1; }
         local perr="$INSTALLER_TEMP/pax.err" keep="$INSTALLER_TEMP/dirs" n m u g
         # Folders that exist already keep their owner and mode: pax -pe gave them the payload's
         # (Illustrator CS2's help package unpacks at /tmp: /private/tmp lost its sticky bit and
@@ -260,6 +279,14 @@ bundle_install() {    # bundle_install <pkg> <target>
                     esac
                 done; }
         rc=$(cat "$INSTALLER_TEMP/paxrc" 2>/dev/null); rc=${rc:-1}; touch "$perr"
+        # a folder's "._" file (Office 2008: its Finder flags and an empty resource fork): pax sets the flags,
+        # then stops at the fork, keeps the file and reports a failure ("Unable to set metadata on")
+        {   local d
+            while IFS= read -r n; do
+                d="${n#pax: Unable to set metadata on }"; d="${d% <*>}"
+                if [ "$d" != "$n" ] && [ -d "$dest/$d" ] && [ ! -L "$dest/$d" ]; then rm -f "$dest/$(dirname "$d")/._$(basename "$d")"
+                else printf '%s\n' "$n"; fi
+            done < "$perr" > "$perr.left"; mv "$perr.left" "$perr"; }
         # (pax's notes about folders macOS protects - below - in one line: they filled the Behistun
         # Installation window's log with "Operation not permitted" and read as a failure)
         {   local prot; prot=$(grep -c -E '^pax: (Unable to set file uid/gid of|Could not set permissions on|Access/modification time set failed on:) .* <Operation not permitted>$' "$perr")
@@ -274,8 +301,9 @@ bundle_install() {    # bundle_install <pkg> <target>
             done < "$keep"; }
         # owner, mode and dates of folders that macOS protects ("." = /Applications or "/",
         # ./Library ...: Operation not permitted) - the files are written; not a failure, as with
-        # 10.4's Installer. Anything else (a file not created) is.
-        if [ $rc != 0 ] && ! grep -v -E '^pax: (Unable to set file uid/gid of|Could not set permissions on|Access/modification time set failed on:) .* <Operation not permitted>$' "$perr" | grep -q .; then rc=0; fi
+        # 10.4's Installer. Nor is a folder's Finder information that macOS's pax sets and then says "File exists" about
+        # (GoLive CS2: its postflight did not run). Anything else (a file not created) is.
+        if [ $rc != 0 ] && ! grep -v -E '^pax: ((Unable to set file uid/gid of|Could not set permissions on|Access/modification time set failed on:) .* <Operation not permitted>|Unable to set metadata on .* <File exists>)$' "$perr" | grep -q .; then rc=0; fi
         echo "[installer-shim] payload into $dest -> $rc" >&2
         if [ $rc != 0 ]; then echo "installer: The install failed (the payload could not be written: $rc)"; rm -rf "$INSTALLER_TEMP"; return 1; fi
     fi

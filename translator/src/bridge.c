@@ -800,6 +800,22 @@ static void vol_name(const char *mnt, ga_t dst) { /* HFSUniStr255 */
     for (i = 0; i < n; i++) st16(dst + 2 + 2 * (u32)i, u[i]);
 }
 
+static int vol_nobrowse(const struct statfs *m) { /* (one that FSGetVolumeInfo finds by vRefNum, below) */
+    return (m->f_flags & MNT_DONTBROWSE) && strncmp(m->f_mntonname, "/System/Volumes/", 16) &&
+           strcmp(m->f_fstypename, "devfs") && strcmp(m->f_fstypename, "autofs");
+}
+
+int svc_is_agent(const char *n);
+
+/* Leopard's coreservicesd, for each request to DesktopDB (10.6 has no such service), before that takes its lock: it
+   asked FSGetVolumeInfo with the lock held, a volume that was not known yet was announced to all services, DesktopDB
+   too, and that waited for its own lock. No program got an answer about the desktop database from then on (Word 2008
+   stayed at its start screen). tests/ppc/dtdb. ponytail: a volume mounted while a request is answered can still do
+   it. */
+int vol_service_on(void) {
+    return guest_leopard() && svc_is_agent("coreservicesd") && !getenv("PPCX_NO_VOLTOUCH");
+}
+
 /* Before a volume is looked up by name (FileIDTreeGetVRefNumFromVolumeStringPtr: FSMakeFSSpec "Macintosh HD:",
    the HFS paths of the open panels' Go to Folder): the File Manager knows a volume once a path on it was
    resolved, and 10.6's coreservicesd had them all from its start; a name looked up first found none (nsvErr).
@@ -815,6 +831,12 @@ void vol_touch_all(cpu_t *c) {
     if (done_gen == g_mnt_gen) return;
     busy = 1;
     for (i = 0; i < n; i++) vref_for(c, m[i].f_mntonname, 0, &v);
+    if (vol_service_on()) {
+        struct statfs nb[64];
+        n = getfsstat(nb, sizeof nb, MNT_NOWAIT);
+        for (i = 0; i < n; i++)
+            if (vol_nobrowse(&nb[i])) vref_for(c, nb[i].f_mntonname, 0, &v);
+    }
     done_gen = g_mnt_gen;
     busy = 0;
 }
@@ -847,8 +869,7 @@ static void br_FSGetVolumeInfo(cpu_t *c) {
             int k = getfsstat(nb, sizeof nb, MNT_NOWAIT);
             for (i = 0; i < k && !hit; i++) {
                 short v;
-                if (!(nb[i].f_flags & MNT_DONTBROWSE) || !strncmp(nb[i].f_mntonname, "/System/Volumes/", 16)) continue;
-                if (!strcmp(nb[i].f_fstypename, "devfs") || !strcmp(nb[i].f_fstypename, "autofs")) continue;
+                if (!vol_nobrowse(&nb[i])) continue;
                 if (!vref_for(c, nb[i].f_mntonname, 0, &v) && v == want) {
                     hit = &nb[i];
                     vref = v;
@@ -964,12 +985,24 @@ static void br_GetCurrentProcess(cpu_t *c) {
     R(3) = (u32)e;
 }
 
+/* an XPC service or an app extension of macOS: 10.5 and 10.6 had none. Adobe CS4's installer took
+   com.apple.SafariPlatformSupport.Helper for Safari and waited for it to quit, which nobody can make it do. */
+static int psn_is_xpc(const u32 *p) {
+    int (*g)(const u32 *, pid_t *) = process_manager_sym("GetProcessPID");
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    pid_t pid = 0;
+    return g && !g(p, &pid) && proc_pidpath(pid, path, sizeof path) > 0 &&
+           (strstr(path, ".xpc/Contents/") || strstr(path, ".appex/Contents/"));
+}
+
+/* (those are left out; PPCX_XPCPROCS=1: listed, as before) */
 static void br_GetNextProcess(cpu_t *c) {
     int (*f)(u32 *) = process_manager_sym("GetNextProcess");
     u32 p[2];
     int e;
     get_psn(ga_of(R(3)), p);
-    e = f ? f(p) : -50;
+    do e = f ? f(p) : -50;
+    while (!e && psn_is_xpc(p) && !getenv("PPCX_XPCPROCS"));
     put_psn(ga_of(R(3)), p);
     R(3) = (u32)e;
 }

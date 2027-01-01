@@ -8,6 +8,8 @@
 #include <math.h>
 #include <fenv.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #define HLE_BASE 0x1000u
 typedef double (*d1_t)(double);
@@ -82,10 +84,41 @@ void hle_patch(const char *file, ga_t addr, u32 (*lookup)(void *ctx, const char 
     TR(1, "[hle] %s: %u functions native\n", file, n);
 }
 
+/* /usr/lib/libgcc_s.1.dylib is a link to libSystem on 10.6, and most programs load it first: dyld then lists libSystem
+   under the link's name. Snow Leopard's shared cache has it under its own, and dyld's loader for the newer library
+   format corrects the name; its older one, for the PowerPC libraries, does not (a real Mac with DYLD_SHARED_REGION=avoid
+   shows it too). Adobe's licensing library looks for "/usr/lib/" + "/libSystem.", found none and called a null pointer
+   (Photoshop CS4 hung after its license page). ImageLoader::setPath starts with a host call that corrects the name.
+   dyld: its Mach-O header in guest memory; fd, off: its file and the PowerPC slice there. */
+#define HLE_SETPATH (HLE_BASE + NFNS)
+#define GCC_S "/usr/lib/libgcc_s.1.dylib"
+static ga_t g_libsystem; /* dyld's own "/usr/lib/libSystem.B.dylib" */
+
+void hle_dyld(ga_t dyld, int fd, u32 off) {
+    static const char name[] = "/usr/lib/libSystem.B.dylib";
+    extern char g_root[];
+    char p[1100], to[64];
+    ssize_t n;
+    const u8 *s;
+    u32 v;
+    snprintf(p, sizeof p, "%s" GCC_S, g_root);
+    if (WSZ != 4 || (n = readlink(p, to, sizeof to)) < 10 || memcmp(to, "libSystem.", 10)) return;
+    v = sys_macho_sym(fd, off, "__ZN11ImageLoader7setPathEPKc");
+    if (!v || ld32(dyld + v) != 0x7c0802a6u || !mem_mapped(dyld, 0x3e000)) return; /* (mflr r0) */
+    if (!(s = memmem(GPTR(dyld), 0x3e000, name, sizeof name))) return;
+    g_libsystem = dyld + (ga_t)(s - (const u8 *)GPTR(dyld));
+    st32(dyld + v, 0x04000000u | HLE_SETPATH);
+}
+
 int hle_call(cpu_t *c, u32 n) {
     double a, b;
     float fa, fb;
     u32 k = n - HLE_BASE;
+    if (n == HLE_SETPATH) {
+        if (!strcmp(GPTR(c->gpr[4]), GCC_S)) c->gpr[4] = g_libsystem;
+        c->gpr[0] = c->lr; /* (the instruction replaced) */
+        return 0;
+    }
     if (n < HLE_BASE || k >= NFNS) return -1;
     memcpy(&a, &c->fpr[1], 8);
     memcpy(&b, &c->fpr[2], 8);

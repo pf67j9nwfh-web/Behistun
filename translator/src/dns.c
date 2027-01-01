@@ -14,6 +14,7 @@
    reach_flags The host configuration is fetched on a thread of its own and kept for 30 s (a lookup never waits on
    configd for more than 5 s). PPCX_NO_DNSCONF=1 turns this off. */
 #include "ppcx.h"
+#include "blocked.h"
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -315,12 +316,13 @@ int dns_native(void) {
     return v;
 }
 
-/* network access blocked for the app: numbers and /etc/hosts only */
+/* a name on the list; or network access blocked for the app: numbers and /etc/hosts only */
 static int dns_blocked(const char *name) {
     int net_level(void);
     struct in_addr a4;
     struct in6_addr a6;
     char a[64];
+    if (name_blocked(name)) return 1;
     if (net_level() < 2 || !name) return 0;
     return inet_pton(AF_INET, name, &a4) != 1 && inet_pton(AF_INET6, name, &a6) != 1 &&
            !hosts_lookup(name, 0, a, sizeof a);
@@ -629,6 +631,40 @@ void dns_fix_getnameinfo_async(cpu_t *c) {
     areq_start(c, 1);
 }
 
+/* ---- OAH_BLOCKED_NAMES (blocked.h) for what doesn't come through dns_blocked: 10.6's own resolver, and in both
+   systems the calls that ask DNS themselves ---- */
+int dns_list_on(void) {
+    const char *e = getenv("OAH_BLOCKED_NAMES");
+    return e && *e;
+}
+
+static int refused(cpu_t *c, int r, ga_t ret) { /* 1: the name in register r is on the list; the call returns ret */
+    const char *nm = guest_string(ga_of(c->gpr[r]));
+    if (!name_blocked(nm)) return 0;
+    TR(1, "[dns] %s refused (OAH_BLOCKED_NAMES)\n", nm);
+    hook_skip(ret);
+    return 1;
+}
+
+static int refused_h(cpu_t *c, int r, ga_t ret) { /* ... with h_errno */
+    u32 g;
+    if (!refused(c, r, ret)) return 0;
+    if ((g = guest_sym("libSystem.B.dylib", "_h_errno"))) st32(g, HOST_NOT_FOUND);
+    return 1;
+}
+
+void dns_fix_res_query(cpu_t *c) { /* res_query, res_search(name, class, type, answer, its length) */
+    refused_h(c, 3, (u32)-1);
+}
+
+void dns_fix_queryrecord(cpu_t *c) { /* DNSServiceQueryRecord(&ref, flags, interface, name, ...) */
+    refused(c, 6, (u32)-65538 /* kDNSServiceErr_NoSuchName */);
+}
+
+void dns_fix_dnsaddrinfo(cpu_t *c) { /* DNSServiceGetAddrInfo(&ref, flags, interface, protocol, name, ...) */
+    refused(c, 7, (u32)-65538);
+}
+
 static void hosts_rewrite_r(cpu_t *c, int r, int want6) { /* the host name in register r */
     char a[64];
     u32 g;
@@ -656,6 +692,11 @@ static void gai_fix(cpu_t *c, int r) { /* (hostname, servname, hints) from regis
     int fam = h && mem_mapped(h, 12) ? (int)ld32(h + 4) : 0, st = h && mem_mapped(h, 12) ? (int)ld32(h + 8) : 0;
     t_gai_name[0] = 0;
     t_gai_res = 0;
+    if (refused(c, r, (u32)EAI_NONAME)) {
+        /* (no answers: SystemConfiguration frees what is there) */
+        if (r == 3 && ga_of(c->gpr[6])) stp(ga_of(c->gpr[6]), 0);
+        return;
+    }
     if (r == 3 && before && mem_mapped(before, 1) && h && mem_mapped(h, 4) && (ld32(h) & 2 /* AI_CANONNAME */)) {
         snprintf(t_gai_name, sizeof t_gai_name, "%s", (const char *)GPTR(before));
         t_gai_res = ga_of(c->gpr[6]);
@@ -755,13 +796,13 @@ void dns_ret_getnameinfo(cpu_t *c, ga_t a0) {
 void dns_fix_gethostbyname(cpu_t *c) {
     if (dns_native())
         nat_byname(c, AF_INET, 0, 0);
-    else
+    else if (!refused_h(c, 3, 0))
         hosts_rewrite(c, 0);
 }
 
 void dns_fix_gethostbyname2(cpu_t *c) {
     if (dns_native())
         nat_byname(c, (int)c->gpr[4], 0, 0);
-    else
+    else if (!refused_h(c, 3, 0))
         hosts_rewrite(c, (int)c->gpr[4] == 30);
 }

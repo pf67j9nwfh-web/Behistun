@@ -3192,6 +3192,39 @@ static kern_return_t bg_lookup(const char *mapped, mach_port_t *sp) { /* after B
 
 kern_return_t nb_request(int reg, const char *name, int pid, mach_port_t port, mach_port_t *out);
 
+/* 10.5's and 10.6's Security to securityd (ucsp.defs: 1000 and up). Today's securityd refuses its first request, so no
+   CSSM module was ever set up: CSSM_ModuleLoad failed, and with it Apple's CSP, whose digests, ciphers and random
+   numbers need no securityd (Office 2008's Setup Assistant stopped at its first page, ExtendScript Toolkit CS4 quit).
+   The requests that open the session are answered here; the others - keys and databases that securityd keeps - are
+   refused, as all were. tests/ppc/cspq. PPCX_NO_UCSP=1: everything to today's securityd, as before. */
+static u32 g_secport;         /* the port that the look_up of com.apple.SecurityServer gave */
+static __thread int t_ucsp;  /* the id of the reply on its way: Security checks that it comes from root */
+
+static int ucsp_msg(ga_t msg, u32 id) {
+    static int off = -1;
+    u32 rp = ld32(msg + 12), b[3] = {0, 0, 0};
+    if (off < 0) off = getenv("PPCX_NO_UCSP") ? 1 : 0;
+    if (off) return -1;
+    switch (id) {
+    case 1001: /* setupNew: the port for this client's requests */
+    case 1089: /* verifyPrivileged2: the server's own port, compared with the one looked up */
+        t_ucsp = (int)id + 100;
+        reply_port(rp, id, g_secport, MACH_MSG_TYPE_COPY_SEND, 3, b); /* NDR, rcode */
+        return 0;
+    case 1085: /* 10.5's verifyPrivileged; another request in 10.6 */
+        if (!guest_leopard()) break;
+        /* fall through */
+    case 1000: /* setup */
+    case 1002: /* setupThread */
+        t_ucsp = (int)id + 100;
+        reply(rp, id, 2, b); /* RetCode, rcode */
+        return 0;
+    }
+    b[0] = (u32)MIG_BAD_ID;
+    reply(rp, id, 1, b);
+    return 0;
+}
+
 /* A request to the bootstrap port (look up, check in, register, ...), in 10.6's format, made with today's calls. 0:
    answered; -1: not one of these. */
 static int bootstrap_msg(cpu_t *c, ga_t msg, u32 id, u32 size) {
@@ -3262,8 +3295,12 @@ static int bootstrap_msg(cpu_t *c, ga_t msg, u32 id, u32 size) {
         if (lk) {
             b[0] = (u32)lk;
             reply(rp, id, 1, b);
-        } else
-            reply_port(rp, id, sp, id == 404 ? MACH_MSG_TYPE_MOVE_SEND : MACH_MSG_TYPE_MOVE_RECEIVE, 0, 0);
+        } else {
+            /* (ucsp_msg: the name stays ours - with the right moved away it came back as another) */
+            const int sec = id == 404 && !strcmp(name, "com.apple.SecurityServer");
+            if (sec) g_secport = sp;
+            reply_port(rp, id, sp, sec ? MACH_MSG_TYPE_COPY_SEND : id == 404 ? MACH_MSG_TYPE_MOVE_SEND : MACH_MSG_TYPE_MOVE_RECEIVE, 0, 0);
+        }
         return 0;
     }
     if (id == 403 && (ld32(msg) & MACH_MSGH_BITS_COMPLEX) && size >= 176) { /* register2(name, port, flags) */
@@ -3503,6 +3540,8 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
             r = bootstrap_msg(c, msg, id, send_size);
         else if (is_thread_port(remote))
             r = thread_msg(c, msg, id);
+        else if (remote && remote == g_secport && id >= 1000 && id < 1200)
+            r = ucsp_msg(msg, id);
         else if (remote && id >= 3800 && id < 4900)
             r = rtask_msg(c, msg, id, remote);
         if (r == 0) {
@@ -3733,6 +3772,12 @@ static int do_mach_msg(cpu_t *c, int overwrite) {
     }
     if ((option & MACH_RCV_MSG) && kr == MACH_MSG_SUCCESS) {
         cfmp_received(h, hroom);
+        if (t_ucsp && ((mach_msg_header_t *)h)->msgh_id == t_ucsp) {
+            mach_msg_security_trailer_t *t =
+                (mach_msg_security_trailer_t *)(h + ((((mach_msg_header_t *)h)->msgh_size + 3) & ~3u));
+            if (t->msgh_trailer_size >= sizeof *t) t->msgh_sender.val[0] = t->msgh_sender.val[1] = 0;
+            t_ucsp = 0;
+        }
         kr = to_guest(h, rmsg, rcv_size);
         TR(1, "[mach] received %d on %#x (%u bytes)%s\n", ((mach_msg_header_t *)h)->msgh_id,
             ((mach_msg_header_t *)h)->msgh_local_port, ((mach_msg_header_t *)h)->msgh_size,

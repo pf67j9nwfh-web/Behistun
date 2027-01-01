@@ -10,6 +10,7 @@
 #import <Cocoa/Cocoa.h>
 #import "settings.h"
 #import "setup.h"
+#include <arpa/inet.h>
 
 static NSString *RLSDir(void) {
     return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Behistun/Settings"];
@@ -94,6 +95,32 @@ NSString *RLSettingsKeyForPath(NSString *path) {
     }
     if (!k) k = p.lastPathComponent;
     return [k stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+}
+
+// The server names in t, one or more on a line, in lower case and each one once. Lines of a hosts file are fine: their
+// addresses, comments and names of this Mac are left out. What can't be a name goes to bad.
+NSArray<NSString *> *RLServerNames(NSString *t, NSMutableArray<NSString *> *bad) {
+    NSMutableOrderedSet *names = [NSMutableOrderedSet orderedSet];
+    NSMutableCharacterSet *sep = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
+    [sep addCharactersInString:@",;"];
+    for (NSString *line in [t componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *l = [line componentsSeparatedByString:@"#"][0];
+        for (NSString *w in [l componentsSeparatedByCharactersInSet:sep]) {
+            NSString *n = w.lowercaseString;
+            struct in6_addr a;
+            if (!n.length || inet_pton(AF_INET, n.UTF8String, &a) == 1 ||
+                inet_pton(AF_INET6, [n componentsSeparatedByString:@"%"][0].UTF8String, &a) == 1 ||
+                [@[ @"localhost", @"broadcasthost" ] containsObject:n])
+                continue;
+            if ([n rangeOfString:@"^[a-z0-9_][a-z0-9_-]*([.][a-z0-9_][a-z0-9_-]*)*[.]?$"
+                         options:NSRegularExpressionSearch]
+                    .location == NSNotFound)
+                [bad addObject:w];
+            else
+                [names addObject:[n hasSuffix:@"."] ? [n substringToIndex:n.length - 1] : n];
+        }
+    }
+    return names.array;
 }
 
 BOOL RLSettingsExist(NSString *key) {
@@ -406,11 +433,15 @@ BOOL RLSettingsExist(NSString *key) {
         if ([v isEqualToString:@"-"] || (i[@"off"] && [v isEqualToString:i[@"off"]])) return @"Off";
         return @"On";
     }
+    if ([i[@"type"] isEqualToString:@"names"]) {
+        NSUInteger n = RLServerNames(v, nil).count;
+        return !n ? @"None" : n == 1 ? @"1 name" : [NSString stringWithFormat:@"%lu names", (unsigned long)n];
+    }
     return [v isEqualToString:@"-"] ? @"default" : v;
 }
 
-// A row: the title of a group, or a setting with its description and a pop-up menu (on or off) or a combo box (a
-// value).
+// A row: the title of a group, or a setting with its description and a pop-up menu (on or off), a combo box (a value)
+// or a button that opens a list.
 - (NSView *)tableView:(NSTableView *)tv viewForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
     RLSRow *r = self.rows[row];
     CGFloat w = tv.bounds.size.width;
@@ -484,6 +515,19 @@ BOOL RLSettingsExist(NSString *key) {
         p.action = @selector(choiceChanged:);
         p.autoresizingMask = NSViewMinXMargin;
         [v addSubview:p];
+    } else if ([i[@"type"] isEqualToString:@"names"]) {
+        NSString *st = [self stateText:i value:cur], *gs = [self stateText:i value:glob] ?: @"None";
+        if (!st) st = self.key ? [NSString stringWithFormat:@"As All Apps (%@)", gs] : gs;
+        NSButton *b = [NSButton buttonWithTitle:[st stringByAppendingString:@"…"]
+                                         target:self
+                                         action:@selector(namesClicked:)];
+        b.controlSize = NSControlSizeSmall;
+        b.font = [NSFont systemFontOfSize:11];
+        b.frame = cf;
+        b.identifier = name;
+        b.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", i[@"title"], st];
+        b.autoresizingMask = NSViewMinXMargin;
+        [v addSubview:b];
     } else {
         NSComboBox *cb = [[NSComboBox alloc] initWithFrame:cf];
         cb.controlSize = NSControlSizeSmall;
@@ -554,6 +598,63 @@ BOOL RLSettingsExist(NSString *key) {
         [self.values removeObjectForKey:p.identifier];
     [self save];
     [self reloadRowFor:p.identifier];
+}
+
+- (void)namesClicked:(NSButton *)b {
+    NSString *n = b.identifier, *v = self.values[n] ?: self.globalValues[n];
+    [self editNames:n text:[RLServerNames(v ?: @"", nil) componentsJoinedByString:@"\n"] bad:nil];
+}
+
+// The sheet for a list of server names; again with what was typed when some of it can't be a name.
+- (void)editNames:(NSString *)n text:(NSString *)text bad:(NSArray<NSString *> *)bad {
+    NSAlert *a = [NSAlert new];
+    a.messageText = [self itemNamed:n][@"title"];
+    a.informativeText =
+        bad.count ? [NSString stringWithFormat:@"Not a server name: %@", [bad componentsJoinedByString:@", "]]
+        : self.key
+            ? [NSString stringWithFormat:@"One name on each line, or lines of a hosts file. %@ uses this list instead "
+                                          "of the one for All Apps.",
+                  self.title]
+            : @"One name on each line, or lines of a hosts file.";
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+    sv.hasVerticalScroller = YES;
+    sv.borderType = NSBezelBorder;
+    NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, sv.contentSize.width, sv.contentSize.height)];
+    tv.autoresizingMask = NSViewWidthSizable;
+    tv.richText = NO;
+    tv.allowsUndo = YES;
+    tv.font = [NSFont userFixedPitchFontOfSize:12];
+    tv.automaticQuoteSubstitutionEnabled = NO;
+    tv.automaticDashSubstitutionEnabled = NO;
+    tv.automaticTextReplacementEnabled = NO;
+    tv.automaticSpellingCorrectionEnabled = NO;
+    tv.continuousSpellCheckingEnabled = NO;
+    tv.accessibilityLabel = a.messageText;
+    tv.string = text;
+    sv.documentView = tv;
+    a.accessoryView = sv;
+    [a addButtonWithTitle:@"Save"];
+    [a addButtonWithTitle:@"Cancel"];
+    if (self.key && self.values[n]) [a addButtonWithTitle:@"Use All Apps List"];
+    a.window.initialFirstResponder = tv;
+    [a beginSheetModalForWindow:self.win
+              completionHandler:^(NSModalResponse r) {
+                if (r == NSAlertSecondButtonReturn) return;
+                NSMutableArray *wrong = [NSMutableArray array];
+                NSString *v = [RLServerNames(tv.string, wrong) componentsJoinedByString:@","];
+                if (r == NSAlertFirstButtonReturn && wrong.count) {
+                    [self editNames:n text:tv.string bad:wrong];
+                    return;
+                }
+                // (an app's own empty list: nothing is blocked for it)
+                if (!v.length && self.key && self.globalValues[n]) v = @"-";
+                if (r == NSAlertFirstButtonReturn && v.length)
+                    self.values[n] = v;
+                else
+                    [self.values removeObjectForKey:n];
+                [self save];
+                [self reloadRowFor:n];
+              }];
 }
 
 - (void)valueChanged:(NSComboBox *)cb {

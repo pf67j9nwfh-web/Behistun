@@ -2103,6 +2103,7 @@ static const struct {
     }
     self.installed = YES;
     [self goTo:RLStepDone];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"RLSetupInstalled" object:nil];
 }
 
 // ---- 8. done ----

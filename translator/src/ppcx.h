@@ -423,6 +423,7 @@ void commpage_init(void);
 void rtp_set_msgsend(u32 addr);
 /* ---- library functions done natively (hle.c) ---- */
 void hle_patch(const char *file, ga_t text_addr, u32 (*lookup)(void *ctx, const char *name), void *ctx);
+void hle_dyld(ga_t dyld, int fd, u32 off);
 int hle_call(cpu_t *c, u32 n); /* -1 if n is not one */
 /* ---- guest library functions answered by the host (bridge.c) ---- */
 int bridge_wants(const char *file);

@@ -283,11 +283,14 @@ export XYLD_DISABLE_DOFS=1
 [ -z "$OAH_NO_GTB" ] && export OAH_GTB=${OAH_GTB:-1}
 if [ -n "$USE_L" ]; then
   # Leopard's dyld finds everything where the programs name it. (A Snow Leopard program that starts one hands on its paths.)
-  export OAH_USE_LEOPARD=1; unset XYLD_LIBRARY_PATH XYLD_FRAMEWORK_PATH
+  export OAH_USE_LEOPARD=1; unset XYLD_LIBRARY_PATH XYLD_FALLBACK_LIBRARY_PATH XYLD_FRAMEWORK_PATH
 else
 unset OAH_USE_LEOPARD
-export XYLD_LIBRARY_PATH="$ROOT/usr/lib:$ROOT/usr/lib/system:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries${XYLD_LIBRARY_PATH:+:$XYLD_LIBRARY_PATH}"
-[ -d "$ROOT/usr/X11/lib" ] && export XYLD_LIBRARY_PATH="$XYLD_LIBRARY_PATH:$ROOT/usr/X11/lib"   # Snow Leopard X11 (PowerPC X11 apps)
+# (only for libraries that are not where the program names them, as on a real Mac: ahead of that, Dreamweaver CS4's own
+# libCrypto.dylib was replaced by the system's libcrypto.dylib of another version, and it crashed at launch)
+export XYLD_FALLBACK_LIBRARY_PATH="$ROOT/usr/lib:$ROOT/usr/lib/system:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ImageIO.framework/Versions/A/Resources:$ROOT/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries${XYLD_FALLBACK_LIBRARY_PATH:+:$XYLD_FALLBACK_LIBRARY_PATH}"
+[ -d "$ROOT/usr/X11/lib" ] && export XYLD_FALLBACK_LIBRARY_PATH="$XYLD_FALLBACK_LIBRARY_PATH:$ROOT/usr/X11/lib"   # Snow Leopard X11 (PowerPC X11 apps)
+export XYLD_FALLBACK_LIBRARY_PATH="$XYLD_FALLBACK_LIBRARY_PATH:$HOME/lib:/usr/local/lib"   # (dyld's own, which it leaves out when the variable is set)
 export XYLD_FRAMEWORK_PATH="$F:$ROOT/System/Library/PrivateFrameworks:$ROOT/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/Print.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/Quartz.framework/Versions/A/Frameworks:$ROOT/System/Library/Frameworks/OpenDirectory.framework/Versions/A/Frameworks:$ROOT/System/Library/PrivateFrameworks/CommerceKit.framework/Versions/A/Frameworks${XYLD_FRAMEWORK_PATH:+:$XYLD_FRAMEWORK_PATH}"
 # every umbrella framework's sub-framework folder (Quartz, WebKit, ...) is a search location too
 for d in "$ROOT"/System/Library/Frameworks/*.framework/Versions/A/Frameworks "$ROOT"/System/Library/PrivateFrameworks/*.framework/Versions/A/Frameworks; do

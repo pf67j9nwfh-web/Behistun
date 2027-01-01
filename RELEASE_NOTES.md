@@ -1,5 +1,32 @@
 # Behistun Release Notes
 
+## Behistun 1.2.2
+
+Fixes for 1.2.1, and one new setting.
+
+* **Behistun Launcher lists more apps**:
+  * Every Universal app with PowerPC code is listed, also one with 64-bit Intel code. Before, those were left out on a Mac with Rosetta 2, and could not be added by hand. **Open** runs the PowerPC code. Apps that macOS can open by itself are not patched, by **Patch All** either. **File > List Universal Apps** (it was called List 32-Bit Universal Apps) hides all Universal apps.
+  * Xcode 3, and the apps that come with it, are listed once Behistun Setup has installed them (all but Build Applet, which Behistun cannot open). The list is also updated when Setup's window is hidden or goes on to another subsystem.
+* **Xcode 3 in the 32-bit subsystem**: Shark, BigTop, Saturn and Reggie SE could not open. If you installed Xcode there with an earlier version, updating alone does not fix them: run Behistun Setup again for that subsystem, check **Install Xcode 3 from its disk image**, and choose your Xcode disk image.
+* **Block server names** (**App Settings**, for all apps or one app): a list of servers that old apps should not find, so that they do not hang on online services that no longer exist. Paste names, or lines from a hosts file. Classic uses the list for all apps. The list is empty at first.
+* **Behistun Launcher crash**: with its window closed while an app started from it was still open, it crashed when that app quit or when its Dock icon was clicked.
+* **Adobe Creative Suite 2's installer** opens again. Since 1.0.2 it stopped with "No Info.plist file in application bundle or no NSPrincipalClass in the Info.plist file, exiting", because Behistun kept it from reading its own disc. The same happened to other installers with "Installer" in their name that look at their own files on a disc, on the Desktop or in Downloads.
+* **Installers that ask for an administrator's password**: helper programs with both PowerPC and 32-bit Intel code, or with 64-bit PowerPC code, could not start (`AuthorizationExecuteWithPrivileges failed with status: -60031`), as reported for Adobe Creative Suite 4's installer.
+* **Adobe Creative Suite 4's installer** also stopped at later points: it waited for a password while it already ran as administrator, it asked to close a helper of macOS's Safari, and it stayed at "Preparing to Install..." because of macOS's own hidden volumes. It also rejected valid serial numbers, because Behistun failed to open the empty resource fork of files that have none. Where Creative Suite 2 had been installed with Behistun, some steps failed, and Illustrator and Fireworks were left without a license.
+* **Adobe Creative Suite 4's apps**: Photoshop hung after its license page, because Adobe's licensing library could not find a system library under its usual name in the 32-bit subsystem. The apps also asked again for the serial number that the installer had stored: a file in the Mac's Library folder that an app may read but not change was replaced with an empty one. Dreamweaver crashed at launch, because the system's version of a library was used in place of its own. In the 32-bit subsystem, a program's own libraries now come before the system's, as on a real Mac. ExtendScript Toolkit CS4 quit after it opened.
+* **Older installer packages**: a package could count as failed, although all its files were installed, when macOS could not set a folder's Finder information (GoLive CS2, Office 2008).
+* **Microsoft Office 2008**:
+  * Its installer reported that it was finished, but had written nothing, because macOS cannot read the information file of its packages. Other older packages with the same kind of file are fixed too, and a package whose file cannot be read at all now fails instead.
+  * Its Setup Assistant crashed or stopped at its first page, because Mac OS X's own encryption modules could not be loaded. It also crashed, like Entourage, because Office's database program was not started.
+  * PowerPoint's slide shows stayed black, and Entourage's sync program was called damaged.
+  * Fonts that are installed in a folder inside the Mac's Fonts folder, such as Office's Calibri and Cambria, are now used by PowerPC apps, after the next login at the latest.
+* **Adobe Creative Suite 2 in both PowerPC subsystems**: on a Mac without other Adobe software, its installer put Adobe's shared folder into the subsystem it ran in, instead of the Mac's Library folder. In the other subsystem, Photoshop then reported a program error and InDesign asked for a serial number. New folders that other apps make in the Mac's Library folder are affected in the same way. For a Creative Suite 2 that is already installed, nothing changes.
+* **Replacing files in the Library folder**: when an earlier version of Behistun had left a file of an app inside a subsystem, and the same file was also in the Mac's Library folder, installers could not replace it. A part of Adobe Creative Suite 4 was then not registered.
+* **Adobe Illustrator CS2** could not export a picture as PNG in the 32-bit subsystem ("The file was not found") when Safari is the default browser, because it could not find Safari. The same goes for other apps that look for the default browser.
+* **64-bit subsystem**: after a disk image was mounted, apps that ask for the desktop database, such as Word 2008, could hang at launch. The save dialog of other apps, such as PowerPoint 2008, could hang too.
+
+---
+
 ## Behistun 1.2.1
 
 A small update to 1.2.0.

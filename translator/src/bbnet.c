@@ -26,6 +26,7 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <libkern/OSByteOrder.h>
+#include "blocked.h"
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -609,6 +610,40 @@ static struct udp *udp_socket(u16 gport, int icmp, u32 raddr) {
     return &g_udp[i];
 }
 
+/* The DNS question p for a name in OAH_BLOCKED_NAMES: answered here, "no such name". 1: done */
+static int dns_refuse(u32 server, const u8 *p, int n) {
+    static u8 f[PL + 8 + 600];
+    u8 *d = f + PL + 8;
+    char q[256];
+    int i = 20, k = 0, l; /* (UDP's header, then DNS's of 12 bytes) */
+    u16 c;
+    if (n < 25 || n > 600 || p[10] & 0x80 || g16(p + 12) != 1) return 0;
+    while (i < n && (l = p[i])) {
+        if (l > 63 || i + 1 + l >= n || k + l + 2 > (int)sizeof q) return 0;
+        if (k) q[k++] = '.';
+        memcpy(q + k, p + i + 1, l);
+        k += l;
+        i += l + 1;
+    }
+    q[k] = 0;
+    i += 5;
+    if (i > n || !name_blocked(q)) return 0;
+    L("%s refused (OAH_BLOCKED_NAMES)\n", q);
+    n = i - 8; /* the header and the question */
+    memcpy(d, p + 8, n);
+    d[2] = 0x80 | (d[2] & 1);
+    d[3] = 0x83;
+    memset(d + 6, 0, 6);
+    p16(f + PL, 53);
+    p16(f + PL + 2, g16(p));
+    p16(f + PL + 4, n + 8);
+    p16(f + PL + 6, 0);
+    c = checksum_finish(checksum_add(f + PL, n + 8, pseudo(server, g_guest_ip, 17, n + 8)));
+    p16(f + PL + 6, c ? c : 0xffff);
+    out_ip(f, 17, server, g_guest_ip, n + 8);
+    return 1;
+}
+
 /* A datagram or ping reply arrived on socket u: sent on to Mac OS 9 as an Ethernet frame. */
 static void u_event(struct udp *u) {
     static u8 f[PL + 65536 + 64];
@@ -837,9 +872,12 @@ static void on_frame(u8 *f, int n) {
             on_tcp(dst, p, k);
         } else if (f[23] == 17) {
             u32 to = dst;
-            struct udp *u = reach(&to) ? udp_socket(g16(p), 0, 0) : 0;
-            struct sockaddr_in a = sin_(to, g16(p + 2));
+            struct udp *u;
+            struct sockaddr_in a;
             int m = g16(p + 4) - 8;
+            if (g16(p + 2) == 53 && m >= 0 && m <= k - 8 && dns_refuse(dst, p, m + 8)) return;
+            u = reach(&to) ? udp_socket(g16(p), 0, 0) : 0;
+            a = sin_(to, g16(p + 2));
             if (u && m >= 0 && m <= k - 8) {
                 ssize_t r = sendto(u->s, p + 8, m, 0, (struct sockaddr *)&a, sizeof a);
                 L("udp %d -> %s:%d %d%s\n", g16(p), ip_text(dst), g16(p + 2), m, r < 0 ? strerror(errno) : "");
@@ -937,12 +975,29 @@ static void *network_thread(void *x) {
 }
 
 /* makes the pair; returns the end for TruBlueEnvironment (it inherits it) */
+/* OAH_BLOCKED_NAMES, unless it is set: from the settings for all apps, where the last line for it counts */
+static void blocked_setting(void) {
+    static const char N[] = "OAH_BLOCKED_NAMES=";
+    char path[1100], *l = 0;
+    size_t z = 0;
+    const char *h = getenv("HOME");
+    FILE *f;
+    if (getenv("OAH_BLOCKED_NAMES") || !h) return;
+    snprintf(path, sizeof path, "%s/Library/Application Support/Behistun/Settings/global.env", h);
+    if (!(f = fopen(path, "r"))) return;
+    while (getline(&l, &z, f) > 0)
+        if (!strncmp(l, N, sizeof N - 1)) setenv("OAH_BLOCKED_NAMES", l + sizeof N - 1, 1);
+    free(l);
+    fclose(f);
+}
+
 int bb_net_start(void) {
     int p[2], i, z = 400 * 1024;
     pthread_t th;
     g_filter_level = net_level_of(getenv("CLASSIC_NETWORK"));
     if (g_filter_level == 3 || (getenv("CLASSIC_NO_NET") && atoi(getenv("CLASSIC_NO_NET")))) return -1;
     if (socketpair(AF_UNIX, SOCK_DGRAM, 0, p)) return -1;
+    blocked_setting();
     for (i = 0; i < 2; i++) {
         setsockopt(p[i], SOL_SOCKET, SO_RCVBUF, &z, sizeof z);
         setsockopt(p[i], SOL_SOCKET, SO_SNDBUF, &z, sizeof z);

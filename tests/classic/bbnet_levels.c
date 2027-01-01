@@ -31,14 +31,14 @@ static const char *tcp(u32 me, u32 to, int port, int sport) {
     f[23] = 6;
     p32(f + 26, me);
     p32(f + 30, to);
-    p16(f + 24, fold(sum(f + 14, 20, 0)));
+    p16(f + 24, checksum_finish(checksum_add(f + 14, 20, 0)));
     p16(f + 34, sport);
     p16(f + 36, port);
     p32(f + 38, 1000);
     f[46] = 0x50;
     f[47] = T_SYN;
     p16(f + 48, 8192);
-    p16(f + 50, fold(sum(f + 34, 20, pseudo(me, to, 6, 20))));
+    p16(f + 50, checksum_finish(checksum_add(f + 34, 20, pseudo(me, to, 6, 20))));
     send(fd, f, 60, 0);
     while (now() - t0 < 6)
         if (poll(&p, 1, 500) > 0 && (n = recv(fd, f, sizeof f, 0)) >= 54 && f[23] == 6 && g16(f + 36) == sport)

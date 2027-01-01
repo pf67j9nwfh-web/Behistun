@@ -308,6 +308,30 @@ int ls_is_ppc_app(const char *path) {
     return app_ppc_exe(p, exe, sizeof exe);
 }
 
+/* an application that never comes to the foreground, by its Info.plist (NSBGOnly: the old name) */
+static int app_background(const char *app) {
+    const CFStringRef keys[3] = {CFSTR("LSBackgroundOnly"), CFSTR("NSBGOnly"), CFSTR("LSUIElement")};
+    CFURLRef u = CFURLCreateFromFileSystemRepresentation(0, (const UInt8 *)app, (CFIndex)strlen(app), true);
+    CFDictionaryRef d = u ? CFBundleCopyInfoDictionaryInDirectory(u) : 0;
+    int k, r = 0;
+    for (k = 0; d && k < 3; k++) {
+        CFTypeRef v = CFDictionaryGetValue(d, keys[k]);
+        if (!v) continue;
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) r |= CFBooleanGetValue(v);
+        else if (CFGetTypeID(v) == CFStringGetTypeID())
+            r |= CFStringGetIntValue(v) != 0 || !CFStringCompare(v, CFSTR("YES"), kCFCompareCaseInsensitive) ||
+                 !CFStringCompare(v, CFSTR("true"), kCFCompareCaseInsensitive);
+        else if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int n = 0;
+            CFNumberGetValue(v, kCFNumberIntType, &n);
+            r |= n != 0;
+        }
+    }
+    if (d) CFRelease(d);
+    if (u) CFRelease(u);
+    return r;
+}
+
 /* the same, and when it was started here, waiting (up to secs) until it is a foreground app - when its translator
    takes Apple Events (aen_start at make_foreground). As on 10.6, where LSOpenApplication came back once the app had
    checked in and an event sent then waited in its queue: iWork's Send to iWeb sends its 'iWbc'/'bFi:' event right
@@ -327,9 +351,10 @@ int ls_open_ppc_path_wait(const char *path0, double secs) {
         Class ra = objc_getClass("NSRunningApplication");
         SEL by = sel_registerName("runningApplicationWithProcessIdentifier:"),
             pol = sel_registerName("activationPolicy");
+        const int bg = app_background(path);
         for (k = 0; ra && k < (int)(secs * 10); k++) {
             id a = ((id (*)(Class, SEL, pid_t))objc_msgSend)(ra, by, pid);
-            if (a && ((long (*)(id, SEL))objc_msgSend)(a, pol) == 0 /* NSApplicationActivationPolicyRegular */) {
+            if (a && (bg || ((long (*)(id, SEL))objc_msgSend)(a, pol) == 0 /* NSApplicationActivationPolicyRegular */)) {
                 usleep(300000);
                 break;
             }

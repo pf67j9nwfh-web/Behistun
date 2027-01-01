@@ -7,6 +7,8 @@
    which gets a pass every 30 ms at most (cgs_mainrl_drain). PPCX_NOAPPKIT=1 turns it off. */
 #include <errno.h>
 #include <copyfile.h>
+#include <fts.h>
+#include <sys/xattr.h>
 #include <dirent.h>
 #include "ppcx.h"
 #include <mach-o/dyld.h>
@@ -272,6 +274,20 @@ static CFDictionaryRef guest_info(char *contents, size_t n) {
     return info;
 }
 
+/* A program with LSFileQuarantineEnabled (Entourage 2008, browsers) has every file it makes marked as downloaded, and
+   so has a program it starts: the wrapper made for that one was too, and macOS said of it "Microsoft Sync is damaged
+   and can't be opened". The wrapper is Behistun's own. Only its own files and folders: not what its links lead to (the
+   app's files), nor what the program saves. */
+static void wrapper_unquarantine(const char *dir) {
+    char *const v[] = {(char *)dir, 0};
+    FTS *t = fts_open(v, FTS_PHYSICAL | FTS_NOCHDIR, 0);
+    FTSENT *e;
+    while (t && (e = fts_read(t)))
+        if (e->fts_info == FTS_D || e->fts_info == FTS_F)
+            removexattr(e->fts_accpath, "com.apple.quarantine", XATTR_NOFOLLOW);
+    if (t) fts_close(t);
+}
+
 /* A wrapper bundle the guest app runs in: ~/Library/Caches/ppcx/apps/NAME.app, its executable a hard link to
    ppcx (remade when ppcx changes), its Info.plist the guest's with our own identifier and without document,
    URL and type declarations (so Launch Services never makes it a handler of the guest's files), its icon a
@@ -386,6 +402,9 @@ int appkit_wrapper(const char *self, char *out, size_t n) {
     }
     CFDictionaryRemoveValue(w, CFSTR("LSArchitecturePriority"));
     CFDictionaryRemoveValue(w, CFSTR("LSRequiresNativeExecution"));
+    /* the old name of LSBackgroundOnly, which 10.6 still knew: Office 2008's Database Daemon got a Dock tile */
+    if ((v = CFDictionaryGetValue(w, CFSTR("NSBGOnly"))) && !CFDictionaryGetValue(w, CFSTR("LSBackgroundOnly")))
+        CFDictionarySetValue(w, CFSTR("LSBackgroundOnly"), v);
     /* (sr.c: this Mac's speech recognition and microphone ask the user with these texts; without them a request is
        refused - an older app's own keys are kept) */
     if (!CFDictionaryGetValue(w, CFSTR("NSSpeechRecognitionUsageDescription")))
@@ -567,6 +586,7 @@ int appkit_wrapper(const char *self, char *out, size_t n) {
     } else
         ok = 1;
     if (ok) snprintf(out, n, "%s", f);
+    wrapper_unquarantine(d);
     /* registered now, before the app runs from it: a wrapper made at this launch was not yet known to Launch
        Services, which took the process for the PowerPC bundle - the Dock showed the "can't be opened" icon and
        a click on it said "PowerPC applications are no longer supported" (every unpatched app's first launch

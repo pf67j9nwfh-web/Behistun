@@ -2683,7 +2683,7 @@ static int auth_is_ppc(const char *p) {
     if (fd < 0) return 0;
     if (read(fd, h, 8) == 8) {
         u32 m = (u32)h[0] << 24 | h[1] << 16 | h[2] << 8 | h[3], ct = (u32)h[4] << 24 | h[5] << 16 | h[6] << 8 | h[7];
-        if (m == 0xfeedface && ct == 18)
+        if ((m | 1) == 0xfeedfacf && (ct & 0xffffff) == 18) /* (32 or 64 bits) */
             r = 1;
         else if (!memcmp(h, "Joy!peff", 8))
             r = 1;
@@ -2693,9 +2693,9 @@ static int auth_is_ppc(const char *p) {
                 u32 cpu;
                 if (read(fd, fa, 20) != 20) break;
                 cpu = __builtin_bswap32(fa[0]);
-                if (cpu == 18)
+                if ((cpu & 0xffffff) == 18)
                     ppc = 1;
-                else if (cpu == 7 || cpu == 0x01000007)
+                else if (cpu == 0x01000007) /* (i386 is none: this macOS runs no 32-bit code) */
                     x86 = 1;
                 else if (cpu == 0x0100000c)
                     arm = 1;
@@ -3986,7 +3986,8 @@ static CFURLRef native_url(cpu_t *c, ga_t gu) {
     CFRelease(s);
     {
         CFStringRef sch = u ? CFURLCopyScheme(u) : NULL;
-        int file = sch && CFStringCompare(sch, CFSTR("file"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+        /* (no scheme: relative to a base, as CFBundleCopyExecutableURL's) */
+        int file = u && (!sch || CFStringCompare(sch, CFSTR("file"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
         if (sch) CFRelease(sch);
         if (!file) return u;
     }
@@ -4396,6 +4397,15 @@ void svc_lsappfor_ret(cpu_t *c, ga_t a0) {
 
 #pragma clang diagnostic pop
 
+/* an application's own executable (X.app/Contents/MacOS/Y); cut: p becomes the application */
+static int exe_of_app(char *p, int cut) {
+    struct stat st;
+    char *m = strstr(p, ".app/Contents/MacOS/");
+    if (!m || strchr(m + 20, '/') || stat(p, &st) || !S_ISREG(st.st_mode)) return 0;
+    if (cut) m[4] = 0;
+    return 1;
+}
+
 /* LSOpenFromURLSpec with an application named ({appURL, itemURLs, passThru, launchFlags, refCon}): NSWorkspace's
    launchAppWithBundleIdentifier: and openFile:withApplication: come this way, and the guest's Launch Services
    said kLSNoExecutableErr (-10827) for every app of this Mac. An app outside the root that is not PowerPC is
@@ -4430,6 +4440,11 @@ static int urlspec_app(cpu_t *c, ga_t spec, ga_t out) {
     if (!strncmp(ap, root, strlen(root)) || stat(ap, &st)) {
         CFRelease(app);
         return 1;
+    }
+    if (exe_of_app(ap, 1)) { /* (svc_open_urlspec_fix) */
+        CFRelease(app);
+        app = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)ap, (CFIndex)strlen(ap), true);
+        if (!app) return 1;
     }
     {
         CFBundleRef b = CFBundleCreate(NULL, app);
@@ -4533,6 +4548,24 @@ static int urlspec_app(cpu_t *c, ga_t spec, ga_t out) {
 }
 
 /* LSOpenFromURLSpec(const LSLaunchURLSpec *{appURL, itemURLs, ...}, CFURLRef *out) */
+/* An application's own executable as the application to open stands for the application on 10.6. The guest's Launch
+   Services said it was done and started nothing: Office 2008 starts its database daemon so, and its Setup Assistant
+   and Entourage crashed without it. */
+void svc_open_urlspec_fix(cpu_t *c) {
+    ga_t spec = ga_of(c->gpr[3]);
+    CFURLRef u = spec && mem_mapped(spec, 5 * WSZ) && ldp(spec) ? native_url(c, ldp(spec)) : NULL;
+    char p[PATH_MAX];
+    if (u) {
+        int x = CFURLGetFileSystemRepresentation(u, true, (UInt8 *)p, sizeof p) && exe_of_app(p, 0), e;
+        CFRelease(u);
+        if (x && (e = urlspec_app(c, spec, ga_of(c->gpr[4]))) != 1) {
+            hook_skip((reg_t)e);
+            return;
+        }
+    }
+    svc_open_url_fix(c);
+}
+
 void svc_open_urlspec_ret(cpu_t *c, ga_t a0) {
     ga_t spec = a0, out = open_pop(a0), items;
     u32 n, i;
@@ -6144,6 +6177,28 @@ void svc_fsrefopt_fix(cpu_t *c) {
     fsr_push(c, 1);
 }
 
+/* Safari lies on a volume of its own (/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app, with a link
+   to it in /Applications). 10.6's File Manager knows no such volume and refuses every FSRef on it, so a program that
+   asked for the default browser got nothing: Illustrator CS2's PNG export ended with "The file was not found". The link
+   in /Applications stands for the app then. tests/ppc/lsbrowser. */
+static void fsref_system_app(cpu_t *c, const char *hp, u32 mkopt, ga_t ref, ga_t isdir) {
+    static const char dir[] = "/System/Volumes/Preboot/Cryptexes/App/System/Applications/";
+    char rp[PATH_MAX], lp[PATH_MAX];
+    struct stat st;
+    u32 m, gp;
+    if (!realpath(hp, rp) || strncmp(rp, dir, sizeof dir - 1) || strchr(rp + sizeof dir - 1, '/')) return;
+    snprintf(lp, sizeof lp, "/Applications/%s", rp + sizeof dir - 1);
+    if (lstat(lp, &st) || !S_ISLNK(st.st_mode)) return;
+    m = guest_scratch_mark();
+    if ((gp = guest_scratch((u32)strlen(lp) + 1))) {
+        ga_t a[4] = {gp, 1 /* kFSPathMakeRefDoNotFollowLeafSymlink */, ref, 0};
+        mem_copyout(gp, lp, (u32)strlen(lp) + 1);
+        c->gpr[3] = guest_call(c, mkopt, 4, a);
+        if (!c->gpr[3] && isdir && mem_mapped(isdir, 1)) st8(isdir, 1);
+    }
+    guest_scratch_release(m);
+}
+
 /* After FSPathMakeRef gave ioErr for a file that this Mac does find: asked again. */
 void svc_fsref_ret(cpu_t *c, ga_t a0) {
     static u32 f0, f1;
@@ -6181,6 +6236,7 @@ void svc_fsref_ret(cpu_t *c, ga_t a0) {
         if (getenv("PPCX_FSREFLOG")) fprintf(stderr, "[fs] FSPathMakeRef %s: ioErr, made again -> %d\n", gp, (int)res);
         c->gpr[3] = res;
     }
+    if (!opt && c->gpr[3] && f1 && r[1]) fsref_system_app(c, hp, f1, r[1], r[2]);
     busy = 0;
 }
 

@@ -262,22 +262,53 @@ static int sys_new_in_root(const char *g) {
                        (!foff && !strncmp(g, "/Library/Fonts/", 15) && g[15] && !strchr(g + 15, '/')));
 }
 
+static const char *sys_path0(const char *g, char *buf, size_t size);
+
 /* unlink and rename take the guest's path as this Mac's (they must not reach the root's own files), except for a
    name that sys_new_in_root puts in the root's copy: there, the copy's file (exist: unlink, a rename's source),
    or for a rename's target that this Mac does not have, the copy's folder - a font an installer wrote under a
-   temporary name and renamed went back out to this Mac's /Library/Fonts. */
+   temporary name and renamed went back out to this Mac's /Library/Fonts.
+   The same for a folder in /Library/Application Support that only the copy has (CS2's installer left Adobe's there):
+   the guest sees it, so making, renaming and deleting in it must work. CS4's Setup could not (17 steps failed), and
+   then left Illustrator and Fireworks without their license entry. Also for a new folder or file. */
 static const char *nr_path(const char *g, char *buf, size_t size, int exist) {
     struct stat st;
     const char *sl;
-    if (!g_root[0] || g[0] != '/' || !sys_new_in_root(g) || !lstat(g, &st)) return g;
+    int sys = sys_new_in_root(g);
+    if (g_root[0] && !strncmp(g, "/.vol/", 6)) {
+        /* The same name by its folder's id, as the File Manager makes folders: in a folder that stands for both
+           (sys_path0), a name the root's copy lacks is this Mac's here too. CS2's installer made Adobe's folder in
+           the 32-bit root, and the 64-bit subsystem did not find CS2's registration and support files. */
+        size_t rl = strlen(g_root);
+        char t[PATH_MAX];
+        const char *p = sys_path0(g, t, sizeof t);
+        if (!strncmp(p, "/.vol/", 6) || (!strncmp(p, g_root, rl) && p[rl] == '/')) return g;
+        snprintf(buf, size, "%s", p);
+        return buf;
+    }
+    if (!g_root[0] || g[0] != '/' || (!sys && strncmp(g, "/Library/Application Support/", 29)) || !lstat(g, &st))
+        return g;
     snprintf(buf, size, "%s%s", g_root, g);
     if (exist) return lstat(buf, &st) ? g : buf;
     if (!(sl = strrchr(buf, '/')) || sl == buf) return g;
     {
         char par[PATH_MAX];
         snprintf(par, sizeof par, "%.*s", (int)(sl - buf), buf);
+        if (!sys && !lstat(par + strlen(g_root), &st)) return g; /* (this Mac has the folder) */
         return !stat(par, &st) && S_ISDIR(st.st_mode) ? buf : g;
     }
+}
+
+/* A file of /Library/Application Support that is in both (an earlier Behistun let CS2's installer write in the root's
+   copy): reading finds the root's, but unlink and rename took this Mac's, and the root's old one came to light. CS4's
+   Setup moved a color profile aside and then could not write the new one ("Command ARKCopyFileCommand failed"). After
+   unlink, a rename's source and its target (h: the path that was used), the root's goes too. */
+static void drop_shadow(const char *g, const char *h) {
+    struct stat st;
+    char b[PATH_MAX];
+    if (h != g || !g_root[0] || strncmp(g, "/Library/Application Support/", 29)) return;
+    snprintf(b, sizeof b, "%s%s", g_root, g);
+    if (!lstat(b, &st) && !S_ISDIR(st.st_mode)) unlink(b);
 }
 
 /* The PowerPC system's own files come from the root (the Snow Leopard export); everything else is
@@ -591,6 +622,25 @@ static const char *ab_path(const char *g, char *t, size_t n) {
 
     const char *rest;
     int k;
+    /* The system's list of CSSM's modules, which 10.5's and 10.6's securityd made (install.sh: mds_list), is the
+       subsystem's own. Always: this Mac can have a folder of that name too, and root must not change that one. */
+    if (g_root[0]) {
+        const char *q = !strncmp(g, "/private/", 9) ? g + 8 : g;
+        int l = !strncmp(q, "/var/db/mds", 11) ? 11 : !strncmp(q, "/var/tmp/mds", 12) ? 12 : 0;
+        if (l && (!q[l] || (!strncmp(q + l, "/system", 7) && (!q[l + 7] || q[l + 7] == '/')))) {
+            snprintf(t, n, "%s/private%s", g_root, q);
+            return t;
+        }
+    }
+    /* CSSM's list of modules for this user, in the cache folder: not the file that this Mac's own Security uses */
+    if (!strncmp(g, "/var/folders/", 13) && (rest = strstr(g, "/mds")) && (!rest[4] || rest[4] == '/')) {
+        const char *q = rest;
+        while (q > g && q[-1] == '/') q--;
+        if (q - g > 15 && !strncmp(q - 2, "/C/", 3)) {
+            snprintf(t, n, "%.*s/mds.behistun%s", (int)(q - g), g, rest + 4);
+            return t;
+        }
+    }
     /* (com.apple.iApps.plist: media.c) */
     {
         const char *m = media_path(g, t, n);
@@ -1692,7 +1742,9 @@ static int fsev_fake(int fd) {
 }
 
 /* 10.4 gave every file a resource fork, an empty one too; today's has none until it is created (10.6's File Manager
-   asks for that, 10.4's reported the file missing: SimpleText could save nothing). Read only: an empty file's. */
+   asks for that, 10.4's reported the file missing: SimpleText could save nothing). Read only: an empty file's, for
+   10.5 and 10.6 too, whose File Manager lists that fork: Adobe CS4's Setup copies a file fork by fork, gave its copy of
+   the product data up at the error, and rejected every serial number (tests/ppc/nofork.c). */
 static int empty_rsrc(const char *path, int flags) {
     static const char sfx[] = "/..namedfork/rsrc";
     size_t n = strlen(path), k = sizeof sfx - 1;
@@ -3278,6 +3330,14 @@ static void root_merge(struct statfs *f) {
     }
 }
 
+/* macOS's own hidden volumes ("VM", "Preboot", ...) are left out of getfsstat. 10.4's programs listed them as disks;
+   Adobe CS4's Setup asks every mounted volume for its name, FSGetVolumeInfo (bridge.c) has none for these, and it
+   gave up its list of drives and stayed at "Preparing to Install...". PPCX_OWNMOUNTS=1: listed (10.4: never). */
+static int macos_own_mount(const struct statfs *f) {
+    return (f->f_flags & MNT_DONTBROWSE) && !strncmp(f->f_mntonname, "/System/", 8) &&
+           (guest_tiger() || !getenv("PPCX_OWNMOUNTS"));
+}
+
 /* APFS (the startup disk) as HFS+, the only kind of startup disk 10.6 knew: Adobe CS2's installer offers only
    volumes whose type is "hfs" (its Install plugin's isVolumeTargetable), so the startup disk was not offered - only
    another HFS+ disk was ("Macintosh HD 2"), and its component list then drew nothing. liboah did the same
@@ -4018,7 +4078,10 @@ static void sys_call_x(cpu_t *c) {
                 if (!strncmp(bn ? bn + 1 : hp, "._", 2)) A(1) &= ~(u32)(O_EXLOCK | O_SHLOCK);
             }
             r = open(hp, (int)A(1), (int)A(2));
-            if (r < 0 && errno == ENOENT && guest_tiger()) r = empty_rsrc(hp, (int)A(1));
+            if (r < 0 && errno == ENOENT && (A(1) & O_CREAT))
+                r = open(nr_path(hp, p3, sizeof p3, 0), (int)A(1), (int)A(2));
+            if (r < 0 && errno == ENOENT && (guest_tiger() || ((int)A(1) & O_ACCMODE) == O_RDONLY))
+                r = empty_rsrc(hp, (int)A(1));
             if (r < 0 && errno == EROFS && hp[0] == '/' && hp[1] && !strchr(hp + 1, '/')) {
                 char d[PATH_MAX], rp[PATH_MAX], bd[PATH_MAX];
                 if (ro_root_dir(d, sizeof d)) {
@@ -4033,7 +4096,14 @@ static void sys_call_x(cpu_t *c) {
                        ((int)A(1) & (O_WRONLY | O_RDWR | O_CREAT))) {
                 char rp[PATH_MAX], dir[PATH_MAX];
                 char *sl;
-                if (lib_overlay_path(hp, rp, sizeof rp)) {
+                int e = errno;
+                struct stat st;
+                /* (New files only. A file that is there but may not be written: refused, as on a Mac of the time. Adobe
+                   CS4 then opens its license database read-only; it was given a new, empty one of the user's own, and
+                   the apps asked again for the serial number their installer had stored.) */
+                int there = !lstat(hp, &st);
+                errno = e; /* (lstat's ENOENT made a new file on a read-only disc "not found": tests/ppc/roq.c) */
+                if (!there && lib_overlay_path(hp, rp, sizeof rp)) {
                     snprintf(dir, sizeof dir, "%s", rp);
                     if ((sl = strrchr(dir, '/'))) {
                         *sl = 0;
@@ -4507,7 +4577,14 @@ static void sys_call_x(cpu_t *c) {
             ret_ok(c, 0);
         return;
     }
-    case 10: sys_return(c, unlink(nr_path(ab_path(GSTR(0), p1, sizeof p1), p3, sizeof p3, 1))); return;
+    case 10: {
+        const char *g = ab_path(GSTR(0), p1, sizeof p1), *h = nr_path(g, p3, sizeof p3, 1);
+        int r = unlink(h), e = errno;
+        if (!r) drop_shadow(g, h);
+        errno = e;
+        sys_return(c, r);
+        return;
+    }
     case 12: sys_return(c, chdir(sys_path(GSTR(0), p1, sizeof p1))); return;
     case 13: sys_return(c, fchdir((int)A(0))); return;
     case 310: sys_return(c, getsid((pid_t)A(0))); return;
@@ -5579,9 +5656,7 @@ static void sys_call_x(cpu_t *c) {
             int o = 0;
             for (k = 0; k < m; k++) {
                 if (root_merge_on() && !strcmp(f[k].f_mntonname, "/System/Volumes/Data")) continue;
-                /* 10.4 knows no hidden volumes: its programs listed macOS's own ("VM", "Preboot") as disks */
-                if (guest_tiger() && (f[k].f_flags & MNT_DONTBROWSE) && !strncmp(f[k].f_mntonname, "/System/", 8))
-                    continue;
+                if (macos_own_mount(&f[k])) continue;
                 if ((u32)(o + 1) * STATFS_SIZE > A(1)) break;
                 fix_rdonly(&f[k], 0);
                 fix_browse(&f[k]);
@@ -5612,6 +5687,7 @@ static void sys_call_x(cpu_t *c) {
             for (k = 0; k < m; k++) {
                 /* (one startup disk: "/") */
                 if (root_merge_on() && !strcmp(f[k].f_mntonname, "/System/Volumes/Data")) continue;
+                if (macos_own_mount(&f[k])) continue;
                 if ((u32)(o + 1) * 2168 > A(1)) break;
                 fix_rdonly(&f[k], 0);
                 fix_browse(&f[k]);
@@ -5662,16 +5738,26 @@ static void sys_call_x(cpu_t *c) {
         return;
     /* thread_selfid */
     case 372: ret_ok(c, (u32)pthread_mach_thread_np(pthread_self())); return;
-    case 136: sys_return(c, mkdir(ab_path(GSTR(0), p1, sizeof p1), (mode_t)A(1))); return;
+    case 136:
+        sys_return(c, mkdir(nr_path(ab_path(GSTR(0), p1, sizeof p1), p3, sizeof p3, 0), (mode_t)A(1)));
+        return;
     case 128: {
         int gpr_merge(const char *, const char *);
-        const char *f = nr_path(ab_path(GSTR(0), p1, sizeof p1), p3, sizeof p3, 1),
-                   *t = nr_path(ab_path(GSTR(1), p2, sizeof p2), p4, sizeof p4, 0);
+        const char *gf = ab_path(GSTR(0), p1, sizeof p1), *gt = ab_path(GSTR(1), p2, sizeof p2),
+                   *f = nr_path(gf, p3, sizeof p3, 1), *t = nr_path(gt, p4, sizeof p4, 0);
+        int r, e;
         if (gpr_merge(f, t)) {
             ret_ok(c, 0);
             return;
         }
-        sys_return(c, rename(f, t));
+        r = rename(f, t);
+        e = errno;
+        if (!r) {
+            drop_shadow(gf, f);
+            drop_shadow(gt, t);
+        }
+        errno = e;
+        sys_return(c, r);
         return;
     }
     case 42: {
@@ -5867,7 +5953,10 @@ static int vol_resolve(const char *hp, char *rp, size_t n) {
 }
 
 /* Is hp in a folder that macOS protects (Documents, Pictures, ...) or on another volume? Asked for lsregister and
-   installers only, which look through the whole disk: they skip it, or macOS would ask the user about each one. */
+   Installer VISE's installers only, which look through the whole disk: they skip it, or macOS would ask the user
+   about each one. Any program with "Installer" in its path counted as one: Adobe CS2's could not list its own bundle
+   on its disc ("No Info.plist file in application bundle"). "Installer" is asked of CFM programs only now, as VISE's
+   are, and an installer reads the folder it is in, its own disk and read-only ones (its other discs). */
 int seed_skip(const char *hp) {
     static int on = -1;
     static char home[PATH_MAX], instdir[PATH_MAX];
@@ -5887,15 +5976,16 @@ int seed_skip(const char *hp) {
         const char *b = strrchr(g_exe_path, '/'), *ge = getenv("OAH_GUEST_EXE"), *h = getenv("HOME");
         struct passwd *pw;
         int is_lsreg = b && !strcmp(b + 1, "lsregister") && !getenv("PPCX_SEED_TCC");
-        int is_vise =
-            !getenv("PPCX_VISE_FULLSCAN") && ((ge && (strstr(ge, "Installer") || strstr(ge, "VISE"))) ||
-                                                 (b && (strstr(b + 1, "Installer") || strstr(b + 1, "VISE"))));
+        int is_cfm = b && !strcmp(b + 1, "LaunchCFMApp");
+        int is_vise = !getenv("PPCX_VISE_FULLSCAN") && ((ge && ((is_cfm && strstr(ge, "Installer")) || strstr(ge, "VISE"))) ||
+                                                           (b && strstr(b + 1, "VISE")));
         on = is_lsreg ? 1 : (is_vise ? 2 : 0);
         if (!h || !*h) h = (pw = getpwuid(getuid())) ? pw->pw_dir : "";
         snprintf(home, sizeof home, "%s", h);
         if (is_vise && ge && *ge) {
             char *sl;
             snprintf(instdir, sizeof instdir, "%s", ge);
+            if ((sl = strstr(instdir, ".app/Contents/"))) *sl = 0; /* (the folder that the bundle is in) */
             if ((sl = strrchr(instdir, '/'))) *sl = 0;
         }
     }
@@ -5912,6 +6002,11 @@ int seed_skip(const char *hp) {
     if (!strncmp(p, "/System/Volumes/Data/", 21)) p += 20;
     if (!strncmp(p, "/Volumes/", 9)) {
         char r2[PATH_MAX];
+        struct statfs sf;
+        size_t vl = 9 + strcspn(p + 9, "/");
+        if (on == 2 && ((!strncmp(p, instdir, vl) && (!instdir[vl] || instdir[vl] == '/')) ||
+                           (!statfs(p, &sf) && (sf.f_flags & MNT_RDONLY))))
+            return 0;
         return !(realpath(p, r2) && !strcmp(r2, "/"));
     }
     /* any user's folders (the scan can reach other home directories as well) */

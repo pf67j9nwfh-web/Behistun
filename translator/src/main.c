@@ -299,7 +299,18 @@ int main(int argc, char **argv) {
         dbg_early();
     }
     mem_init();
+    extern char g_root[];
     sys_init(root);
+    /* fonts installed since on this Mac (fontcache.c); g_root: the 10.6 or the 10.5 root. PPCX_NO_FONTSYNC=1: not */
+    if (g_root[0] && getenv("OAH_AGENT") && !getenv("PPCX_NO_FONTSYNC") &&
+        (!strcmp(getenv("OAH_AGENT"), "com.behistun.ppc.fontd") ||
+            !strcmp(getenv("OAH_AGENT"), "com.behistun.leopard.ats"))) {
+        int fonts_from_mac(const char *, const char *, int), nf;
+        char d[PATH_MAX];
+        snprintf(d, sizeof d, "%s/Library/Fonts", g_root);
+        if (!access(d, W_OK) && (nf = fonts_from_mac("/Library/Fonts", d, 3)))
+            fprintf(stderr, "[fonts] %d fonts of this Mac's /Library/Fonts copied for PowerPC programs\n", nf);
+    }
     commpage_init();
     guest_init();
     if (!realpath(argv[a], exe)) snprintf(exe, sizeof exe, "%s", argv[a]);

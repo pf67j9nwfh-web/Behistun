@@ -6,7 +6,8 @@
 #
 #   Apple's own installer would write to /Developer, /usr/bin, /usr/include and /System/Library of this Mac. Nothing goes
 #   there: ROOT/Developer, ROOT/usr and ROOT/System are what PowerPC programs of the subsystem see under those names, and
-#   macOS and today's Xcode never look in them. A file that ROOT has already is kept. Left out: the kernel extensions
+#   macOS and today's Xcode never look in them. A file that ROOT has already is kept, except a library without PowerPC
+#   code that the disc has with it (Snow Leopard's for Shark, Saturn and so on are for Intel only). Left out: the kernel extensions
 #   of the CHUD tools (no use without that kernel). Removal: import_xcode.sh --remove [ROOT].
 set -u
 REMOVE=; [ "${1:-}" = --remove ] && { REMOVE=1; shift; set -- - "$@"; }
@@ -49,6 +50,7 @@ for d in "$MEDIA" "$MEDIA/Packages" "$MEDIA/Optional Installs/Xcode Tools/Packag
 # where the packages go, from the disc's own XcodeTools.mpkg: to /Developer, to /, or both
 DEV="DeveloperTools DeveloperToolsCLI gcc4.0 gcc4.2 llvm-gcc4.2 MacOSX10.3.9 MacOSX10.4.Universal MacOSX10.5 OpenGLApps DevExamples DevDocumentation OtherDevDocumentation DevToolsDocumentation X11Documentation gcc3.3ADCDocs gcc4.0ADCDocs gcc4.2ADCDocs"
 SYS="DevSDK DeveloperToolsCLI gcc4.0 gcc4.2 gcc3.3 X11SDK QuickTimeSDK OpenGLSDK WebKitSDK FireWireSDK BluetoothSDK CoreAudioSDK JavaSDK X11Documentation Xcode3.xExtras DeveloperToolsSystemSupport VersionedDeveloperToolsSystemSupport DistributedBuildsSupport CHUD WebObjectsRuntime WebObjectsDevelopment WebObjectsDocumentation WebObjectsExamples"
+ppc() { [ -f "$1" ] && file -b - < "$1" | grep -q ppc; }
 put() {     # put PACKAGE FOLDER: its files into ROOT/FOLDER, those already there kept
     local d=$TMP/pkg pay
     [ -f "$P/$1.pkg" ] || return 0
@@ -58,6 +60,9 @@ put() {     # put PACKAGE FOLDER: its files into ROOT/FOLDER, those already ther
     mkdir -p "$ROOT/$2"; clean "$TMP/files"
     ditto -x -z "$pay" "$TMP/files" || { echo "import_xcode: $1.pkg: damaged" >&2; return 1; }
     rm -rf "$TMP/files/System/Library/Extensions"
+    [ -n "$2" ] || (cd "$TMP/files" && ls -d System/Library/PrivateFrameworks/*.framework usr/lib/*.dylib 2>/dev/null) | while IFS= read -r f; do
+        t=$f; case "$f" in *.framework) t=${f##*/}; t=$f/${t%.framework};; esac
+        [ -f "$ROOT/$t" ] && ppc "$TMP/files/$t" && ! ppc "$ROOT/$t" && clean "$ROOT/$f"; done
     # (a folder of the package where the subsystem has a file, such as a newer version's interface file: rsync would replace it)
     (cd "$TMP/files" && find . -mindepth 1 -type d -print0) | while IFS= read -r -d '' f; do
         t="$ROOT/$2/$f"; { [ -e "$t" ] || [ -L "$t" ]; } && [ ! -d "$t" ] && clean "$TMP/files/$f"; done

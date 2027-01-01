@@ -206,7 +206,7 @@ static int background_only(void) {
     else if (!p || !strstr(p, ".app/Contents/MacOS/"))
         r = p && strstr(p, ".framework/") != 0;
     else
-        r = info_bool("LSBackgroundOnly");
+        r = info_bool("LSBackgroundOnly") || info_bool("NSBGOnly"); /* (the old name, as Office 2008's daemons have it) */
     return r && !getenv("PPCX_FOREGROUND");
 }
 

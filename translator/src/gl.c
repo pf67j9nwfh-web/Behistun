@@ -6386,7 +6386,22 @@ static void h_aglSwapBuffers(cpu_t *c) {
     e2e_gl_swap();
     glctx_t *x = ctx_of(R(3));
     swap_log();
-    if (x && (x->obase || x->dwid)) {
+    if (x && (x->obase || x->dwid) && t_cur != x && x->g && !ENV_ONCE("PPCX_NO_FLUSHOTHER")) {
+        /* swapped while current on no thread, or another one is current here (as in CGLFlushDrawable): PowerPoint 2008
+           puts the earlier context back before each swap, and its slide show stayed black. Not held back (rb_hold):
+           what shows a held frame later looks at the current context. */
+        glctx_t *prev = t_cur;
+        ctx_current(x);
+        if (!METAL || gm_is_bound(x->gm)) {
+            glFlush();
+            g_rbwhy = "aglswap";
+            off_readback_(x, 1);
+            if (x->stex) stex_copy(x);
+        } else
+            GLTR("[agl] swap %08x: could not be made current\n", x->g);
+        ctx_current(prev);
+        x->swaps++;
+    } else if (x && (x->obase || x->dwid)) {
         if (t_cur == x) {
             /* PPCX_SWAPTIME=1: the flush, read-back and surface-texture copy of 200 swaps, in ms each (diagnostic) */
             static int st = -1;

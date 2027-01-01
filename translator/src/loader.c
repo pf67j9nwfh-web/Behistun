@@ -168,6 +168,7 @@ int load_macho(const char *path, image_t *img, int is_dylinker) {
     }
     if (moved && img->has_mh) memcpy(GPTR(img->mh + MH_SIZE), cmds, sizeofcmds);
     img->slide = slide;
+    if (is_dylinker && img->has_mh) hle_dyld(img->mh, fd, off);
     free(cmds);
     close(fd);
     return img->has_mh ? 0 : -1;
